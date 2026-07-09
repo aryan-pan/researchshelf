@@ -18,6 +18,12 @@ class Settings:
     crossref_timeout: float = field(
         default_factory=lambda: float(os.environ.get("RESEARCHSHELF_CROSSREF_TIMEOUT", "10"))
     )
+    host: str = field(
+        default_factory=lambda: os.environ.get("RESEARCHSHELF_HOST", "0.0.0.0")
+    )
+    port: int = field(
+        default_factory=lambda: int(os.environ.get("RESEARCHSHELF_PORT", "8340"))
+    )
 
     @property
     def database_url(self) -> str:

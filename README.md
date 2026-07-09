@@ -64,11 +64,25 @@ graph, semantic search, MCP server).
 
 ## Quickstart
 
+Runs on Linux, macOS, and Windows (Python 3.11+); CI tests all three.
+`RESEARCHSHELF_HOST` / `RESEARCHSHELF_PORT` / `RESEARCHSHELF_DATA_DIR`
+override the defaults (`0.0.0.0`, `8340`, `./data`).
+
+### Release wheel
+
+Grab the wheel from the [latest release](../../releases/latest) — the web UI
+is bundled, no Node needed:
+
+```sh
+pip install researchshelf-*.whl
+researchshelf
+# open http://localhost:8340 and create the admin account
+```
+
 ### Docker
 
 ```sh
 docker compose up --build
-# open http://localhost:8340 and create the admin account
 ```
 
 Mount your paper folders into the container (see `docker-compose.yml`) and
@@ -77,8 +91,8 @@ reference the mounted path when creating a library.
 ### From source
 
 ```sh
-# backend
-uv venv && uv pip install -e '.[dev]'
+# backend (Windows: .venv\Scripts\researchshelf and .venv\Scripts\pytest)
+uv venv && uv pip install -e ".[dev]"
 .venv/bin/researchshelf            # serves on :8340
 .venv/bin/pytest                   # run the test suite
 

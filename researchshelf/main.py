@@ -11,7 +11,7 @@ from .config import Settings, get_settings
 from .models import Base
 from .routers import auth, libraries, me, papers, projects
 
-STATIC_DIR = Path(__file__).parent / "static"
+STATIC_DIR = (Path(__file__).parent / "static").resolve()
 
 PLACEHOLDER = """<!doctype html>
 <title>ResearchShelf</title>
@@ -65,4 +65,5 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 def run() -> None:
     import uvicorn
 
-    uvicorn.run(create_app(), host="0.0.0.0", port=8340)
+    settings = get_settings()
+    uvicorn.run(create_app(settings), host=settings.host, port=settings.port)

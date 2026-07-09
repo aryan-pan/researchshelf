@@ -28,5 +28,8 @@ build-backend = "hatchling.build"
 packages = ["researchshelf"]
 artifacts = ["researchshelf/static/**"]
 
+[tool.hatch.build.targets.sdist]
+artifacts = ["researchshelf/static/**"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
