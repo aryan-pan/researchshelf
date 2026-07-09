@@ -1,7 +1,8 @@
 <script setup>
 import { computed, onMounted, ref } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { api } from '../api.js'
+import CitationGraph from '../components/CitationGraph.vue'
 import Modal from '../components/Modal.vue'
 import PaperList from '../components/PaperList.vue'
 
@@ -10,7 +11,12 @@ const props = defineProps({ id: String })
 const project = ref(null)
 const papers = ref([])
 const suggestions = ref([])
-const tab = ref(useRoute().query.tab === 'inbox' ? 'inbox' : 'papers')
+const initialTab = useRoute().query.tab
+const tab = ref(['inbox', 'graph'].includes(initialTab) ? initialTab : 'papers')
+const router = useRouter()
+const graph = ref(null)
+const citationsBusy = ref(false)
+const citationsNote = ref('')
 const refreshing = ref(false)
 const inboxFilter = ref('')
 const sourceFilter = ref('')
@@ -38,6 +44,7 @@ const visibleSuggestions = computed(() =>
 
 onMounted(async () => {
   await load()
+  if (tab.value === 'graph') await loadGraph()
   autoRefresh()
 })
 
@@ -74,18 +81,46 @@ async function refresh() {
   }
 }
 
+async function setTab(name) {
+  tab.value = name
+  if (name === 'graph' && !graph.value) await loadGraph()
+}
+
+async function loadGraph() {
+  graph.value = await api(`/api/projects/${props.id}/graph`)
+}
+
+async function fetchCitations() {
+  citationsBusy.value = true
+  citationsNote.value = ''
+  try {
+    const report = await api(`/api/projects/${props.id}/citations/refresh`, { method: 'POST' })
+    await loadGraph()
+    citationsNote.value = `Fetched references for ${report.papers_updated} papers` +
+      (report.failed ? ` (${report.failed} lookups failed)` : '')
+  } catch (e) {
+    citationsNote.value = e.message
+  } finally {
+    citationsBusy.value = false
+  }
+}
+
 async function decide(suggestion, status) {
   await api(`/api/projects/${props.id}/suggestions/${suggestion.id}/status`, {
     method: 'POST',
     body: { status },
   })
   suggestions.value = suggestions.value.filter((s) => s.id !== suggestion.id)
-  if (status === 'accepted') papers.value = await api(`/api/projects/${props.id}/papers`)
+  if (status === 'accepted') {
+    papers.value = await api(`/api/projects/${props.id}/papers`)
+    graph.value = null
+  }
 }
 
 async function removePaper(paper) {
   await api(`/api/projects/${props.id}/papers/${paper.id}`, { method: 'DELETE' })
   papers.value = papers.value.filter((p) => p.id !== paper.id)
+  graph.value = null
 }
 
 function openSettings() {
@@ -130,6 +165,7 @@ async function addPaper(paper) {
   await api(`/api/projects/${props.id}/papers/${paper.id}`, { method: 'PUT' })
   papers.value = await api(`/api/projects/${props.id}/papers`)
   pickerResults.value = pickerResults.value.filter((p) => p.id !== paper.id)
+  graph.value = null
 }
 </script>
 
@@ -151,12 +187,13 @@ async function addPaper(paper) {
     <p v-if="project.description_md" class="brief muted">{{ project.description_md }}</p>
 
     <div class="chips tabs" role="tablist">
-      <button class="chip" :class="{ active: tab === 'papers' }" @click="tab = 'papers'">
+      <button class="chip" :class="{ active: tab === 'papers' }" @click="setTab('papers')">
         Papers <span class="count">{{ papers.length }}</span>
       </button>
-      <button class="chip" :class="{ active: tab === 'inbox' }" @click="tab = 'inbox'">
+      <button class="chip" :class="{ active: tab === 'inbox' }" @click="setTab('inbox')">
         Inbox <span class="count" :class="{ highlight: suggestions.length }">{{ suggestions.length }}</span>
       </button>
+      <button class="chip" :class="{ active: tab === 'graph' }" @click="setTab('graph')">⌬ Graph</button>
     </div>
 
     <section v-if="tab === 'papers'">
@@ -168,6 +205,30 @@ async function addPaper(paper) {
         <span class="glyph">🗂️</span>
         No papers yet — add them from your libraries, or accept inbox suggestions.
       </div>
+    </section>
+
+    <section v-else-if="tab === 'graph'">
+      <div class="toolbar-line">
+        <button class="btn" :disabled="citationsBusy" @click="fetchCitations">
+          {{ citationsBusy ? 'Fetching…' : '⇣ Fetch citations' }}
+        </button>
+        <span v-if="citationsNote" class="muted small">{{ citationsNote }}</span>
+      </div>
+      <template v-if="graph">
+        <CitationGraph
+          v-if="graph.nodes.length"
+          :nodes="graph.nodes" :edges="graph.edges"
+          @select="(id) => router.push(`/papers/${id}`)"
+        />
+        <div v-if="graph.nodes.length && !graph.edges.length" class="empty card graph-hint">
+          No citation links yet between this project's papers. “Fetch citations”
+          pulls reference lists from Semantic Scholar for papers with a DOI or
+          arXiv id.
+        </div>
+        <div v-else-if="!graph.nodes.length" class="empty card">
+          <span class="glyph">⌬</span>Add papers to the project to see how they relate.
+        </div>
+      </template>
     </section>
 
     <section v-else>
@@ -311,6 +372,8 @@ async function addPaper(paper) {
   .suggestion-actions { flex-direction: row; width: 100%; }
   .suggestion-actions .btn { flex: 1; }
 }
+
+.graph-hint { margin-top: 12px; padding: 20px; }
 
 .modal-form { display: flex; flex-direction: column; gap: 14px; }
 .hint { margin-top: 4px; }

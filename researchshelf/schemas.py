@@ -65,6 +65,19 @@ class ScanReport(BaseModel):
     errors: list[str] = []
 
 
+class ZoteroImportRequest(BaseModel):
+    zotero_dir: str = Field(min_length=1)
+
+
+class ZoteroImportReport(BaseModel):
+    imported: int
+    duplicates: int
+    no_pdf: int
+    missing_files: int
+    notes_imported: int
+    collections_created: int
+
+
 class PaperOut(BaseModel):
     id: int
     library_id: int
@@ -118,6 +131,43 @@ class NoteOut(NoteIn):
 
 class AuthStatus(BaseModel):
     setup_required: bool
+
+
+class ReferenceIn(BaseModel):
+    doi: str | None = None
+    arxiv_id: str | None = None
+    title: str = ""
+    year: int | None = None
+
+    model_config = {"from_attributes": True}
+
+
+class ReferencesPutResult(BaseModel):
+    stored: int
+
+
+class CitationRefreshReport(BaseModel):
+    papers_updated: int
+    references_added: int
+    failed: int
+
+
+class GraphNode(BaseModel):
+    id: int
+    title: str
+    year: int | None
+    reading_status: str
+    has_references: bool
+
+
+class GraphEdge(BaseModel):
+    source: int
+    target: int
+
+
+class GraphOut(BaseModel):
+    nodes: list[GraphNode]
+    edges: list[GraphEdge]
 
 
 class ProjectCreate(BaseModel):

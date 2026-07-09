@@ -1,3 +1,5 @@
+from pathlib import Path
+
 from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.responses import PlainTextResponse
 from sqlalchemy import func, or_, select
@@ -21,16 +23,22 @@ from ..models import (
     Role,
     User,
 )
+from ..citations import build_graph, refresh_papers
 from ..scanner import scan_library
 from ..schemas import (
     ActivityEvent,
+    CitationRefreshReport,
+    GraphOut,
     LibraryCreate,
     LibraryDetailOut,
     LibraryOut,
     MemberUpsert,
     PaperListItem,
     ScanReport,
+    ZoteroImportReport,
+    ZoteroImportRequest,
 )
+from ..zotero import import_zotero
 
 router = APIRouter(prefix="/api/libraries", tags=["libraries"])
 
@@ -142,6 +150,24 @@ def scan(
     library = get_library_with_role(db, user, library_id, Role.editor)
     try:
         return scan_library(db, library, settings)
+    except FileNotFoundError as exc:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc))
+
+
+@router.post("/{library_id}/import/zotero", response_model=ZoteroImportReport)
+def zotero_import(
+    library_id: int,
+    req: ZoteroImportRequest,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """Import a Zotero library from its data directory on the server
+    (the folder containing zotero.sqlite and storage/). Items with PDF
+    attachments become papers; their child notes become the importing
+    user's notes; collections are preserved."""
+    library = get_library_with_role(db, user, library_id, Role.editor)
+    try:
+        return import_zotero(db, library, Path(req.zotero_dir), user.id)
     except FileNotFoundError as exc:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc))
 
@@ -258,6 +284,30 @@ def export_notes(
         meta = " — ".join(part for part in (authors, paper.venue, paper.doi) if part)
         sections.append(f"{heading}\n\n{meta}\n\n{note.content_md.strip()}\n")
     return PlainTextResponse("\n".join(sections), media_type="text/markdown")
+
+
+@router.get("/{library_id}/graph", response_model=GraphOut)
+def library_graph(
+    library_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    library = get_library_with_role(db, user, library_id, Role.viewer)
+    papers = db.scalars(select(Paper).where(Paper.library_id == library.id)).all()
+    return build_graph(db, papers, user.id)
+
+
+@router.post("/{library_id}/citations/refresh", response_model=CitationRefreshReport)
+def refresh_citations(
+    library_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """Fetch reference lists from Semantic Scholar for papers that have a
+    DOI/arXiv id but no stored references yet."""
+    library = get_library_with_role(db, user, library_id, Role.editor)
+    papers = db.scalars(select(Paper).where(Paper.library_id == library.id)).all()
+    return refresh_papers(db, papers)
 
 
 @router.get("/{library_id}/export.bib", response_class=PlainTextResponse)

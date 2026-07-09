@@ -6,8 +6,9 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..bibtex import paper_to_bibtex
+from ..citations import replace_references
 from ..deps import get_current_user, get_db, get_library_with_role
-from ..models import Note, Paper, ReadingState, Role, User
+from ..models import Note, Paper, PaperReference, ReadingState, Role, User
 from ..schemas import (
     NoteIn,
     NoteOut,
@@ -15,6 +16,8 @@ from ..schemas import (
     PaperPatch,
     ReadingStateIn,
     ReadingStateOut,
+    ReferenceIn,
+    ReferencesPutResult,
 )
 
 router = APIRouter(prefix="/api/papers", tags=["papers"])
@@ -102,6 +105,35 @@ def export_paper_bibtex(
     return PlainTextResponse(
         paper_to_bibtex(paper, set()) + "\n", media_type="application/x-bibtex"
     )
+
+
+@router.get("/{paper_id}/references", response_model=list[ReferenceIn])
+def get_references(
+    paper_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    _get_paper(db, user, paper_id, Role.viewer)
+    return db.scalars(
+        select(PaperReference).where(PaperReference.paper_id == paper_id)
+    ).all()
+
+
+@router.put("/{paper_id}/references", response_model=ReferencesPutResult)
+def put_references(
+    paper_id: int,
+    references: list[ReferenceIn],
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """Replace a paper's stored reference list. Open to agents and future
+    extraction pipelines (e.g. GROBID) as well as the UI."""
+    paper = _get_paper(db, user, paper_id, Role.editor)
+    stored = replace_references(
+        db, paper, [r.model_dump() for r in references], source="agent"
+    )
+    db.commit()
+    return ReferencesPutResult(stored=stored)
 
 
 @router.get("/{paper_id}/note", response_model=NoteOut | None)

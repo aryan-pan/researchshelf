@@ -1,6 +1,8 @@
 <script setup>
 import { computed, onMounted, ref, watch } from 'vue'
+import { useRouter } from 'vue-router'
 import { api, currentUser, downloadText } from '../api.js'
+import CitationGraph from '../components/CitationGraph.vue'
 import Modal from '../components/Modal.vue'
 import PaperList from '../components/PaperList.vue'
 
@@ -17,6 +19,16 @@ const showMembers = ref(false)
 const showActivity = ref(false)
 const memberForm = ref({ email: '', role: 'viewer' })
 const memberError = ref('')
+const showImport = ref(false)
+const importDir = ref('')
+const importBusy = ref(false)
+const importError = ref('')
+const importReport = ref(null)
+const router = useRouter()
+const viewMode = ref('list')
+const graph = ref(null)
+const citationsBusy = ref(false)
+const citationsNote = ref('')
 
 const canEdit = computed(() =>
   library.value && (['editor', 'owner'].includes(library.value.my_role) || currentUser.value?.is_admin)
@@ -65,6 +77,48 @@ async function scan() {
   }
 }
 
+async function setViewMode(mode) {
+  viewMode.value = mode
+  if (mode === 'graph' && !graph.value) await loadGraph()
+}
+
+async function loadGraph() {
+  graph.value = await api(`/api/libraries/${props.id}/graph`)
+}
+
+async function fetchCitations() {
+  citationsBusy.value = true
+  citationsNote.value = ''
+  try {
+    const report = await api(`/api/libraries/${props.id}/citations/refresh`, { method: 'POST' })
+    await loadGraph()
+    citationsNote.value = `Fetched references for ${report.papers_updated} papers` +
+      (report.failed ? ` (${report.failed} lookups failed)` : '')
+  } catch (e) {
+    citationsNote.value = e.message
+  } finally {
+    citationsBusy.value = false
+  }
+}
+
+async function importZotero() {
+  importBusy.value = true
+  importError.value = ''
+  importReport.value = null
+  try {
+    importReport.value = await api(`/api/libraries/${props.id}/import/zotero`, {
+      method: 'POST',
+      body: { zotero_dir: importDir.value },
+    })
+    await Promise.all([loadPapers(), loadActivity()])
+    library.value = await api(`/api/libraries/${props.id}`)
+  } catch (e) {
+    importError.value = e.message
+  } finally {
+    importBusy.value = false
+  }
+}
+
 async function addMember() {
   memberError.value = ''
   try {
@@ -102,6 +156,7 @@ function timeAgo(iso) {
         <button v-if="canEdit" class="btn" :disabled="scanning" @click="scan">
           {{ scanning ? 'Scanning…' : '⟳ Scan folder' }}
         </button>
+        <button v-if="canEdit" class="btn" @click="showImport = true">Import Zotero</button>
         <button class="btn" @click="downloadText(`/api/libraries/${id}/export.bib`, `${library.name}.bib`)">
           ↓ BibTeX
         </button>
@@ -137,16 +192,44 @@ function timeAgo(iso) {
               @click="statusFilter = f.value"
             >{{ f.label }}</button>
           </div>
+          <div class="chips view-toggle" role="tablist" aria-label="View">
+            <button class="chip" :class="{ active: viewMode === 'list' }" @click="setViewMode('list')">☰ List</button>
+            <button class="chip" :class="{ active: viewMode === 'graph' }" @click="setViewMode('graph')">⌬ Graph</button>
+          </div>
         </div>
 
-        <PaperList v-if="papers.length" :papers="papers" />
-        <div v-else class="empty card">
-          <span class="glyph">🔍</span>
-          <template v-if="query || statusFilter">Nothing matches this filter.</template>
-          <template v-else-if="canEdit">No papers yet — drop PDFs into
-            <span class="mono">{{ library.folder_path }}</span> and scan.</template>
-          <template v-else>No papers yet.</template>
-        </div>
+        <template v-if="viewMode === 'list'">
+          <PaperList v-if="papers.length" :papers="papers" />
+          <div v-else class="empty card">
+            <span class="glyph">🔍</span>
+            <template v-if="query || statusFilter">Nothing matches this filter.</template>
+            <template v-else-if="canEdit">No papers yet — drop PDFs into
+              <span class="mono">{{ library.folder_path }}</span> and scan.</template>
+            <template v-else>No papers yet.</template>
+          </div>
+        </template>
+
+        <template v-else-if="graph">
+          <div class="graph-toolbar">
+            <button v-if="canEdit" class="btn" :disabled="citationsBusy" @click="fetchCitations">
+              {{ citationsBusy ? 'Fetching…' : '⇣ Fetch citations' }}
+            </button>
+            <span v-if="citationsNote" class="muted small">{{ citationsNote }}</span>
+          </div>
+          <CitationGraph
+            v-if="graph.nodes.length"
+            :nodes="graph.nodes" :edges="graph.edges"
+            @select="(id) => router.push(`/papers/${id}`)"
+          />
+          <div v-if="graph.nodes.length && !graph.edges.length" class="empty card graph-hint">
+            No citation links yet between these papers.
+            <template v-if="canEdit">“Fetch citations” pulls reference lists from
+              Semantic Scholar for papers with a DOI or arXiv id.</template>
+          </div>
+          <div v-else-if="!graph.nodes.length" class="empty card">
+            <span class="glyph">⌬</span>No papers to graph yet.
+          </div>
+        </template>
       </div>
 
       <aside v-if="showActivity" class="activity card">
@@ -163,6 +246,38 @@ function timeAgo(iso) {
         <p v-else class="muted small">Nothing yet.</p>
       </aside>
     </div>
+
+    <Modal v-if="showImport" title="Import from Zotero" @close="showImport = false">
+      <form class="import-form" @submit.prevent="importZotero">
+        <p class="muted small">
+          Imports straight from Zotero's data folder — no export needed. Items
+          with PDF attachments become papers with their metadata, your Zotero
+          notes come along, and collections are preserved.
+        </p>
+        <div>
+          <label for="zotero-dir">Zotero data directory on the server</label>
+          <input id="zotero-dir" v-model="importDir" required class="mono"
+            placeholder="/home/you/Zotero" />
+          <p class="muted small hint">
+            The folder containing <span class="mono">zotero.sqlite</span> and
+            <span class="mono">storage/</span>. If ResearchShelf runs in Docker,
+            mount it into the container first.
+          </p>
+        </div>
+        <p v-if="importError" class="error-text">{{ importError }}</p>
+        <p v-if="importReport" class="small import-result">
+          Imported {{ importReport.imported }} papers
+          ({{ importReport.notes_imported }} with notes,
+          {{ importReport.collections_created }} collections)<template
+            v-if="importReport.duplicates">, {{ importReport.duplicates }} already in the library</template><template
+            v-if="importReport.no_pdf">, {{ importReport.no_pdf }} items had no PDF</template><template
+            v-if="importReport.missing_files">, {{ importReport.missing_files }} files missing on disk</template>.
+        </p>
+        <button class="btn btn-primary" :disabled="importBusy">
+          {{ importBusy ? 'Importing…' : 'Import' }}
+        </button>
+      </form>
+    </Modal>
 
     <Modal v-if="showMembers" title="Members" @close="showMembers = false">
       <ul class="member-list">
@@ -214,9 +329,19 @@ function timeAgo(iso) {
 .toolbar { display: flex; flex-direction: column; gap: 10px; margin-bottom: 14px; }
 .chips { display: flex; gap: 8px; overflow-x: auto; }
 @media (min-width: 640px) {
-  .toolbar { flex-direction: row; align-items: center; }
+  .toolbar { flex-direction: row; align-items: center; flex-wrap: wrap; }
   .search { max-width: 340px; }
+  .view-toggle { margin-left: auto; }
 }
+
+.graph-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 12px;
+  flex-wrap: wrap;
+}
+.graph-hint { margin-top: 12px; padding: 20px; }
 
 .activity { padding: 16px; }
 .activity-title { font-size: 14px; margin-bottom: 12px; color: var(--text-2); text-transform: uppercase; letter-spacing: 0.05em; }
@@ -224,6 +349,10 @@ function timeAgo(iso) {
 .activity-list li { display: flex; gap: 9px; align-items: baseline; }
 .activity-list .dot { position: relative; top: -1px; }
 .activity-paper { color: var(--text); font-weight: 550; }
+
+.import-form { display: flex; flex-direction: column; gap: 14px; }
+.import-form .hint { margin-top: 4px; }
+.import-result { color: var(--read); }
 
 .member-list { list-style: none; padding: 0; margin: 10px 0 18px; display: flex; flex-direction: column; gap: 10px; }
 .member-list li { display: flex; justify-content: space-between; align-items: center; gap: 10px; }

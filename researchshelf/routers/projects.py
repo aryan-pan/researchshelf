@@ -6,6 +6,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from .. import discovery
+from ..citations import build_graph, refresh_papers
 from ..deps import get_current_user, get_db, get_library_with_role
 from ..models import (
     LibraryMember,
@@ -20,6 +21,8 @@ from ..models import (
     User,
 )
 from ..schemas import (
+    CitationRefreshReport,
+    GraphOut,
     PaperListItem,
     ProjectCreate,
     ProjectOut,
@@ -345,6 +348,36 @@ def refresh_project(
     project.last_refreshed_at = datetime.now(timezone.utc)
     db.commit()
     return outcome
+
+
+def _project_papers(db: Session, project: Project) -> list[Paper]:
+    return db.scalars(
+        select(Paper)
+        .join(ProjectPaper, ProjectPaper.paper_id == Paper.id)
+        .where(ProjectPaper.project_id == project.id)
+    ).all()
+
+
+@router.get("/{project_id}/graph", response_model=GraphOut)
+def project_graph(
+    project_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """Citation graph restricted to this project's papers — how the collected
+    work relates internally."""
+    project = _get_project(db, user, project_id)
+    return build_graph(db, _project_papers(db, project), user.id)
+
+
+@router.post("/{project_id}/citations/refresh", response_model=CitationRefreshReport)
+def refresh_project_citations(
+    project_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    project = _get_project(db, user, project_id)
+    return refresh_papers(db, _project_papers(db, project))
 
 
 @router.get("/{project_id}/brief", response_class=PlainTextResponse)
