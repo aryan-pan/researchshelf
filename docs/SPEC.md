@@ -92,8 +92,42 @@ tool-using LLM:
 3. post candidates with reasons — duplicates are ignored server-side;
 4. the researcher triages them in the project inbox.
 
+Agents can also supply reference lists (`PUT /api/papers/{id}/references`),
+which feed the citation graphs — the same ingestion path a future GROBID
+pass will use.
+
 An MCP server wrapping these endpoints is on the roadmap; the REST contract
 is deliberately simple enough to use without one.
+
+## Citation graphs
+
+References are stored per paper as raw DOI/arXiv identifiers and resolved to
+edges at query time by matching against the papers in scope — so edges
+appear retroactively as the library grows. Two scopes:
+
+- **Library graph** (`GET /api/libraries/{id}/graph`): every interconnection
+  in the collection.
+- **Project graph** (`GET /api/projects/{id}/graph`): how the papers
+  collected for one research question relate to each other.
+
+Reference lists come from Semantic Scholar's Graph API
+(`POST .../citations/refresh`, keyed by DOI or arXiv id, no API key), from
+agents, or later from GROBID reference extraction. The UI renders the graph
+with a dependency-free SVG force layout: nodes colored by the viewer's
+reading status, sized by in-set citation count, arrows pointing at the cited
+paper.
+
+## Zotero import
+
+`POST /api/libraries/{id}/import/zotero` reads a Zotero **data directory**
+in place — `zotero.sqlite` plus `storage/` — the same on-disk data that
+Zotero itself and tools like [zotsite](https://github.com/plandes/zotsite)
+walk, so no export step is needed. Items with PDF attachments become papers
+(title, creators, year, venue, DOI, arXiv id from the `extra` field,
+abstract), child notes become the importing user's private notes (HTML
+converted to text), and the collection hierarchy is preserved. The database
+is snapshotted before reading, so a running Zotero holding its lock is fine.
+Everything dedupes by file sha256, making re-imports no-ops.
 
 ## Data model
 
@@ -110,6 +144,7 @@ is deliberately simple enough to use without one.
 | `projects` | name, brief, keywords, owner, last_refreshed_at |
 | `project_papers` | (project, paper) |
 | `project_suggestions` | external paper metadata + source + reason + status |
+| `paper_references` | outgoing references per paper as raw DOI/arXiv identifiers |
 
 Papers are deduplicated within a library by file sha256; DOI/arXiv id are the
 cross-version identity keys used by enrichment, suggestion dedup, and
@@ -148,6 +183,9 @@ POST /api/libraries/{id}/members             owner: add/update role
 POST /api/libraries/{id}/scan                editor: scan folder → report
 GET  /api/libraries/{id}/papers?q=&status=   search + triage filter
 GET  /api/libraries/{id}/activity            team pulse feed
+GET  /api/libraries/{id}/graph               citation graph across the library
+POST /api/libraries/{id}/citations/refresh   editor: fetch references from S2
+POST /api/libraries/{id}/import/zotero       editor: import a Zotero data dir
 GET  /api/libraries/{id}/export.bib          always-current BibTeX
 GET  /api/libraries/{id}/notes/export.md     my notes as a review document
 
@@ -157,12 +195,15 @@ GET    /api/papers/{id}/file                 stream the PDF
 GET    /api/papers/{id}/export.bib
 GET/PUT /api/papers/{id}/note                private Markdown note
 GET/PUT /api/papers/{id}/reading-state       per-user status/page
+GET/PUT /api/papers/{id}/references          reference list (agents/GROBID feed)
 
 GET/POST /api/projects
 GET/PATCH/DELETE /api/projects/{id}
 GET  /api/projects/{id}/papers
 PUT/DELETE /api/projects/{id}/papers/{pid}
 GET  /api/projects/{id}/brief                Markdown project context for agents
+GET  /api/projects/{id}/graph                citation graph among project papers
+POST /api/projects/{id}/citations/refresh    fetch references from S2
 GET  /api/projects/{id}/suggestions?status_filter=
 POST /api/projects/{id}/suggestions          agents: propose papers (idempotent)
 POST /api/projects/{id}/suggestions/{sid}/status
@@ -184,18 +225,20 @@ zoom, and reading-progress sync (resume on any device).
 enrichment, search, streaming, reading states, BibTeX), researcher workflow
 (triage filters, continue-reading, notes + review export, citekey copy,
 activity feed), projects (workspaces, arXiv inbox, agent brief/suggestions),
-responsive web UI with PDF reader.
+responsive web UI with PDF reader, Zotero data-directory import, citation
+graphs for libraries and projects (Semantic Scholar + agent-fed references).
 
 **Next — capture & reading depth**
 Zotero connector protocol endpoint so the official browser extension saves
-into ResearchShelf; Zotero library import; watch folders; in-reader
-highlights/annotations stored server-side and exported to Markdown; GROBID
-sidecar; full-text search (Meilisearch sidecar).
+into ResearchShelf; watch folders; in-reader highlights/annotations stored
+server-side and exported to Markdown; GROBID sidecar (feeding
+`paper_references` for offline citation graphs); full-text search
+(Meilisearch sidecar).
 
 **Then — research intelligence**
 More discovery sources (OpenAlex author/keyword alerts, Crossref); an MCP
-server exposing the project/agent endpoints; citation graph from GROBID
-references; retraction watch and preprint→published detection; optional
+server exposing the project/agent endpoints; external cited-by counts on
+graph nodes; retraction watch and preprint→published detection; optional
 embeddings for semantic search and RAG chat over the corpus with page-level
 citations.
 

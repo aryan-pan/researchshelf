@@ -21,7 +21,13 @@ primitive — not an add-on.
   roles per member; the filesystem stays the source of truth
 - Folder scanning: sha256 dedup, title/author from PDF metadata, DOI + arXiv
   id detection, optional Crossref enrichment
+- **Zotero import in place**: point it at your Zotero data directory
+  (`zotero.sqlite` + `storage/`) — no export step. PDFs, metadata, your
+  Zotero notes, and the collection hierarchy all come along
 - Search plus triage-first filters (Inbox / Reading / Read)
+- **Citation graph** of the whole library: references fetched from Semantic
+  Scholar (or supplied by agents), edges resolved by DOI/arXiv match, nodes
+  colored by your reading status and sized by in-library citations
 - Team activity feed: papers added, who started or finished what
 
 **Reading & notes**
@@ -38,8 +44,12 @@ primitive — not an add-on.
 - Its inbox fills with newly published arXiv matches for the keywords
   (refreshed automatically when you open the project) — accept or dismiss
   like email
+- A per-project **citation graph** shows how the collected papers relate to
+  each other
 - Agent-ready: `GET /api/projects/{id}/brief` renders the whole project as
   Markdown for an LLM, and agents post suggestions back idempotently
+
+![Library citation graph](docs/screenshots/library-graph-desktop.png)
 
 ![Project inbox with suggestions](docs/screenshots/project-inbox-desktop.png)
 

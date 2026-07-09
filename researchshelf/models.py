@@ -141,6 +141,22 @@ class CollectionPaper(Base):
     paper_id: Mapped[int] = mapped_column(ForeignKey("papers.id"), index=True)
 
 
+class PaperReference(Base):
+    """One outgoing reference from a paper, stored as raw identifiers.
+    Graph edges are resolved at query time by matching DOI/arXiv id against
+    papers in scope, so edges appear as the library grows."""
+
+    __tablename__ = "paper_references"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    paper_id: Mapped[int] = mapped_column(ForeignKey("papers.id"), index=True)
+    doi: Mapped[str | None] = mapped_column(String(255), nullable=True, index=True)
+    arxiv_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    title: Mapped[str] = mapped_column(Text, default="")
+    year: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    source: Mapped[str] = mapped_column(String(32), default="agent")
+
+
 class SuggestionStatus(str, enum.Enum):
     pending = "pending"
     accepted = "accepted"
