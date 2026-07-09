@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 from ..config import Settings
 from ..deps import get_current_user, get_db, get_settings_dep, require_admin
 from ..models import AuthToken, User
-from ..schemas import LoginRequest, RegisterRequest, TokenResponse, UserOut
+from ..schemas import AuthStatus, LoginRequest, RegisterRequest, TokenResponse, UserOut
 from ..security import hash_password, new_token, verify_password
 
 router = APIRouter(prefix="/api", tags=["auth"])
@@ -26,6 +26,11 @@ def _create_user(db: Session, req: RegisterRequest, is_admin: bool) -> User:
     db.commit()
     db.refresh(user)
     return user
+
+
+@router.get("/auth/status", response_model=AuthStatus)
+def auth_status(db: Session = Depends(get_db)):
+    return AuthStatus(setup_required=not db.scalar(select(func.count(User.id))))
 
 
 @router.post("/auth/register", response_model=UserOut, status_code=201)

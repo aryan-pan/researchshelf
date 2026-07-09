@@ -1,0 +1,400 @@
+from datetime import datetime, timezone
+
+from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi.responses import PlainTextResponse
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from .. import discovery
+from ..deps import get_current_user, get_db, get_library_with_role
+from ..models import (
+    LibraryMember,
+    Note,
+    Paper,
+    Project,
+    ProjectPaper,
+    ProjectSuggestion,
+    ReadingState,
+    Role,
+    SuggestionStatus,
+    User,
+)
+from ..schemas import (
+    PaperListItem,
+    ProjectCreate,
+    ProjectOut,
+    ProjectPatch,
+    SuggestionBatchResult,
+    SuggestionIn,
+    SuggestionOut,
+    SuggestionStatusIn,
+)
+
+router = APIRouter(prefix="/api/projects", tags=["projects"])
+
+
+def _get_project(db: Session, user: User, project_id: int) -> Project:
+    project = db.get(Project, project_id)
+    if project is None or project.created_by != user.id:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Project not found")
+    return project
+
+
+def _project_out(db: Session, project: Project) -> ProjectOut:
+    out = ProjectOut.model_validate(project)
+    out.paper_count = (
+        db.scalar(
+            select(func.count(ProjectPaper.id)).where(ProjectPaper.project_id == project.id)
+        )
+        or 0
+    )
+    out.pending_count = (
+        db.scalar(
+            select(func.count(ProjectSuggestion.id)).where(
+                ProjectSuggestion.project_id == project.id,
+                ProjectSuggestion.status == SuggestionStatus.pending,
+            )
+        )
+        or 0
+    )
+    return out
+
+
+def _keywords(project: Project) -> list[str]:
+    return [kw.strip() for kw in project.keywords.split(",") if kw.strip()]
+
+
+@router.get("", response_model=list[ProjectOut])
+def list_projects(db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    projects = db.scalars(
+        select(Project).where(Project.created_by == user.id).order_by(Project.created_at.desc())
+    ).all()
+    return [_project_out(db, p) for p in projects]
+
+
+@router.post("", response_model=ProjectOut, status_code=201)
+def create_project(
+    req: ProjectCreate,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    project = Project(
+        name=req.name,
+        description_md=req.description_md,
+        keywords=req.keywords,
+        created_by=user.id,
+    )
+    db.add(project)
+    db.commit()
+    db.refresh(project)
+    return _project_out(db, project)
+
+
+@router.get("/{project_id}", response_model=ProjectOut)
+def get_project(
+    project_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    return _project_out(db, _get_project(db, user, project_id))
+
+
+@router.patch("/{project_id}", response_model=ProjectOut)
+def patch_project(
+    project_id: int,
+    req: ProjectPatch,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    project = _get_project(db, user, project_id)
+    for field, value in req.model_dump(exclude_unset=True).items():
+        setattr(project, field, value)
+    db.commit()
+    db.refresh(project)
+    return _project_out(db, project)
+
+
+@router.delete("/{project_id}", status_code=204)
+def delete_project(
+    project_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    project = _get_project(db, user, project_id)
+    for model in (ProjectPaper, ProjectSuggestion):
+        for row in db.scalars(select(model).where(model.project_id == project.id)):
+            db.delete(row)
+    db.delete(project)
+    db.commit()
+
+
+@router.get("/{project_id}/papers", response_model=list[PaperListItem])
+def list_project_papers(
+    project_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    project = _get_project(db, user, project_id)
+    rows = db.execute(
+        select(Paper, ReadingState, Note.id)
+        .join(ProjectPaper, ProjectPaper.paper_id == Paper.id)
+        .outerjoin(
+            ReadingState,
+            (ReadingState.paper_id == Paper.id) & (ReadingState.user_id == user.id),
+        )
+        .outerjoin(Note, (Note.paper_id == Paper.id) & (Note.user_id == user.id))
+        .where(ProjectPaper.project_id == project.id)
+        .order_by(ProjectPaper.added_at.desc())
+    )
+    items = []
+    for paper, state, note_id in rows:
+        item = PaperListItem.model_validate(paper)
+        if state:
+            item.reading_status = state.status
+            item.reading_page = state.page
+        item.has_note = note_id is not None
+        items.append(item)
+    return items
+
+
+@router.put("/{project_id}/papers/{paper_id}", status_code=204)
+def add_project_paper(
+    project_id: int,
+    paper_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    project = _get_project(db, user, project_id)
+    paper = db.get(Paper, paper_id)
+    if paper is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Paper not found")
+    get_library_with_role(db, user, paper.library_id, Role.viewer)
+    exists = db.scalar(
+        select(ProjectPaper).where(
+            ProjectPaper.project_id == project.id, ProjectPaper.paper_id == paper.id
+        )
+    )
+    if not exists:
+        db.add(ProjectPaper(project_id=project.id, paper_id=paper.id))
+        db.commit()
+
+
+@router.delete("/{project_id}/papers/{paper_id}", status_code=204)
+def remove_project_paper(
+    project_id: int,
+    paper_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    project = _get_project(db, user, project_id)
+    link = db.scalar(
+        select(ProjectPaper).where(
+            ProjectPaper.project_id == project.id, ProjectPaper.paper_id == paper_id
+        )
+    )
+    if link:
+        db.delete(link)
+        db.commit()
+
+
+def _existing_identifiers(db: Session, project: Project) -> tuple[set[str], set[str]]:
+    """DOIs and arXiv ids already present in the project's suggestions or papers."""
+    dois: set[str] = set()
+    arxiv_ids: set[str] = set()
+    for doi, arxiv_id in db.execute(
+        select(ProjectSuggestion.doi, ProjectSuggestion.arxiv_id).where(
+            ProjectSuggestion.project_id == project.id
+        )
+    ):
+        if doi:
+            dois.add(doi.lower())
+        if arxiv_id:
+            arxiv_ids.add(arxiv_id)
+    for doi, arxiv_id in db.execute(
+        select(Paper.doi, Paper.arxiv_id)
+        .join(ProjectPaper, ProjectPaper.paper_id == Paper.id)
+        .where(ProjectPaper.project_id == project.id)
+    ):
+        if doi:
+            dois.add(doi.lower())
+        if arxiv_id:
+            arxiv_ids.add(arxiv_id)
+    return dois, arxiv_ids
+
+
+def _insert_suggestions(
+    db: Session, project: Project, incoming: list[SuggestionIn]
+) -> SuggestionBatchResult:
+    dois, arxiv_ids = _existing_identifiers(db, project)
+    added = duplicates = 0
+    for item in incoming:
+        doi = item.doi.lower() if item.doi else None
+        if (doi and doi in dois) or (item.arxiv_id and item.arxiv_id in arxiv_ids):
+            duplicates += 1
+            continue
+        suggestion = ProjectSuggestion(
+            project_id=project.id,
+            **item.model_dump(exclude={"authors"}),
+        )
+        suggestion.authors = item.authors
+        db.add(suggestion)
+        if doi:
+            dois.add(doi)
+        if item.arxiv_id:
+            arxiv_ids.add(item.arxiv_id)
+        added += 1
+    db.commit()
+    return SuggestionBatchResult(added=added, duplicates=duplicates)
+
+
+@router.get("/{project_id}/suggestions", response_model=list[SuggestionOut])
+def list_suggestions(
+    project_id: int,
+    status_filter: SuggestionStatus = SuggestionStatus.pending,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    project = _get_project(db, user, project_id)
+    return db.scalars(
+        select(ProjectSuggestion)
+        .where(
+            ProjectSuggestion.project_id == project.id,
+            ProjectSuggestion.status == status_filter,
+        )
+        .order_by(ProjectSuggestion.created_at.desc())
+    ).all()
+
+
+@router.post("/{project_id}/suggestions", response_model=SuggestionBatchResult, status_code=201)
+def post_suggestions(
+    project_id: int,
+    incoming: list[SuggestionIn],
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    project = _get_project(db, user, project_id)
+    return _insert_suggestions(db, project, incoming)
+
+
+@router.post("/{project_id}/suggestions/{suggestion_id}/status", response_model=SuggestionOut)
+def set_suggestion_status(
+    project_id: int,
+    suggestion_id: int,
+    req: SuggestionStatusIn,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    project = _get_project(db, user, project_id)
+    suggestion = db.get(ProjectSuggestion, suggestion_id)
+    if suggestion is None or suggestion.project_id != project.id:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Suggestion not found")
+    suggestion.status = req.status
+    if req.status == SuggestionStatus.accepted and suggestion.paper_id is None:
+        suggestion.paper_id = _match_library_paper(db, user, suggestion)
+        if suggestion.paper_id:
+            exists = db.scalar(
+                select(ProjectPaper).where(
+                    ProjectPaper.project_id == project.id,
+                    ProjectPaper.paper_id == suggestion.paper_id,
+                )
+            )
+            if not exists:
+                db.add(ProjectPaper(project_id=project.id, paper_id=suggestion.paper_id))
+    db.commit()
+    db.refresh(suggestion)
+    return suggestion
+
+
+def _match_library_paper(db: Session, user: User, suggestion: ProjectSuggestion) -> int | None:
+    """If the suggested paper already exists in a library the user can access,
+    link it so accepting also files it into the project."""
+    query = select(Paper.id, Paper.library_id)
+    if suggestion.doi and suggestion.arxiv_id:
+        query = query.where(
+            (Paper.doi == suggestion.doi) | (Paper.arxiv_id == suggestion.arxiv_id)
+        )
+    elif suggestion.doi:
+        query = query.where(Paper.doi == suggestion.doi)
+    elif suggestion.arxiv_id:
+        query = query.where(Paper.arxiv_id == suggestion.arxiv_id)
+    else:
+        return None
+    if not user.is_admin:
+        query = query.join(
+            LibraryMember,
+            (LibraryMember.library_id == Paper.library_id)
+            & (LibraryMember.user_id == user.id),
+        )
+    row = db.execute(query).first()
+    return row[0] if row else None
+
+
+@router.post("/{project_id}/refresh", response_model=SuggestionBatchResult)
+def refresh_project(
+    project_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """Run built-in discovery (arXiv keyword search) and file new results into
+    the project inbox."""
+    project = _get_project(db, user, project_id)
+    results = discovery.fetch_arxiv(_keywords(project))
+    outcome = _insert_suggestions(
+        db, project, [SuggestionIn(**item) for item in results]
+    )
+    project.last_refreshed_at = datetime.now(timezone.utc)
+    db.commit()
+    return outcome
+
+
+@router.get("/{project_id}/brief", response_class=PlainTextResponse)
+def project_brief(
+    project_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """The whole project rendered as Markdown for LLM/agent consumption:
+    intent, keywords, collected papers with the owner's notes, and
+    instructions for posting suggestions back."""
+    project = _get_project(db, user, project_id)
+    rows = db.execute(
+        select(Paper, Note.content_md)
+        .join(ProjectPaper, ProjectPaper.paper_id == Paper.id)
+        .outerjoin(Note, (Note.paper_id == Paper.id) & (Note.user_id == user.id))
+        .where(ProjectPaper.project_id == project.id)
+        .order_by(ProjectPaper.added_at)
+    ).all()
+
+    lines = [f"# Project: {project.name}\n"]
+    if project.keywords:
+        lines.append(f"Keywords: {project.keywords}\n")
+    if project.description_md.strip():
+        lines.append(f"{project.description_md.strip()}\n")
+    lines.append(f"## Papers in this project ({len(rows)})\n")
+    for paper, note_md in rows:
+        authors = ", ".join(paper.authors)
+        ids = " · ".join(
+            part
+            for part in (
+                f"doi:{paper.doi}" if paper.doi else None,
+                f"arXiv:{paper.arxiv_id}" if paper.arxiv_id else None,
+            )
+            if part
+        )
+        header = f"### {paper.title}" + (f" ({paper.year})" if paper.year else "")
+        meta = " — ".join(part for part in (authors, paper.venue, ids) if part)
+        lines.append(f"{header}\n\n{meta}\n")
+        if paper.abstract:
+            lines.append(f"Abstract: {paper.abstract}\n")
+        if note_md and note_md.strip():
+            lines.append(f"Owner's notes:\n\n{note_md.strip()}\n")
+    lines.append(
+        "## For agents\n\n"
+        "To propose papers for this project, POST a JSON array to "
+        f"`/api/projects/{project.id}/suggestions` using the same bearer token. "
+        "Each item: `{title, authors[], year?, venue?, doi?, arxiv_id?, "
+        "abstract?, url?, source, reason}`. Set `reason` to one sentence on why "
+        "the paper fits this brief. Duplicates by DOI/arXiv id are ignored, so "
+        "posting is idempotent and safe to repeat.\n"
+    )
+    return PlainTextResponse("\n".join(lines), media_type="text/markdown")

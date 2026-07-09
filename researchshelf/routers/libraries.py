@@ -11,14 +11,24 @@ from ..deps import (
     get_library_with_role,
     get_settings_dep,
 )
-from ..models import Library, LibraryMember, Paper, Role, User
+from ..models import (
+    Library,
+    LibraryMember,
+    Note,
+    Paper,
+    ReadingState,
+    ReadingStatus,
+    Role,
+    User,
+)
 from ..scanner import scan_library
 from ..schemas import (
+    ActivityEvent,
     LibraryCreate,
     LibraryDetailOut,
     LibraryOut,
     MemberUpsert,
-    PaperOut,
+    PaperListItem,
     ScanReport,
 )
 
@@ -136,15 +146,24 @@ def scan(
         raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc))
 
 
-@router.get("/{library_id}/papers", response_model=list[PaperOut])
+@router.get("/{library_id}/papers", response_model=list[PaperListItem])
 def list_papers(
     library_id: int,
     q: str | None = None,
+    status: ReadingStatus | None = None,
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
     library = get_library_with_role(db, user, library_id, Role.viewer)
-    query = select(Paper).where(Paper.library_id == library.id)
+    query = (
+        select(Paper, ReadingState, Note.id)
+        .outerjoin(
+            ReadingState,
+            (ReadingState.paper_id == Paper.id) & (ReadingState.user_id == user.id),
+        )
+        .outerjoin(Note, (Note.paper_id == Paper.id) & (Note.user_id == user.id))
+        .where(Paper.library_id == library.id)
+    )
     if q:
         pattern = f"%{q}%"
         query = query.where(
@@ -155,7 +174,90 @@ def list_papers(
                 Paper.doi.ilike(pattern),
             )
         )
-    return db.scalars(query.order_by(Paper.added_at.desc())).all()
+    if status == ReadingStatus.unread:
+        query = query.where(
+            or_(ReadingState.status.is_(None), ReadingState.status == status)
+        )
+    elif status is not None:
+        query = query.where(ReadingState.status == status)
+
+    items = []
+    for paper, state, note_id in db.execute(query.order_by(Paper.added_at.desc())):
+        item = PaperListItem.model_validate(paper)
+        if state:
+            item.reading_status = state.status
+            item.reading_page = state.page
+        item.has_note = note_id is not None
+        items.append(item)
+    return items
+
+
+@router.get("/{library_id}/activity", response_model=list[ActivityEvent])
+def activity(
+    library_id: int,
+    limit: int = 30,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """Team pulse: recently added papers and members' reading milestones.
+    Notes stay private and never appear here."""
+    library = get_library_with_role(db, user, library_id, Role.viewer)
+    events = [
+        ActivityEvent(type="added", paper_id=p.id, paper_title=p.title, at=p.added_at)
+        for p in db.scalars(
+            select(Paper)
+            .where(Paper.library_id == library.id)
+            .order_by(Paper.added_at.desc())
+            .limit(limit)
+        )
+    ]
+    reading = db.execute(
+        select(ReadingState, User.name, Paper)
+        .join(Paper, ReadingState.paper_id == Paper.id)
+        .join(User, ReadingState.user_id == User.id)
+        .where(
+            Paper.library_id == library.id,
+            ReadingState.status != ReadingStatus.unread,
+        )
+        .order_by(ReadingState.updated_at.desc())
+        .limit(limit)
+    )
+    events += [
+        ActivityEvent(
+            type=state.status.value,
+            paper_id=paper.id,
+            paper_title=paper.title,
+            user_name=user_name,
+            at=state.updated_at,
+        )
+        for state, user_name, paper in reading
+    ]
+    events.sort(key=lambda e: e.at, reverse=True)
+    return events[:limit]
+
+
+@router.get("/{library_id}/notes/export.md", response_class=PlainTextResponse)
+def export_notes(
+    library_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """The requesting user's notes across the library, assembled into a single
+    literature-review Markdown document."""
+    library = get_library_with_role(db, user, library_id, Role.viewer)
+    rows = db.execute(
+        select(Note, Paper)
+        .join(Paper, Note.paper_id == Paper.id)
+        .where(Paper.library_id == library.id, Note.user_id == user.id, Note.content_md != "")
+        .order_by(Paper.year.desc().nulls_last(), Paper.title)
+    ).all()
+    sections = [f"# Notes — {library.name}\n"]
+    for note, paper in rows:
+        authors = ", ".join(paper.authors)
+        heading = f"## {paper.title}" + (f" ({paper.year})" if paper.year else "")
+        meta = " — ".join(part for part in (authors, paper.venue, paper.doi) if part)
+        sections.append(f"{heading}\n\n{meta}\n\n{note.content_md.strip()}\n")
+    return PlainTextResponse("\n".join(sections), media_type="text/markdown")
 
 
 @router.get("/{library_id}/export.bib", response_class=PlainTextResponse)

@@ -1,0 +1,332 @@
+<script setup>
+import { computed, onMounted, ref } from 'vue'
+import { useRoute } from 'vue-router'
+import { api } from '../api.js'
+import Modal from '../components/Modal.vue'
+import PaperList from '../components/PaperList.vue'
+
+const props = defineProps({ id: String })
+
+const project = ref(null)
+const papers = ref([])
+const suggestions = ref([])
+const tab = ref(useRoute().query.tab === 'inbox' ? 'inbox' : 'papers')
+const refreshing = ref(false)
+const inboxFilter = ref('')
+const sourceFilter = ref('')
+
+const showSettings = ref(false)
+const settingsForm = ref({})
+const settingsError = ref('')
+
+const showAddPapers = ref(false)
+const pickerQuery = ref('')
+const pickerResults = ref([])
+const pickerLibraries = ref([])
+
+const STALE_MS = 6 * 60 * 60 * 1000
+
+const sources = computed(() => [...new Set(suggestions.value.map((s) => s.source))])
+const visibleSuggestions = computed(() =>
+  suggestions.value.filter((s) => {
+    if (sourceFilter.value && s.source !== sourceFilter.value) return false
+    if (!inboxFilter.value) return true
+    const haystack = `${s.title} ${s.authors.join(' ')} ${s.abstract || ''} ${s.reason}`.toLowerCase()
+    return haystack.includes(inboxFilter.value.toLowerCase())
+  })
+)
+
+onMounted(async () => {
+  await load()
+  autoRefresh()
+})
+
+async function load() {
+  const [proj, projPapers, pending] = await Promise.all([
+    api(`/api/projects/${props.id}`),
+    api(`/api/projects/${props.id}/papers`),
+    api(`/api/projects/${props.id}/suggestions`),
+  ])
+  project.value = proj
+  papers.value = projPapers
+  suggestions.value = pending
+}
+
+function autoRefresh() {
+  if (!project.value?.keywords) return
+  const last = project.value.last_refreshed_at
+  const stale = !last || Date.now() - new Date(last + (last.endsWith('Z') ? '' : 'Z')).getTime() > STALE_MS
+  if (stale) refresh()
+}
+
+async function refresh() {
+  refreshing.value = true
+  try {
+    await api(`/api/projects/${props.id}/refresh`, { method: 'POST' })
+    const [proj, pending] = await Promise.all([
+      api(`/api/projects/${props.id}`),
+      api(`/api/projects/${props.id}/suggestions`),
+    ])
+    project.value = proj
+    suggestions.value = pending
+  } finally {
+    refreshing.value = false
+  }
+}
+
+async function decide(suggestion, status) {
+  await api(`/api/projects/${props.id}/suggestions/${suggestion.id}/status`, {
+    method: 'POST',
+    body: { status },
+  })
+  suggestions.value = suggestions.value.filter((s) => s.id !== suggestion.id)
+  if (status === 'accepted') papers.value = await api(`/api/projects/${props.id}/papers`)
+}
+
+async function removePaper(paper) {
+  await api(`/api/projects/${props.id}/papers/${paper.id}`, { method: 'DELETE' })
+  papers.value = papers.value.filter((p) => p.id !== paper.id)
+}
+
+function openSettings() {
+  settingsForm.value = {
+    name: project.value.name,
+    keywords: project.value.keywords,
+    description_md: project.value.description_md,
+  }
+  settingsError.value = ''
+  showSettings.value = true
+}
+
+async function saveSettings() {
+  try {
+    project.value = await api(`/api/projects/${props.id}`, { method: 'PATCH', body: settingsForm.value })
+    showSettings.value = false
+  } catch (e) {
+    settingsError.value = e.message
+  }
+}
+
+async function openAddPapers() {
+  showAddPapers.value = true
+  pickerQuery.value = ''
+  pickerLibraries.value = await api('/api/libraries')
+  await searchPicker()
+}
+
+async function searchPicker() {
+  const inProject = new Set(papers.value.map((p) => p.id))
+  const results = await Promise.all(
+    pickerLibraries.value.map((lib) =>
+      api(`/api/libraries/${lib.id}/papers${pickerQuery.value ? '?q=' + encodeURIComponent(pickerQuery.value) : ''}`)
+        .then((items) => items.map((p) => ({ ...p, library_name: lib.name })))
+        .catch(() => [])
+    )
+  )
+  pickerResults.value = results.flat().filter((p) => !inProject.has(p.id)).slice(0, 30)
+}
+
+async function addPaper(paper) {
+  await api(`/api/projects/${props.id}/papers/${paper.id}`, { method: 'PUT' })
+  papers.value = await api(`/api/projects/${props.id}/papers`)
+  pickerResults.value = pickerResults.value.filter((p) => p.id !== paper.id)
+}
+</script>
+
+<template>
+  <div v-if="project" class="project">
+    <nav class="breadcrumb small"><router-link to="/">← Home</router-link></nav>
+    <header class="page-head">
+      <div>
+        <h1 class="display page-title">{{ project.name }}</h1>
+        <p v-if="project.keywords" class="muted small">Watching: {{ project.keywords }}</p>
+      </div>
+      <div class="actions">
+        <button class="btn" @click="openSettings">Brief & keywords</button>
+        <a class="btn" :href="`/api/projects/${project.id}/brief`" target="_blank" rel="noopener"
+           title="Markdown view of this project for LLM agents">Agent brief ↗</a>
+      </div>
+    </header>
+
+    <p v-if="project.description_md" class="brief muted">{{ project.description_md }}</p>
+
+    <div class="chips tabs" role="tablist">
+      <button class="chip" :class="{ active: tab === 'papers' }" @click="tab = 'papers'">
+        Papers <span class="count">{{ papers.length }}</span>
+      </button>
+      <button class="chip" :class="{ active: tab === 'inbox' }" @click="tab = 'inbox'">
+        Inbox <span class="count" :class="{ highlight: suggestions.length }">{{ suggestions.length }}</span>
+      </button>
+    </div>
+
+    <section v-if="tab === 'papers'">
+      <div class="toolbar-line">
+        <button class="btn" @click="openAddPapers">+ Add from libraries</button>
+      </div>
+      <PaperList v-if="papers.length" :papers="papers" @remove="removePaper" />
+      <div v-else class="empty card">
+        <span class="glyph">🗂️</span>
+        No papers yet — add them from your libraries, or accept inbox suggestions.
+      </div>
+    </section>
+
+    <section v-else>
+      <div class="toolbar-line inbox-toolbar">
+        <input v-model="inboxFilter" type="search" placeholder="Filter suggestions…" class="inbox-search" />
+        <div class="chips" v-if="sources.length > 1">
+          <button class="chip" :class="{ active: sourceFilter === '' }" @click="sourceFilter = ''">All sources</button>
+          <button
+            v-for="s in sources" :key="s" class="chip"
+            :class="{ active: sourceFilter === s }" @click="sourceFilter = s"
+          >{{ s }}</button>
+        </div>
+        <button class="btn" :disabled="refreshing" @click="refresh">
+          {{ refreshing ? 'Checking…' : '⟳ Check for new papers' }}
+        </button>
+      </div>
+
+      <ul v-if="visibleSuggestions.length" class="suggestion-list">
+        <li v-for="s in visibleSuggestions" :key="s.id" class="card suggestion">
+          <div class="suggestion-body">
+            <span class="display suggestion-title">{{ s.title }}</span>
+            <span class="muted small">
+              {{ s.authors.slice(0, 4).join(', ') }}<template v-if="s.authors.length > 4"> et al.</template>
+              <template v-if="s.venue"> · {{ s.venue }}</template>
+              <template v-if="s.year"> · {{ s.year }}</template>
+            </span>
+            <p v-if="s.reason" class="reason small">“{{ s.reason }}”</p>
+            <p v-else-if="s.abstract" class="reason small abstract-preview">{{ s.abstract }}</p>
+            <span class="suggestion-links small">
+              <span class="badge">{{ s.source }}</span>
+              <a v-if="s.url" :href="s.url" target="_blank" rel="noopener">open ↗</a>
+              <a v-else-if="s.doi" :href="`https://doi.org/${s.doi}`" target="_blank" rel="noopener">doi ↗</a>
+            </span>
+          </div>
+          <div class="suggestion-actions">
+            <button class="btn btn-primary" @click="decide(s, 'accepted')">Accept</button>
+            <button class="btn btn-ghost" @click="decide(s, 'dismissed')">Dismiss</button>
+          </div>
+        </li>
+      </ul>
+      <div v-else class="empty card">
+        <span class="glyph">📭</span>
+        <template v-if="suggestions.length">Nothing matches this filter.</template>
+        <template v-else-if="project.keywords">Inbox is clear. New arXiv matches for your keywords land here.</template>
+        <template v-else>Set keywords in “Brief & keywords” to start watching arXiv, or let an agent post suggestions.</template>
+      </div>
+    </section>
+
+    <Modal v-if="showSettings" title="Brief & keywords" @close="showSettings = false">
+      <form class="modal-form" @submit.prevent="saveSettings">
+        <div>
+          <label for="p-name">Name</label>
+          <input id="p-name" v-model="settingsForm.name" required />
+        </div>
+        <div>
+          <label for="p-keywords">Keywords</label>
+          <input id="p-keywords" v-model="settingsForm.keywords" placeholder="sparse attention, linear transformers" />
+          <p class="muted small hint">Comma-separated. The inbox checks arXiv for these when you open the project.</p>
+        </div>
+        <div>
+          <label for="p-brief">Brief</label>
+          <textarea id="p-brief" v-model="settingsForm.description_md" rows="5"
+            placeholder="Research intent, scope, what counts as relevant. Agents read this." />
+          <p class="muted small hint">Shared with agents via the brief endpoint, along with papers and your notes.</p>
+        </div>
+        <p v-if="settingsError" class="error-text">{{ settingsError }}</p>
+        <button class="btn btn-primary">Save</button>
+      </form>
+    </Modal>
+
+    <Modal v-if="showAddPapers" title="Add papers" @close="showAddPapers = false">
+      <input
+        v-model="pickerQuery" type="search" placeholder="Search your libraries…"
+        class="picker-search" @input="searchPicker"
+      />
+      <ul v-if="pickerResults.length" class="picker-list">
+        <li v-for="p in pickerResults" :key="p.id">
+          <span class="picker-info">
+            <span class="picker-title">{{ p.title }}</span>
+            <span class="muted small">{{ p.library_name }}<template v-if="p.year"> · {{ p.year }}</template></span>
+          </span>
+          <button class="btn" @click="addPaper(p)">Add</button>
+        </li>
+      </ul>
+      <p v-else class="muted small picker-empty">No matching papers in your libraries.</p>
+    </Modal>
+  </div>
+</template>
+
+<style scoped>
+.breadcrumb { margin-bottom: 14px; }
+.page-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
+}
+.page-title { font-size: clamp(22px, 4vw, 28px); }
+.actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.brief { margin-top: 10px; max-width: 680px; white-space: pre-line; }
+
+.tabs { margin: 18px 0 16px; }
+.count {
+  background: var(--surface-2);
+  border-radius: 999px;
+  padding: 0 7px;
+  font-size: 12px;
+}
+.chip.active .count { background: transparent; }
+.chip .count.highlight { background: var(--accent); color: #fff; }
+@media (prefers-color-scheme: dark) {
+  .count.highlight { color: #101223; }
+}
+
+.toolbar-line { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 14px; }
+.inbox-search { max-width: 280px; }
+
+.suggestion-list { list-style: none; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.suggestion {
+  display: flex;
+  gap: 14px;
+  padding: 16px;
+  justify-content: space-between;
+  align-items: flex-start;
+}
+.suggestion-body { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+.suggestion-title { font-size: 16px; }
+.reason { color: var(--text-2); font-style: italic; }
+.abstract-preview {
+  font-style: normal;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.suggestion-links { display: flex; gap: 10px; align-items: center; }
+.suggestion-actions { display: flex; flex-direction: column; gap: 8px; flex: none; }
+@media (max-width: 560px) {
+  .suggestion { flex-direction: column; }
+  .suggestion-actions { flex-direction: row; width: 100%; }
+  .suggestion-actions .btn { flex: 1; }
+}
+
+.modal-form { display: flex; flex-direction: column; gap: 14px; }
+.hint { margin-top: 4px; }
+
+.picker-search { margin: 6px 0 14px; }
+.picker-list {
+  list-style: none;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-height: 50dvh;
+  overflow-y: auto;
+}
+.picker-list li { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+.picker-info { display: flex; flex-direction: column; min-width: 0; }
+.picker-title { font-weight: 550; }
+.picker-empty { padding: 12px 0; }
+</style>

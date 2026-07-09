@@ -141,6 +141,84 @@ class CollectionPaper(Base):
     paper_id: Mapped[int] = mapped_column(ForeignKey("papers.id"), index=True)
 
 
+class SuggestionStatus(str, enum.Enum):
+    pending = "pending"
+    accepted = "accepted"
+    dismissed = "dismissed"
+
+
+class Project(Base):
+    """A personal research workspace: a brief describing intent, papers pulled
+    from any accessible library, and an inbox of suggested papers."""
+
+    __tablename__ = "projects"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(255))
+    description_md: Mapped[str] = mapped_column(Text, default="")
+    keywords: Mapped[str] = mapped_column(Text, default="")
+    created_by: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    last_refreshed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+
+class ProjectPaper(Base):
+    __tablename__ = "project_papers"
+    __table_args__ = (UniqueConstraint("project_id", "paper_id"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id"), index=True)
+    paper_id: Mapped[int] = mapped_column(ForeignKey("papers.id"), index=True)
+    added_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class ProjectSuggestion(Base):
+    """An externally-proposed paper waiting in a project's inbox. Posted by
+    the built-in arXiv discovery or by any agent via the API."""
+
+    __tablename__ = "project_suggestions"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id"), index=True)
+    title: Mapped[str] = mapped_column(Text)
+    authors_json: Mapped[str] = mapped_column(Text, default="[]")
+    year: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    venue: Mapped[str | None] = mapped_column(Text, nullable=True)
+    doi: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    arxiv_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    abstract: Mapped[str | None] = mapped_column(Text, nullable=True)
+    url: Mapped[str | None] = mapped_column(Text, nullable=True)
+    source: Mapped[str] = mapped_column(String(64), default="agent")
+    reason: Mapped[str] = mapped_column(Text, default="")
+    status: Mapped[SuggestionStatus] = mapped_column(
+        Enum(SuggestionStatus), default=SuggestionStatus.pending
+    )
+    paper_id: Mapped[int | None] = mapped_column(ForeignKey("papers.id"), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+    @property
+    def authors(self) -> list[str]:
+        return json.loads(self.authors_json)
+
+    @authors.setter
+    def authors(self, value: list[str]) -> None:
+        self.authors_json = json.dumps(value)
+
+
+class Note(Base):
+    """One private Markdown note per user per paper — the unit that library-wide
+    literature-review export is assembled from."""
+
+    __tablename__ = "notes"
+    __table_args__ = (UniqueConstraint("user_id", "paper_id"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    paper_id: Mapped[int] = mapped_column(ForeignKey("papers.id"), index=True)
+    content_md: Mapped[str] = mapped_column(Text, default="")
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
+
+
 class ReadingState(Base):
     __tablename__ = "reading_states"
     __table_args__ = (UniqueConstraint("user_id", "paper_id"),)

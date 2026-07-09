@@ -1,0 +1,73 @@
+import { ref } from 'vue'
+
+export const token = ref(localStorage.getItem('rs_token'))
+export const currentUser = ref(null)
+
+export function setToken(value) {
+  token.value = value
+  if (value) localStorage.setItem('rs_token', value)
+  else localStorage.removeItem('rs_token')
+}
+
+export class ApiError extends Error {
+  constructor(status, detail) {
+    super(detail)
+    this.status = status
+  }
+}
+
+export async function api(path, { method = 'GET', body, raw = false } = {}) {
+  const headers = {}
+  if (token.value) headers.Authorization = `Bearer ${token.value}`
+  if (body !== undefined) headers['Content-Type'] = 'application/json'
+  const resp = await fetch(path, {
+    method,
+    headers,
+    body: body !== undefined ? JSON.stringify(body) : undefined,
+  })
+  if (resp.status === 401) {
+    setToken(null)
+    currentUser.value = null
+    if (!path.startsWith('/api/auth')) window.location.assign('/login')
+  }
+  if (!resp.ok) {
+    let detail = resp.statusText
+    try {
+      const data = await resp.json()
+      if (typeof data.detail === 'string') detail = data.detail
+    } catch {}
+    throw new ApiError(resp.status, detail)
+  }
+  if (resp.status === 204) return null
+  return raw ? resp.text() : resp.json()
+}
+
+export async function loadCurrentUser() {
+  if (!token.value) return null
+  try {
+    currentUser.value = await api('/api/me')
+  } catch {
+    currentUser.value = null
+  }
+  return currentUser.value
+}
+
+export function logout() {
+  setToken(null)
+  currentUser.value = null
+  window.location.assign('/login')
+}
+
+export function authorizedUrl(path) {
+  return { url: window.location.origin + path, headers: { Authorization: `Bearer ${token.value}` } }
+}
+
+export async function downloadText(path, filename) {
+  const text = await api(path, { raw: true })
+  const blob = new Blob([text], { type: 'text/plain' })
+  const link = document.createElement('a')
+  link.href = URL.createObjectURL(blob)
+  link.download = filename
+  link.click()
+  URL.revokeObjectURL(link.href)
+}
