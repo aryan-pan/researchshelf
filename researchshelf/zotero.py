@@ -45,8 +45,7 @@ def import_zotero(
     if not sqlite_file.is_file():
         raise FileNotFoundError(f"no zotero.sqlite in {zotero_dir}")
 
-    items = _read_items(sqlite_file, zotero_dir / "storage")
-    collections = _read_collections(sqlite_file)
+    items, collections = _read_zotero_data(sqlite_file, zotero_dir / "storage")
 
     library_root = Path(library.folder_path).resolve()
     dest_root = library_root / "zotero"
@@ -85,7 +84,7 @@ def import_zotero(
             doi=item.fields.get("DOI") or None,
             arxiv_id=arxiv_match.group(1) if arxiv_match else None,
             abstract=item.fields.get("abstractNote") or None,
-            file_path=str(dest.relative_to(library_root)),
+            file_path=dest.relative_to(library_root).as_posix(),
             file_sha256=file_hash,
             file_size=dest.stat().st_size,
             metadata_source="zotero",
@@ -119,15 +118,27 @@ def import_zotero(
     }
 
 
-def _read_items(sqlite_file: Path, storage_dir: Path) -> list[ZoteroItem]:
+def _read_zotero_data(
+    sqlite_file: Path, storage_dir: Path
+) -> tuple[list[ZoteroItem], dict[int, tuple[str, int | None]]]:
     # Zotero holds a lock on its live database, so query a snapshot copy.
-    with tempfile.NamedTemporaryFile(suffix=".sqlite") as tmp:
-        shutil.copyfile(sqlite_file, tmp.name)
-        conn = sqlite3.connect(f"file:{tmp.name}?mode=ro", uri=True)
+    # A TemporaryDirectory (not NamedTemporaryFile) so the copy can be opened
+    # by name on Windows; as_uri() so drive letters survive the sqlite URI.
+    with tempfile.TemporaryDirectory() as tmp:
+        snapshot = Path(tmp) / "zotero.sqlite"
+        shutil.copyfile(sqlite_file, snapshot)
+        conn = sqlite3.connect(f"{snapshot.as_uri()}?mode=ro", uri=True)
         try:
-            return _query_items(conn, storage_dir)
+            items = _query_items(conn, storage_dir)
+            collections = {
+                cid: (name, parent)
+                for cid, name, parent in conn.execute(
+                    "SELECT collectionID, collectionName, parentCollectionID FROM collections"
+                )
+            }
         finally:
             conn.close()
+    return items, collections
 
 
 def _query_items(conn: sqlite3.Connection, storage_dir: Path) -> list[ZoteroItem]:
@@ -186,21 +197,6 @@ def _query_items(conn: sqlite3.Connection, storage_dir: Path) -> list[ZoteroItem
             items[item_id].collection_ids.append(collection_id)
 
     return list(items.values())
-
-
-def _read_collections(sqlite_file: Path) -> dict[int, tuple[str, int | None]]:
-    with tempfile.NamedTemporaryFile(suffix=".sqlite") as tmp:
-        shutil.copyfile(sqlite_file, tmp.name)
-        conn = sqlite3.connect(f"file:{tmp.name}?mode=ro", uri=True)
-        try:
-            return {
-                cid: (name, parent)
-                for cid, name, parent in conn.execute(
-                    "SELECT collectionID, collectionName, parentCollectionID FROM collections"
-                )
-            }
-        finally:
-            conn.close()
 
 
 def _ensure_collection(

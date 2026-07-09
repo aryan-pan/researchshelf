@@ -260,8 +260,9 @@ function timeAgo(iso) {
             placeholder="/home/you/Zotero" />
           <p class="muted small hint">
             The folder containing <span class="mono">zotero.sqlite</span> and
-            <span class="mono">storage/</span>. If ResearchShelf runs in Docker,
-            mount it into the container first.
+            <span class="mono">storage/</span> — usually <span class="mono">~/Zotero</span>
+            on Linux/macOS or <span class="mono">C:\Users\you\Zotero</span> on Windows.
+            If ResearchShelf runs in Docker, mount it into the container first.
           </p>
         </div>
         <p v-if="importError" class="error-text">{{ importError }}</p>

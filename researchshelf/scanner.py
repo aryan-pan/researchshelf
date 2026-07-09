@@ -37,9 +37,10 @@ def scan_library(db: Session, library: Library, settings: Settings) -> dict:
     )
     added, skipped, errors = 0, 0, []
 
-    for pdf_path in sorted(root.rglob("*.pdf")):
-        if not pdf_path.is_file():
-            continue
+    pdf_paths = sorted(
+        p for p in root.rglob("*") if p.is_file() and p.suffix.lower() == ".pdf"
+    )
+    for pdf_path in pdf_paths:
         try:
             file_hash = sha256_file(pdf_path)
         except OSError as exc:
@@ -60,7 +61,7 @@ def scan_library(db: Session, library: Library, settings: Settings) -> dict:
             doi=meta.doi,
             arxiv_id=meta.arxiv_id,
             abstract=meta.abstract,
-            file_path=str(pdf_path.relative_to(root)),
+            file_path=pdf_path.relative_to(root).as_posix(),
             file_sha256=file_hash,
             file_size=pdf_path.stat().st_size,
             metadata_source=meta.source,

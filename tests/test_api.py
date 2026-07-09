@@ -43,25 +43,29 @@ def test_scan_indexes_pdfs_and_is_idempotent(
     make_pdf(library_dir / "attention.pdf", title="Attention Is All You Need",
              author="Vaswani; Shazeer")
     make_pdf(library_dir / "nested" / "untitled.pdf")
+    make_pdf(library_dir / "SHOUTY.PDF", title="Uppercase Extension")
     library_id = create_library(client, admin_token, library_dir)
 
     report = client.post(
         f"/api/libraries/{library_id}/scan", headers=auth(admin_token)
     ).json()
-    assert report == {"added": 2, "skipped": 0, "errors": []}
+    assert report == {"added": 3, "skipped": 0, "errors": []}
 
     report = client.post(
         f"/api/libraries/{library_id}/scan", headers=auth(admin_token)
     ).json()
-    assert report["added"] == 0 and report["skipped"] == 2
+    assert report["added"] == 0 and report["skipped"] == 3
 
     papers = client.get(
         f"/api/libraries/{library_id}/papers", headers=auth(admin_token)
     ).json()
-    assert len(papers) == 2
+    assert len(papers) == 3
     titles = {p["title"] for p in papers}
     assert "Attention Is All You Need" in titles
     assert "untitled" in titles  # falls back to file stem
+    assert "Uppercase Extension" in titles
+    nested = next(p for p in papers if p["title"] == "untitled")
+    assert "\\" not in nested["file_path"]  # stored POSIX-style on every platform
     by_title = {p["title"]: p for p in papers}
     assert by_title["Attention Is All You Need"]["authors"] == ["Vaswani", "Shazeer"]
 
