@@ -1,0 +1,74 @@
+"""Library folder scanning: find PDFs, dedup by hash, extract + enrich metadata."""
+
+import hashlib
+import logging
+from pathlib import Path
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from .config import Settings
+from .metadata import enrich_from_crossref, extract_local
+from .models import Library, Paper
+
+logger = logging.getLogger(__name__)
+
+
+def sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as fh:
+        for chunk in iter(lambda: fh.read(1 << 20), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def scan_library(db: Session, library: Library, settings: Settings) -> dict:
+    """Scan the library folder for PDFs and index anything new.
+
+    Idempotent: files already indexed (same sha256 in this library) are
+    skipped, so renames/moves inside the folder don't duplicate papers.
+    """
+    root = Path(library.folder_path).resolve()
+    if not root.is_dir():
+        raise FileNotFoundError(f"library folder does not exist: {root}")
+
+    known_hashes = set(
+        db.scalars(select(Paper.file_sha256).where(Paper.library_id == library.id)).all()
+    )
+    added, skipped, errors = 0, 0, []
+
+    for pdf_path in sorted(root.rglob("*.pdf")):
+        if not pdf_path.is_file():
+            continue
+        try:
+            file_hash = sha256_file(pdf_path)
+        except OSError as exc:
+            errors.append(f"{pdf_path.name}: {exc}")
+            continue
+        if file_hash in known_hashes:
+            skipped += 1
+            continue
+
+        meta = extract_local(pdf_path)
+        meta = enrich_from_crossref(meta, settings)
+
+        paper = Paper(
+            library_id=library.id,
+            title=meta.title or pdf_path.stem,
+            year=meta.year,
+            venue=meta.venue,
+            doi=meta.doi,
+            arxiv_id=meta.arxiv_id,
+            abstract=meta.abstract,
+            file_path=str(pdf_path.relative_to(root)),
+            file_sha256=file_hash,
+            file_size=pdf_path.stat().st_size,
+            metadata_source=meta.source,
+        )
+        paper.authors = meta.authors
+        db.add(paper)
+        known_hashes.add(file_hash)
+        added += 1
+
+    db.commit()
+    return {"added": added, "skipped": skipped, "errors": errors}
