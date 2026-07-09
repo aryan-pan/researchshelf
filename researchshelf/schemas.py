@@ -1,0 +1,104 @@
+from datetime import datetime
+
+from pydantic import BaseModel, EmailStr, Field
+
+from .models import ReadingStatus, Role
+
+
+class RegisterRequest(BaseModel):
+    email: EmailStr
+    name: str = Field(min_length=1)
+    password: str = Field(min_length=8)
+
+
+class LoginRequest(BaseModel):
+    email: EmailStr
+    password: str
+
+
+class TokenResponse(BaseModel):
+    token: str
+    expires_at: datetime
+
+
+class UserOut(BaseModel):
+    id: int
+    email: str
+    name: str
+    is_admin: bool
+
+    model_config = {"from_attributes": True}
+
+
+class LibraryCreate(BaseModel):
+    name: str = Field(min_length=1)
+    folder_path: str = Field(min_length=1)
+
+
+class MemberOut(BaseModel):
+    user: UserOut
+    role: Role
+
+    model_config = {"from_attributes": True}
+
+
+class MemberUpsert(BaseModel):
+    email: EmailStr
+    role: Role
+
+
+class LibraryOut(BaseModel):
+    id: int
+    name: str
+    folder_path: str
+    paper_count: int = 0
+    my_role: Role | None = None
+
+
+class LibraryDetailOut(LibraryOut):
+    members: list[MemberOut] = []
+
+
+class ScanReport(BaseModel):
+    added: int
+    skipped: int
+    errors: list[str] = []
+
+
+class PaperOut(BaseModel):
+    id: int
+    library_id: int
+    title: str
+    authors: list[str]
+    year: int | None
+    venue: str | None
+    doi: str | None
+    arxiv_id: str | None
+    abstract: str | None
+    file_path: str
+    file_size: int
+    metadata_source: str
+    added_at: datetime
+
+    model_config = {"from_attributes": True}
+
+
+class PaperPatch(BaseModel):
+    title: str | None = None
+    authors: list[str] | None = None
+    year: int | None = None
+    venue: str | None = None
+    doi: str | None = None
+    arxiv_id: str | None = None
+    abstract: str | None = None
+
+
+class ReadingStateIn(BaseModel):
+    status: ReadingStatus
+    page: int = Field(default=0, ge=0)
+
+
+class ReadingStateOut(ReadingStateIn):
+    updated_at: datetime
+
+    model_config = {"from_attributes": True}
