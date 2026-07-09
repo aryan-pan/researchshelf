@@ -2,7 +2,7 @@ from datetime import datetime
 
 from pydantic import BaseModel, EmailStr, Field
 
-from .models import ReadingStatus, Role
+from .models import ReadingStatus, Role, SuggestionStatus
 
 
 class RegisterRequest(BaseModel):
@@ -81,6 +81,99 @@ class PaperOut(BaseModel):
     added_at: datetime
 
     model_config = {"from_attributes": True}
+
+
+class PaperListItem(PaperOut):
+    """Paper plus the requesting user's own reading state and note flag."""
+
+    reading_status: ReadingStatus = ReadingStatus.unread
+    reading_page: int = 0
+    has_note: bool = False
+
+
+class ContinueReadingItem(BaseModel):
+    paper: PaperOut
+    library_name: str
+    page: int
+    updated_at: datetime
+
+
+class ActivityEvent(BaseModel):
+    type: str  # "added" | "reading" | "read"
+    paper_id: int
+    paper_title: str
+    user_name: str | None = None
+    at: datetime
+
+
+class NoteIn(BaseModel):
+    content_md: str
+
+
+class NoteOut(NoteIn):
+    updated_at: datetime
+
+    model_config = {"from_attributes": True}
+
+
+class AuthStatus(BaseModel):
+    setup_required: bool
+
+
+class ProjectCreate(BaseModel):
+    name: str = Field(min_length=1)
+    description_md: str = ""
+    keywords: str = ""
+
+
+class ProjectPatch(BaseModel):
+    name: str | None = None
+    description_md: str | None = None
+    keywords: str | None = None
+
+
+class ProjectOut(BaseModel):
+    id: int
+    name: str
+    description_md: str
+    keywords: str
+    created_at: datetime
+    last_refreshed_at: datetime | None
+    paper_count: int = 0
+    pending_count: int = 0
+
+    model_config = {"from_attributes": True}
+
+
+class SuggestionIn(BaseModel):
+    title: str = Field(min_length=1)
+    authors: list[str] = []
+    year: int | None = None
+    venue: str | None = None
+    doi: str | None = None
+    arxiv_id: str | None = None
+    abstract: str | None = None
+    url: str | None = None
+    source: str = "agent"
+    reason: str = ""
+
+
+class SuggestionOut(SuggestionIn):
+    id: int
+    status: SuggestionStatus
+    paper_id: int | None
+    created_at: datetime
+
+    model_config = {"from_attributes": True}
+
+
+class SuggestionBatchResult(BaseModel):
+    added: int
+    duplicates: int
+
+
+class SuggestionStatusIn(BaseModel):
+    status: SuggestionStatus
 
 
 class PaperPatch(BaseModel):

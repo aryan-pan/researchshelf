@@ -2,50 +2,100 @@
 
 A self-hosted, server-first library for research papers. Think Audiobookshelf /
 Plex for PDFs of papers: one server owns the library, any browser is a client.
-Zotero-adjacent, but built around three things Zotero can't do well:
+Zotero-adjacent, but built around four things Zotero can't do well:
 
 1. **Team libraries on your own hardware.** Zotero groups route through
    zotero.org (300MB free storage, files on their servers). ResearchShelf
    makes a shared lab library a first-class, self-hosted concept with
    per-library roles.
-2. **Server-side intelligence.** Full-text search, GROBID metadata extraction,
-   embeddings/RAG — compute that can't be assumed on every laptop but is fine
-   as a docker-compose sidecar.
-3. **Automated acquisition.** Subscribe to arXiv queries / OpenAlex alerts and
-   triage new papers in an inbox — "Sonarr for papers."
+2. **A researcher workflow, not just filing.** The loop a researcher lives is
+   *discover → triage → read → take notes → cite*. Reading states, a
+   triage-first library view, per-paper notes that assemble into a literature
+   review, and one-click citekeys serve that loop directly.
+3. **Projects with a discovery inbox.** A project is a workspace around one
+   research question: its own papers, a written brief, and an inbox that
+   fills with newly published matches to watch keywords — accepted or
+   dismissed like an email inbox.
+4. **Agent access as a first-class API.** Any LLM agent holding a bearer
+   token can read a project's full context as Markdown and post paper
+   suggestions back, idempotently. The server doesn't embed an LLM; it gives
+   one a well-shaped place to work.
 
 ## Design principles
 
 - **Filesystem is the source of truth for files.** A library points at a
   folder of PDFs; the server scans and indexes it (like Plex scanning a media
-  folder). Metadata lives in the database, files stay portable. Users are
-  never locked in — deleting ResearchShelf leaves a folder of PDFs.
+  folder). Metadata lives in the database, files stay portable. Deleting
+  ResearchShelf leaves a folder of PDFs.
 - **Zero-config core, optional sidecars.** The core is one container with
   SQLite. GROBID, Meilisearch, and an LLM runtime are optional add-ons the
   server detects and uses when present.
 - **API-first.** Everything the UI does goes through the REST API, so
-  Obsidian plugins, CI jobs pulling a `.bib`, and scripts are all first-class.
+  Obsidian plugins, CI jobs pulling a `.bib`, and agents are all first-class.
+- **Every feature works on a phone.** The web UI is a responsive SPA; there
+  is no capability that requires a desktop.
 - **Don't fight Zotero's moats — interoperate.** Capture: implement the
   Zotero connector's local HTTP protocol so the official browser extension
   can save into ResearchShelf. Cite-while-you-write: punt; serve
   BibTeX/CSL-JSON and let pandoc/LaTeX/Zotero handle documents.
 
-## Multi-user model (the wedge feature)
+## Multi-user model
 
 - **Users**: the first registered user becomes admin; after that, only admins
   create accounts (a self-hosted server should not have open registration).
 - **Libraries**: each library maps to one folder on disk and has members.
-  A personal library has one member; a team library has many.
 - **Roles** per library:
-  - `viewer` — read papers, search, export, keep private reading state.
+  - `viewer` — read papers, search, export, keep private reading state/notes.
   - `editor` — everything above, plus scan, edit metadata, manage collections.
   - `owner` — everything above, plus manage members and library settings.
   - Server admins implicitly have owner rights everywhere.
-- **Per-user state on shared papers**: reading status/progress and (later)
-  private annotations are always per-user; annotations can be explicitly
-  shared with the library ("reading group" mode).
+- **Per-user state on shared papers**: reading status/progress and notes are
+  always per-user. The library activity feed ("team pulse") shows papers
+  added and members' reading milestones; notes never appear in it.
+- **Projects are personal** to their creator today; shared projects are on
+  the roadmap.
 
-## Data model (v1)
+## Projects and the discovery inbox
+
+A project carries:
+
+- a **brief** (Markdown): the research intent, scope, what counts as relevant;
+- **keywords**: comma-separated terms the built-in discovery watches;
+- **papers**: links to papers in any library the owner can access;
+- an **inbox** of suggestions with `pending / accepted / dismissed` status.
+
+Suggestions arrive from two sources:
+
+- **Built-in discovery**: `POST /api/projects/{id}/refresh` searches arXiv
+  for the keywords (no API key needed). The web UI triggers this
+  automatically when a project is opened and its last refresh is stale, so
+  the inbox refills as you work. Additional built-in sources (OpenAlex,
+  Crossref alerts) follow the same insert path.
+- **Agents**: any process holding a user token can post suggestions.
+
+Deduplication is by DOI / arXiv id against both existing suggestions and
+papers already in the project, which makes posting idempotent. Accepting a
+suggestion that matches a paper already in an accessible library links and
+files it into the project automatically.
+
+### Agent contract
+
+`GET /api/projects/{id}/brief` returns the whole project as Markdown — name,
+keywords, brief, every collected paper with metadata/abstract and the owner's
+notes — followed by instructions for posting suggestions back
+(`POST /api/projects/{id}/suggestions`, JSON array, `reason` field for a
+one-sentence relevance justification). A typical loop for Claude or any
+tool-using LLM:
+
+1. read the brief;
+2. search external sources (arXiv, OpenAlex, Semantic Scholar);
+3. post candidates with reasons — duplicates are ignored server-side;
+4. the researcher triages them in the project inbox.
+
+An MCP server wrapping these endpoints is on the roadmap; the REST contract
+is deliberately simple enough to use without one.
+
+## Data model
 
 | Table | Purpose |
 |---|---|
@@ -56,82 +106,111 @@ Zotero-adjacent, but built around three things Zotero can't do well:
 | `papers` | title, authors (JSON), year, venue, DOI, arXiv id, abstract, relative file path, file sha256, metadata source |
 | `collections` / `collection_papers` | virtual folders within a library (DB-level, never moves files) |
 | `reading_states` | (user, paper) → status unread/reading/read, page |
+| `notes` | (user, paper) → private Markdown note |
+| `projects` | name, brief, keywords, owner, last_refreshed_at |
+| `project_papers` | (project, paper) |
+| `project_suggestions` | external paper metadata + source + reason + status |
 
 Papers are deduplicated within a library by file sha256; DOI/arXiv id are the
-cross-version identity keys used by later enrichment and dedup passes.
+cross-version identity keys used by enrichment, suggestion dedup, and
+suggestion→paper matching.
 
 ## Ingestion pipeline
 
 ```
 folder scan ──► hash/dedup ──► local extract ──► enrichment ──► index
- (v1)            (v1)          pypdf title +     Crossref by    SQL LIKE (v1)
-                               DOI regex (v1)    DOI (v1)       Meilisearch (v2)
-                                                 GROBID (v2)
-                                                 OpenAlex/S2 (v2)
+                               pypdf title +     Crossref by    SQL LIKE
+                               DOI/arXiv regex   DOI            (Meilisearch later)
 ```
 
-- **v1 (this scaffold)**: recursive PDF scan, sha256 dedup, title from PDF
-  metadata, DOI regex over the first pages, optional Crossref lookup by DOI
-  (title/authors/year/venue). Scan is synchronous.
-- **v2**: GROBID sidecar for robust header + reference extraction (references
-  feed the citation graph), OCR fallback (ocrmypdf) for scanned papers,
-  background job queue for scans, watch-folder auto-import.
+Current: recursive PDF scan, sha256 dedup, title/author from PDF metadata,
+DOI + arXiv id regex over the first pages, optional Crossref lookup by DOI
+(title/authors/year/venue/abstract); failures degrade gracefully to local
+extraction. Scan is synchronous.
 
-## API surface (v1)
+Next: GROBID sidecar for robust header + reference extraction (references
+feed the citation graph), OCR fallback (ocrmypdf) for scanned papers,
+background job queue, watch-folder auto-import.
+
+## API surface
 
 ```
 POST /api/auth/register        first user only → admin
 POST /api/auth/login           → bearer token
+GET  /api/auth/status          setup_required flag for first-run UI
 GET  /api/me
+GET  /api/me/reading           continue-reading list across libraries
 POST /api/users                admin: create user
 
 GET/POST /api/libraries
 GET  /api/libraries/{id}                     members + stats
 POST /api/libraries/{id}/members             owner: add/update role
 POST /api/libraries/{id}/scan                editor: scan folder → report
-GET  /api/libraries/{id}/papers?q=           search title/authors/doi/venue
+GET  /api/libraries/{id}/papers?q=&status=   search + triage filter
+GET  /api/libraries/{id}/activity            team pulse feed
 GET  /api/libraries/{id}/export.bib          always-current BibTeX
+GET  /api/libraries/{id}/notes/export.md     my notes as a review document
 
 GET    /api/papers/{id}
 PATCH  /api/papers/{id}                      editor: fix metadata
 GET    /api/papers/{id}/file                 stream the PDF
-PUT    /api/papers/{id}/reading-state        per-user status/page
+GET    /api/papers/{id}/export.bib
+GET/PUT /api/papers/{id}/note                private Markdown note
+GET/PUT /api/papers/{id}/reading-state       per-user status/page
+
+GET/POST /api/projects
+GET/PATCH/DELETE /api/projects/{id}
+GET  /api/projects/{id}/papers
+PUT/DELETE /api/projects/{id}/papers/{pid}
+GET  /api/projects/{id}/brief                Markdown project context for agents
+GET  /api/projects/{id}/suggestions?status_filter=
+POST /api/projects/{id}/suggestions          agents: propose papers (idempotent)
+POST /api/projects/{id}/suggestions/{sid}/status
+POST /api/projects/{id}/refresh              built-in arXiv discovery
 ```
+
+## Web UI
+
+Vue 3 SPA (Vite, `web/`), built into `researchshelf/static/` and served by
+the same FastAPI process; strictly a client of the public API. Design: system
+font stack with a serif display face for paper titles, light/dark via
+`prefers-color-scheme`, and responsive layouts down to phone widths with all
+functionality preserved. The PDF reader is pdf.js with lazy page rendering,
+zoom, and reading-progress sync (resume on any device).
 
 ## Roadmap
 
-**Phase 1 — library core (this scaffold)**
-Auth, team libraries with roles, folder scan + Crossref enrichment, search,
-PDF streaming, reading state, BibTeX export.
+**Done**: library core (auth, team libraries/roles, scan + Crossref
+enrichment, search, streaming, reading states, BibTeX), researcher workflow
+(triage filters, continue-reading, notes + review export, citekey copy,
+activity feed), projects (workspaces, arXiv inbox, agent brief/suggestions),
+responsive web UI with PDF reader.
 
-**Phase 2 — reading & capture**
-Web PDF reader (PDF.js) with server-side highlights/notes, Markdown/Obsidian
-annotation export, Zotero connector protocol endpoint (port 23119 relay) so
-the official browser extension saves into ResearchShelf, Zotero library
-import, watch folders, GROBID + full-text search (Meilisearch sidecar).
+**Next — capture & reading depth**
+Zotero connector protocol endpoint so the official browser extension saves
+into ResearchShelf; Zotero library import; watch folders; in-reader
+highlights/annotations stored server-side and exported to Markdown; GROBID
+sidecar; full-text search (Meilisearch sidecar).
 
-**Phase 3 — research intelligence**
-- Acquisition feeds: arXiv category/query and OpenAlex author/keyword
-  subscriptions → per-user or per-library triage inbox.
-- Citation graph from GROBID references: what in your library cites what;
-  external cited-by counts.
-- Retraction watch (Crossref retraction data) and preprint→published version
-  detection. Flag affected papers prominently.
-- Embeddings: semantic search, "more like this", RAG chat over the corpus
-  with page-level citations (Ollama or API key; strictly optional).
+**Then — research intelligence**
+More discovery sources (OpenAlex author/keyword alerts, Crossref); an MCP
+server exposing the project/agent endpoints; citation graph from GROBID
+references; retraction watch and preprint→published detection; optional
+embeddings for semantic search and RAG chat over the corpus with page-level
+citations.
 
-**Phase 4 — collaboration polish**
-Reading groups (shared annotation threads), per-collection BibTeX with stable
-citekeys (Better-BibTeX-style), public read-only shares, OIDC/SSO for
-institutional deployments.
+**Later — collaboration**
+Shared projects; reading groups with shared annotation threads;
+per-collection BibTeX with stable citekeys; public read-only shares;
+OIDC/SSO for institutional deployments.
 
 ## Stack
 
 - **Backend**: Python 3.11+, FastAPI, SQLAlchemy 2 + SQLite (WAL). Postgres
-  can be offered later behind the same ORM if team deployments need it.
-  Python is chosen for the Phase 2/3 ecosystem (GROBID clients, pdf tooling,
-  embeddings).
-- **Frontend (Phase 2)**: Vue 3 SPA served by the same container; the v1
-  scaffold ships API-only with a placeholder page.
-- **Deployment**: single Docker image; docker-compose with optional
-  `grobid`, `meilisearch`, `ollama` profiles.
+  can be offered later behind the same ORM. Python is chosen for the
+  GROBID/pdf/embeddings ecosystem the roadmap depends on.
+- **Frontend**: Vue 3 + Vite + pdf.js, no CSS framework — a small hand-rolled
+  design system in `web/src/style.css`.
+- **Deployment**: single Docker image (multi-stage: Node builds the SPA,
+  Python serves it); docker-compose with optional `grobid`, `meilisearch`,
+  `ollama` profiles later.

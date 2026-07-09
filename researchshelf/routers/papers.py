@@ -1,13 +1,21 @@
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, PlainTextResponse
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from ..bibtex import paper_to_bibtex
 from ..deps import get_current_user, get_db, get_library_with_role
-from ..models import Paper, ReadingState, Role, User
-from ..schemas import PaperOut, PaperPatch, ReadingStateIn, ReadingStateOut
+from ..models import Note, Paper, ReadingState, Role, User
+from ..schemas import (
+    NoteIn,
+    NoteOut,
+    PaperOut,
+    PaperPatch,
+    ReadingStateIn,
+    ReadingStateOut,
+)
 
 router = APIRouter(prefix="/api/papers", tags=["papers"])
 
@@ -82,6 +90,50 @@ def put_reading_state(
     db.commit()
     db.refresh(state)
     return state
+
+
+@router.get("/{paper_id}/export.bib", response_class=PlainTextResponse)
+def export_paper_bibtex(
+    paper_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    paper = _get_paper(db, user, paper_id, Role.viewer)
+    return PlainTextResponse(
+        paper_to_bibtex(paper, set()) + "\n", media_type="application/x-bibtex"
+    )
+
+
+@router.get("/{paper_id}/note", response_model=NoteOut | None)
+def get_note(
+    paper_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    _get_paper(db, user, paper_id, Role.viewer)
+    return db.scalar(
+        select(Note).where(Note.user_id == user.id, Note.paper_id == paper_id)
+    )
+
+
+@router.put("/{paper_id}/note", response_model=NoteOut)
+def put_note(
+    paper_id: int,
+    req: NoteIn,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    _get_paper(db, user, paper_id, Role.viewer)
+    note = db.scalar(
+        select(Note).where(Note.user_id == user.id, Note.paper_id == paper_id)
+    )
+    if note is None:
+        note = Note(user_id=user.id, paper_id=paper_id)
+        db.add(note)
+    note.content_md = req.content_md
+    db.commit()
+    db.refresh(note)
+    return note
 
 
 @router.get("/{paper_id}/reading-state", response_model=ReadingStateOut | None)

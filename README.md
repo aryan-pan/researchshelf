@@ -2,31 +2,55 @@
 
 Self-hosted, server-first library for research papers — Audiobookshelf/Plex
 for PDFs, Zotero-adjacent but built for your own hardware. Point it at a
-folder of papers, and it indexes, enriches, and serves them to your whole
-team from any browser.
+folder of papers and it indexes, enriches, and serves them to your whole
+team, in any browser, on any device.
 
 **Why not just Zotero?** Zotero is a great desktop client, but shared group
 libraries route through zotero.org (storage quotas, your files on their
 servers), and its sync server isn't practically self-hostable. ResearchShelf
 is the opposite shape: one server you own is the source of truth, browsers
-are the clients, and a shared lab library with per-user roles is the core
+are the clients, and a shared lab library with per-user roles is a core
 primitive — not an add-on.
 
-See [docs/SPEC.md](docs/SPEC.md) for the full architecture, multi-user
-model, and roadmap (web reader, Zotero-connector capture, arXiv/OpenAlex
-subscription feeds, citation graph, semantic search).
+![Home — continue reading, projects, libraries](docs/screenshots/home-desktop.png)
 
-## Status: v1 core (API-only)
+## Features
 
-- First-user-is-admin auth with bearer tokens; admins create further accounts
-- Team libraries mapped to folders on disk, with `viewer`/`editor`/`owner` roles
+**Library**
+- Team libraries mapped to folders on disk, with `viewer`/`editor`/`owner`
+  roles per member; the filesystem stays the source of truth
 - Folder scanning: sha256 dedup, title/author from PDF metadata, DOI + arXiv
   id detection, optional Crossref enrichment
-- Search, PDF streaming, metadata editing, per-user reading state
-- Always-current BibTeX export per library (`/api/libraries/{id}/export.bib`)
+- Search plus triage-first filters (Inbox / Reading / Read)
+- Team activity feed: papers added, who started or finished what
 
-The filesystem stays the source of truth for files — delete ResearchShelf and
-you still have your folder of PDFs.
+**Reading & notes**
+- In-browser PDF reader (pdf.js) with reading-progress sync — start on the
+  desktop, continue on your phone from the same page
+- Per-paper private Markdown notes that export as one literature-review
+  document per library
+- One-click `\cite{key}` and BibTeX copy per paper; always-current
+  `export.bib` per library for LaTeX/CI
+
+**Projects — workspaces with a discovery inbox**
+- A project holds a written brief, keywords, and papers pulled from any of
+  your libraries
+- Its inbox fills with newly published arXiv matches for the keywords
+  (refreshed automatically when you open the project) — accept or dismiss
+  like email
+- Agent-ready: `GET /api/projects/{id}/brief` renders the whole project as
+  Markdown for an LLM, and agents post suggestions back idempotently
+
+![Project inbox with suggestions](docs/screenshots/project-inbox-desktop.png)
+
+<p>
+  <img src="docs/screenshots/library-mobile.png" width="32%" alt="Library on a phone" />
+  <img src="docs/screenshots/paper-mobile.png" width="32%" alt="Paper detail with notes on a phone" />
+</p>
+
+See [docs/SPEC.md](docs/SPEC.md) for the architecture, multi-user model,
+agent contract, and roadmap (Zotero-connector capture, GROBID, citation
+graph, semantic search, MCP server).
 
 ## Quickstart
 
@@ -34,7 +58,7 @@ you still have your folder of PDFs.
 
 ```sh
 docker compose up --build
-# then open http://localhost:8340/docs
+# open http://localhost:8340 and create the admin account
 ```
 
 Mount your paper folders into the container (see `docker-compose.yml`) and
@@ -43,31 +67,34 @@ reference the mounted path when creating a library.
 ### From source
 
 ```sh
+# backend
 uv venv && uv pip install -e '.[dev]'
-.venv/bin/researchshelf          # serves on :8340
-.venv/bin/pytest                 # run the test suite
+.venv/bin/researchshelf            # serves on :8340
+.venv/bin/pytest                   # run the test suite
+
+# frontend (once, or after UI changes — output is served by the backend)
+cd web && npm install && npm run build
+
+# frontend dev server with hot reload, proxying /api to :8340
+cd web && npm run dev
 ```
 
-### First steps against the API
+## Letting an agent work a project
+
+Any LLM tool that can make HTTP calls can run a literature-scouting loop:
 
 ```sh
-# 1. Bootstrap the admin account (only works while no users exist)
-curl -s localhost:8340/api/auth/register -H 'content-type: application/json' \
-  -d '{"email":"you@lab.edu","name":"You","password":"changeme123"}'
+TOKEN=...   # from POST /api/auth/login
 
-# 2. Log in
-TOKEN=$(curl -s localhost:8340/api/auth/login -H 'content-type: application/json' \
-  -d '{"email":"you@lab.edu","password":"changeme123"}' | jq -r .token)
+# 1. Read the project context (brief, keywords, papers, your notes)
+curl -s localhost:8340/api/projects/1/brief -H "authorization: Bearer $TOKEN"
 
-# 3. Create a library pointing at a folder of PDFs and scan it
-curl -s localhost:8340/api/libraries -H "authorization: Bearer $TOKEN" \
-  -H 'content-type: application/json' \
-  -d '{"name":"Lab Library","folder_path":"/papers"}'
-curl -s -X POST localhost:8340/api/libraries/1/scan -H "authorization: Bearer $TOKEN"
-
-# 4. Browse, search, export
-curl -s 'localhost:8340/api/libraries/1/papers?q=transformer' -H "authorization: Bearer $TOKEN"
-curl -s localhost:8340/api/libraries/1/export.bib -H "authorization: Bearer $TOKEN"
+# 2. Post candidate papers back — duplicates by DOI/arXiv id are ignored
+curl -s -X POST localhost:8340/api/projects/1/suggestions \
+  -H "authorization: Bearer $TOKEN" -H 'content-type: application/json' \
+  -d '[{"title":"Reformer: The Efficient Transformer","arxiv_id":"2001.04451",
+        "source":"llm","reason":"LSH attention is directly in scope."}]'
 ```
 
+Suggestions land in the project inbox for you to accept or dismiss.
 Interactive API docs live at `/docs`.
