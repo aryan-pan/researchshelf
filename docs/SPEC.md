@@ -119,15 +119,23 @@ paper.
 
 ## Zotero import
 
-`POST /api/libraries/{id}/import/zotero` reads a Zotero **data directory**
-in place — `zotero.sqlite` plus `storage/` — the same on-disk data that
-Zotero itself and tools like [zotsite](https://github.com/plandes/zotsite)
-walk, so no export step is needed. Items with PDF attachments become papers
-(title, creators, year, venue, DOI, arXiv id from the `extra` field,
-abstract), child notes become the importing user's private notes (HTML
-converted to text), and the collection hierarchy is preserved. The database
-is snapshotted before reading, so a running Zotero holding its lock is fine.
-Everything dedupes by file sha256, making re-imports no-ops.
+Two entry points, one importer:
+
+- `POST /api/libraries/{id}/import/zotero` reads a Zotero **data directory**
+  in place — `zotero.sqlite` plus `storage/` — the same on-disk data that
+  Zotero itself and tools like [zotsite](https://github.com/plandes/zotsite)
+  walk, so no export step is needed.
+- `POST /api/libraries/{id}/import/zotero-archive` accepts an **uploaded
+  zip** of that folder, for servers that don't share a filesystem with the
+  Zotero machine (extraction guards against path traversal).
+
+Items with PDF attachments become papers (title, creators, year, venue,
+DOI, arXiv id from the `extra` field, abstract), child notes become the
+importing user's private notes (HTML converted to text), and the collection
+hierarchy is preserved and browsable as a filter in the library view. The
+database is snapshotted before reading, so a running Zotero holding its
+lock is fine. Everything dedupes by file sha256, making re-imports no-ops —
+across both entry points.
 
 ## Data model
 
@@ -138,6 +146,7 @@ Everything dedupes by file sha256, making re-imports no-ops.
 | `libraries` | name, folder path, created_by |
 | `library_members` | (library, user, role) |
 | `papers` | title, authors (JSON), year, venue, DOI, arXiv id, abstract, relative file path, file sha256, metadata source |
+| `paper_files` | supplementary attachments per paper (filename, relative path, sha256) |
 | `collections` / `collection_papers` | virtual folders within a library (DB-level, never moves files) |
 | `reading_states` | (user, paper) → status unread/reading/read, page |
 | `notes` | (user, paper) → private Markdown note |
@@ -183,9 +192,12 @@ POST /api/libraries/{id}/members             owner: add/update role
 POST /api/libraries/{id}/scan                editor: scan folder → report
 GET  /api/libraries/{id}/papers?q=&status=   search + triage filter
 GET  /api/libraries/{id}/activity            team pulse feed
+GET  /api/libraries/{id}/collections         collections (Zotero import fills these)
+POST /api/libraries/{id}/upload              editor: upload PDFs as new papers
 GET  /api/libraries/{id}/graph               citation graph across the library
 POST /api/libraries/{id}/citations/refresh   editor: fetch references from S2
-POST /api/libraries/{id}/import/zotero       editor: import a Zotero data dir
+POST /api/libraries/{id}/import/zotero       editor: import a Zotero data dir path
+POST /api/libraries/{id}/import/zotero-archive  editor: import an uploaded zip
 GET  /api/libraries/{id}/export.bib          always-current BibTeX
 GET  /api/libraries/{id}/notes/export.md     my notes as a review document
 
@@ -196,6 +208,9 @@ GET    /api/papers/{id}/export.bib
 GET/PUT /api/papers/{id}/note                private Markdown note
 GET/PUT /api/papers/{id}/reading-state       per-user status/page
 GET/PUT /api/papers/{id}/references          reference list (agents/GROBID feed)
+GET/POST /api/papers/{id}/attachments        supplementary files on the entry
+GET  /api/attachments/{id}/file              download an attachment
+DELETE /api/attachments/{id}
 
 GET/POST /api/projects
 GET/PATCH/DELETE /api/projects/{id}
@@ -225,8 +240,10 @@ zoom, and reading-progress sync (resume on any device).
 enrichment, search, streaming, reading states, BibTeX), researcher workflow
 (triage filters, continue-reading, notes + review export, citekey copy,
 activity feed), projects (workspaces, arXiv inbox, agent brief/suggestions),
-responsive web UI with PDF reader, Zotero data-directory import, citation
-graphs for libraries and projects (Semantic Scholar + agent-fed references).
+responsive web UI with PDF reader, Zotero import (data directory or uploaded
+zip, with collections browsable), citation graphs for libraries and projects
+(Semantic Scholar + agent-fed references), direct PDF upload with
+drag-and-drop, and per-paper supplementary attachments.
 
 **Next — capture & reading depth**
 Zotero connector protocol endpoint so the official browser extension saves

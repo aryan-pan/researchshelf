@@ -1,6 +1,6 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
-import { api, currentUser } from '../api.js'
+import { api, apiForm, currentUser, downloadBlob } from '../api.js'
 
 const props = defineProps({ id: String })
 
@@ -14,6 +14,10 @@ const copied = ref('')
 const editing = ref(false)
 const editForm = ref({})
 const editError = ref('')
+const attachments = ref([])
+const attachmentInput = ref(null)
+const attachmentBusy = ref(false)
+const attachmentError = ref('')
 
 let noteTimer = null
 let savedNote = ''
@@ -34,17 +38,47 @@ const statuses = [
 
 onMounted(async () => {
   paper.value = await api(`/api/papers/${props.id}`)
-  const [lib, state, noteData, bib] = await Promise.all([
+  const [lib, state, noteData, bib, files] = await Promise.all([
     api(`/api/libraries/${paper.value.library_id}`),
     api(`/api/papers/${props.id}/reading-state`),
     api(`/api/papers/${props.id}/note`),
     api(`/api/papers/${props.id}/export.bib`, { raw: true }),
+    api(`/api/papers/${props.id}/attachments`),
   ])
   library.value = lib
   readingState.value = state || { status: 'unread', page: 0 }
   note.value = savedNote = noteData?.content_md || ''
   bibtex.value = bib
+  attachments.value = files
 })
+
+async function addAttachments(fileList) {
+  if (!fileList?.length) return
+  attachmentBusy.value = true
+  attachmentError.value = ''
+  try {
+    const form = new FormData()
+    for (const file of fileList) form.append('files', file)
+    await apiForm(`/api/papers/${props.id}/attachments`, form)
+    attachments.value = await api(`/api/papers/${props.id}/attachments`)
+  } catch (e) {
+    attachmentError.value = e.message
+  } finally {
+    attachmentBusy.value = false
+    if (attachmentInput.value) attachmentInput.value.value = ''
+  }
+}
+
+async function removeAttachment(attachment) {
+  await api(`/api/attachments/${attachment.id}`, { method: 'DELETE' })
+  attachments.value = attachments.value.filter((a) => a.id !== attachment.id)
+}
+
+function formatSize(bytes) {
+  if (bytes >= 1 << 20) return `${(bytes / (1 << 20)).toFixed(1)} MB`
+  if (bytes >= 1 << 10) return `${Math.round(bytes / (1 << 10))} KB`
+  return `${bytes} B`
+}
 
 onBeforeUnmount(() => {
   clearTimeout(noteTimer)
@@ -185,6 +219,35 @@ async function saveEdit() {
 
     <section class="card block">
       <div class="block-head">
+        <h2 class="block-title">Attachments</h2>
+        <button v-if="canEdit" class="btn small-btn" :disabled="attachmentBusy"
+          @click="attachmentInput?.click()">
+          {{ attachmentBusy ? 'Uploading…' : '+ Add files' }}
+        </button>
+        <input
+          ref="attachmentInput" type="file" multiple class="hidden-input"
+          @change="addAttachments($event.target.files)"
+        />
+      </div>
+      <ul v-if="attachments.length" class="attachment-list">
+        <li v-for="a in attachments" :key="a.id">
+          <button class="attachment-name" :title="`Download ${a.filename}`"
+            @click="downloadBlob(`/api/attachments/${a.id}/file`, a.filename)">
+            {{ a.filename }}
+          </button>
+          <span class="muted small">{{ formatSize(a.file_size) }}</span>
+          <button v-if="canEdit" class="btn btn-ghost btn-icon remove-attachment"
+            :aria-label="`Delete ${a.filename}`" @click="removeAttachment(a)">✕</button>
+        </li>
+      </ul>
+      <p v-else class="muted small">
+        Supplementary files for this entry — supplements, slides, data, code archives.
+      </p>
+      <p v-if="attachmentError" class="error-text small">{{ attachmentError }}</p>
+    </section>
+
+    <section class="card block">
+      <div class="block-head">
         <h2 class="block-title">Cite</h2>
         <div class="cite-actions">
           <button v-if="citekey" class="btn small-btn" @click="copy(citeCommand, 'key')">
@@ -232,6 +295,20 @@ async function saveEdit() {
   font-size: 12.5px;
   line-height: 1.55;
 }
+
+.hidden-input { display: none; }
+.attachment-list { list-style: none; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.attachment-list li { display: flex; align-items: center; gap: 10px; }
+.attachment-name {
+  color: var(--accent-text);
+  font-weight: 550;
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.attachment-name:hover { text-decoration: underline; }
+.remove-attachment { min-height: 28px; min-width: 28px; padding: 3px; margin-left: auto; }
 
 .edit-card { padding: 18px; display: flex; flex-direction: column; gap: 12px; margin-bottom: 6px; }
 .edit-row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }

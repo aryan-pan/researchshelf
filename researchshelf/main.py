@@ -37,6 +37,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(libraries.router)
     app.include_router(me.router)
     app.include_router(papers.router)
+    app.include_router(papers.attachments_router)
     app.include_router(projects.router)
 
     @app.get("/api/health", tags=["meta"])

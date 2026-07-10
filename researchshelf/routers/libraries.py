@@ -1,6 +1,9 @@
+import shutil
+import tempfile
+import zipfile
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
 from fastapi.responses import PlainTextResponse
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
@@ -24,17 +27,22 @@ from ..models import (
     User,
 )
 from ..citations import build_graph, refresh_papers
+from ..ingest import ingest_pdf
+from ..models import Collection, CollectionPaper
 from ..scanner import scan_library
 from ..schemas import (
     ActivityEvent,
     CitationRefreshReport,
+    CollectionOut,
     GraphOut,
     LibraryCreate,
     LibraryDetailOut,
     LibraryOut,
     MemberUpsert,
     PaperListItem,
+    PaperOut,
     ScanReport,
+    UploadReport,
     ZoteroImportReport,
     ZoteroImportRequest,
 )
@@ -154,6 +162,60 @@ def scan(
         raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc))
 
 
+@router.post("/{library_id}/upload", response_model=UploadReport)
+def upload_papers(
+    library_id: int,
+    files: list[UploadFile] = File(...),
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+    settings: Settings = Depends(get_settings_dep),
+):
+    """Upload PDFs directly: each file is stored in the library's uploads
+    folder and indexed through the same pipeline as a scan."""
+    library = get_library_with_role(db, user, library_id, Role.editor)
+    report = UploadReport()
+    for upload in files:
+        name = upload.filename or "upload.pdf"
+        content = upload.file.read()
+        if not name.lower().endswith(".pdf") or not content.startswith(b"%PDF"):
+            report.invalid.append(name)
+            continue
+        paper = ingest_pdf(db, library, content, name, settings)
+        if paper is None:
+            report.duplicates += 1
+        else:
+            report.added.append(PaperOut.model_validate(paper))
+    db.commit()
+    return report
+
+
+@router.get("/{library_id}/collections", response_model=list[CollectionOut])
+def list_collections(
+    library_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    library = get_library_with_role(db, user, library_id, Role.viewer)
+    counts = dict(
+        db.execute(
+            select(CollectionPaper.collection_id, func.count(CollectionPaper.id))
+            .join(Collection, Collection.id == CollectionPaper.collection_id)
+            .where(Collection.library_id == library.id)
+            .group_by(CollectionPaper.collection_id)
+        ).all()
+    )
+    return [
+        CollectionOut(
+            id=c.id, name=c.name, parent_id=c.parent_id, paper_count=counts.get(c.id, 0)
+        )
+        for c in db.scalars(
+            select(Collection)
+            .where(Collection.library_id == library.id)
+            .order_by(Collection.name)
+        )
+    ]
+
+
 @router.post("/{library_id}/import/zotero", response_model=ZoteroImportReport)
 def zotero_import(
     library_id: int,
@@ -172,11 +234,54 @@ def zotero_import(
         raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc))
 
 
+@router.post("/{library_id}/import/zotero-archive", response_model=ZoteroImportReport)
+def zotero_import_archive(
+    library_id: int,
+    archive: UploadFile = File(...),
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """Import from an uploaded zip of the Zotero data directory — for when
+    the Zotero folder isn't on the server's filesystem."""
+    library = get_library_with_role(db, user, library_id, Role.editor)
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp).resolve()
+        zip_path = base / "zotero-archive.zip"
+        with zip_path.open("wb") as out:
+            shutil.copyfileobj(archive.file, out)
+        extracted = base / "extracted"
+        try:
+            with zipfile.ZipFile(zip_path) as zf:
+                for member in zf.infolist():
+                    if member.is_dir():
+                        continue
+                    target = extracted / member.filename
+                    if not target.resolve().is_relative_to(extracted.resolve()):
+                        raise HTTPException(
+                            status.HTTP_400_BAD_REQUEST, "Archive contains unsafe paths"
+                        )
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    with zf.open(member) as src, target.open("wb") as dst:
+                        shutil.copyfileobj(src, dst)
+        except zipfile.BadZipFile:
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, "Not a valid zip archive")
+
+        sqlite_file = next(extracted.rglob("zotero.sqlite"), None)
+        if sqlite_file is None:
+            raise HTTPException(
+                status.HTTP_400_BAD_REQUEST,
+                "No zotero.sqlite found in the archive — zip your whole Zotero "
+                "data folder including storage/",
+            )
+        return import_zotero(db, library, sqlite_file.parent, user.id)
+
+
 @router.get("/{library_id}/papers", response_model=list[PaperListItem])
 def list_papers(
     library_id: int,
     q: str | None = None,
     status: ReadingStatus | None = None,
+    collection_id: int | None = None,
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
@@ -190,6 +295,12 @@ def list_papers(
         .outerjoin(Note, (Note.paper_id == Paper.id) & (Note.user_id == user.id))
         .where(Paper.library_id == library.id)
     )
+    if collection_id is not None:
+        query = query.join(
+            CollectionPaper,
+            (CollectionPaper.paper_id == Paper.id)
+            & (CollectionPaper.collection_id == collection_id),
+        )
     if q:
         pattern = f"%{q}%"
         query = query.where(
