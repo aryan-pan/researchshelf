@@ -21,9 +21,14 @@ primitive — not an add-on.
   roles per member; the filesystem stays the source of truth
 - Folder scanning: sha256 dedup, title/author from PDF metadata, DOI + arXiv
   id detection, optional Crossref enrichment
-- **Zotero import in place**: point it at your Zotero data directory
-  (`zotero.sqlite` + `storage/`) — no export step. PDFs, metadata, your
-  Zotero notes, and the collection hierarchy all come along
+- **Upload PDFs from the browser** (button or drag-and-drop) — they land in
+  the library folder and run through the same metadata pipeline as a scan
+- **Attachments on entries**, Zotero-style: supplements, slides, data, code
+  archives — any file type, per paper
+- **Zotero import**: point it at your Zotero data directory, or upload a zip
+  of it from the browser — no export step. PDFs, metadata, your Zotero
+  notes, and the collection hierarchy all come along, and collections are
+  filterable in the library view
 - Search plus triage-first filters (Inbox / Reading / Read)
 - **Citation graph** of the whole library: references fetched from Semantic
   Scholar (or supplied by agents), edges resolved by DOI/arXiv match, nodes

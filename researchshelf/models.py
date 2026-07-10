@@ -141,6 +141,22 @@ class CollectionPaper(Base):
     paper_id: Mapped[int] = mapped_column(ForeignKey("papers.id"), index=True)
 
 
+class PaperFile(Base):
+    """A supplementary attachment on a paper (supplement, slides, data, code
+    archive). The paper's primary PDF stays on the papers row."""
+
+    __tablename__ = "paper_files"
+    __table_args__ = (UniqueConstraint("paper_id", "file_sha256"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    paper_id: Mapped[int] = mapped_column(ForeignKey("papers.id"), index=True)
+    filename: Mapped[str] = mapped_column(String(255))
+    file_path: Mapped[str] = mapped_column(Text)  # relative to library folder
+    file_sha256: Mapped[str] = mapped_column(String(64))
+    file_size: Mapped[int] = mapped_column(Integer, default=0)
+    added_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
 class PaperReference(Base):
     """One outgoing reference from a paper, stored as raw identifiers.
     Graph edges are resolved at query time by matching DOI/arXiv id against

@@ -1,6 +1,6 @@
 [project]
 name = "researchshelf"
-version = "0.1.0"
+version = "0.2.0"
 description = "Self-hosted, server-first library for research papers — shared team libraries, scanning, enrichment, and BibTeX export."
 requires-python = ">=3.11"
 dependencies = [
@@ -10,6 +10,7 @@ dependencies = [
     "pypdf>=4.0",
     "httpx>=0.27",
     "email-validator>=2.0",
+    "python-multipart>=0.0.9",
 ]
 
 [project.optional-dependencies]

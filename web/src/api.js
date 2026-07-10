@@ -64,10 +64,36 @@ export function authorizedUrl(path) {
 
 export async function downloadText(path, filename) {
   const text = await api(path, { raw: true })
-  const blob = new Blob([text], { type: 'text/plain' })
+  saveBlob(new Blob([text], { type: 'text/plain' }), filename)
+}
+
+export async function downloadBlob(path, filename) {
+  const resp = await fetch(path, { headers: { Authorization: `Bearer ${token.value}` } })
+  if (!resp.ok) throw new ApiError(resp.status, resp.statusText)
+  saveBlob(await resp.blob(), filename)
+}
+
+function saveBlob(blob, filename) {
   const link = document.createElement('a')
   link.href = URL.createObjectURL(blob)
   link.download = filename
   link.click()
   URL.revokeObjectURL(link.href)
+}
+
+export async function apiForm(path, formData) {
+  const resp = await fetch(path, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token.value}` },
+    body: formData,
+  })
+  if (!resp.ok) {
+    let detail = resp.statusText
+    try {
+      const data = await resp.json()
+      if (typeof data.detail === 'string') detail = data.detail
+    } catch {}
+    throw new ApiError(resp.status, detail)
+  }
+  return resp.json()
 }

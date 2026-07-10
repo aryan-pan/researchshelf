@@ -65,6 +65,28 @@ class ScanReport(BaseModel):
     errors: list[str] = []
 
 
+class UploadReport(BaseModel):
+    added: list["PaperOut"] = []
+    duplicates: int = 0
+    invalid: list[str] = []
+
+
+class PaperFileOut(BaseModel):
+    id: int
+    filename: str
+    file_size: int
+    added_at: datetime
+
+    model_config = {"from_attributes": True}
+
+
+class CollectionOut(BaseModel):
+    id: int
+    name: str
+    parent_id: int | None
+    paper_count: int = 0
+
+
 class ZoteroImportRequest(BaseModel):
     zotero_dir: str = Field(min_length=1)
 

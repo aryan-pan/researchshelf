@@ -37,8 +37,15 @@ def scan_library(db: Session, library: Library, settings: Settings) -> dict:
     )
     added, skipped, errors = 0, 0, []
 
+    # The attachments tree holds supplementary files tied to existing papers,
+    # so it must not be indexed as new papers.
+    attachments_root = root / "attachments"
     pdf_paths = sorted(
-        p for p in root.rglob("*") if p.is_file() and p.suffix.lower() == ".pdf"
+        p
+        for p in root.rglob("*")
+        if p.is_file()
+        and p.suffix.lower() == ".pdf"
+        and not p.is_relative_to(attachments_root)
     )
     for pdf_path in pdf_paths:
         try:
