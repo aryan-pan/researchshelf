@@ -87,6 +87,47 @@ class CollectionOut(BaseModel):
     paper_count: int = 0
 
 
+class AnnotationUser(BaseModel):
+    id: int
+    name: str
+
+    model_config = {"from_attributes": True}
+
+
+class AnnotationCommentOut(BaseModel):
+    id: int
+    content: str
+    user: AnnotationUser
+    created_at: datetime
+
+    model_config = {"from_attributes": True}
+
+
+class AnnotationIn(BaseModel):
+    page: int = Field(ge=1)
+    rects: list[list[float]] = Field(min_length=1)
+    quote: str = ""
+    color: str = Field(default="yellow", max_length=16)
+    comment: str | None = None
+
+
+class AnnotationOut(BaseModel):
+    id: int
+    page: int
+    rects: list[list[float]]
+    quote: str
+    color: str
+    user: AnnotationUser
+    created_at: datetime
+    comments: list[AnnotationCommentOut] = []
+
+    model_config = {"from_attributes": True}
+
+
+class AnnotationCommentIn(BaseModel):
+    content: str = Field(min_length=1)
+
+
 class TagOut(BaseModel):
     name: str
     paper_count: int = 0

@@ -255,6 +255,45 @@ class ProjectSuggestion(Base):
         self.authors_json = json.dumps(value)
 
 
+class Annotation(Base):
+    """A highlight on a page of a paper, shared with everyone who can see the
+    paper. Rects are normalized (0..1) relative to the page so they survive
+    any zoom level or screen size."""
+
+    __tablename__ = "annotations"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    paper_id: Mapped[int] = mapped_column(ForeignKey("papers.id"), index=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    page: Mapped[int] = mapped_column(Integer)
+    rects_json: Mapped[str] = mapped_column(Text, default="[]")
+    quote: Mapped[str] = mapped_column(Text, default="")
+    color: Mapped[str] = mapped_column(String(16), default="yellow")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+    user: Mapped["User"] = relationship()
+
+    @property
+    def rects(self) -> list[list[float]]:
+        return json.loads(self.rects_json)
+
+    @rects.setter
+    def rects(self, value: list[list[float]]) -> None:
+        self.rects_json = json.dumps(value)
+
+
+class AnnotationComment(Base):
+    __tablename__ = "annotation_comments"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    annotation_id: Mapped[int] = mapped_column(ForeignKey("annotations.id"), index=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    content: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+    user: Mapped["User"] = relationship()
+
+
 class Note(Base):
     """One private Markdown note per user per paper — the unit that library-wide
     literature-review export is assembled from."""

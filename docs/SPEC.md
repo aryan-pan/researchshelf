@@ -99,6 +99,32 @@ pass will use.
 An MCP server wrapping these endpoints is on the roadmap; the REST contract
 is deliberately simple enough to use without one.
 
+## Shared highlights & comments
+
+The reader is built directly on pdf.js (the engine Firefox ships) rather
+than wrapping a third-party viewer: shared annotations require owning the
+annotation layer, and pdf.js's `TextLayer` gives real text selection while
+keeping the reader lightweight. Selecting text offers a color highlight or a
+comment; highlights are stored as normalized page-relative rects plus the
+quoted text, so they render correctly at any zoom or screen size.
+
+Annotations are **group-wide by design** (the Google-Docs model): every
+library member sees every highlight and can reply in its thread; authors
+(and admins) delete their own. Clicking a highlight in the page opens its
+thread; clicking a thread in the panel jumps to the passage. Tables:
+`annotations` (paper, author, page, rects, quote, color) and
+`annotation_comments` (threaded replies).
+
+```
+GET/POST /api/papers/{id}/annotations
+POST /api/annotations/{id}/comments
+DELETE /api/annotations/{id}
+DELETE /api/annotations/{id}/comments/{cid}
+```
+
+Roadmap: private-until-shared toggle, Markdown export of highlights into
+the notes document, and annotation events in the team activity feed.
+
 ## Capture via the Zotero connector
 
 `researchshelf-connector` is a small relay that implements the Zotero
@@ -287,9 +313,10 @@ connections, direct PDF upload with drag-and-drop, per-paper attachments.
 
 **Next — capture & reading depth**
 Fileless (metadata-only) entries so connector captures without PDFs are
-kept; watch folders; in-reader highlights/annotations stored server-side and
-exported to Markdown; GROBID sidecar (feeding `paper_references` for offline
-citation graphs); OCR fallback for scanned PDFs feeding the FTS index.
+kept; watch folders; highlight export into the notes document and annotation
+events in the activity feed; GROBID sidecar (feeding `paper_references` for
+offline citation graphs); OCR fallback for scanned PDFs feeding the FTS
+index.
 
 **Then — research intelligence**
 More discovery sources (OpenAlex author/keyword alerts, Crossref); an MCP
