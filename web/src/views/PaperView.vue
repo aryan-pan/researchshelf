@@ -18,6 +18,9 @@ const attachments = ref([])
 const attachmentInput = ref(null)
 const attachmentBusy = ref(false)
 const attachmentError = ref('')
+const tags = ref([])
+const newTag = ref('')
+const links = ref(null)
 
 let noteTimer = null
 let savedNote = ''
@@ -38,19 +41,40 @@ const statuses = [
 
 onMounted(async () => {
   paper.value = await api(`/api/papers/${props.id}`)
-  const [lib, state, noteData, bib, files] = await Promise.all([
+  const [lib, state, noteData, bib, files, paperTags, paperLinks] = await Promise.all([
     api(`/api/libraries/${paper.value.library_id}`),
     api(`/api/papers/${props.id}/reading-state`),
     api(`/api/papers/${props.id}/note`),
     api(`/api/papers/${props.id}/export.bib`, { raw: true }),
     api(`/api/papers/${props.id}/attachments`),
+    api(`/api/papers/${props.id}/tags`),
+    api(`/api/papers/${props.id}/links`),
   ])
   library.value = lib
   readingState.value = state || { status: 'unread', page: 0 }
   note.value = savedNote = noteData?.content_md || ''
   bibtex.value = bib
   attachments.value = files
+  tags.value = paperTags
+  links.value = paperLinks
 })
+
+async function addTag() {
+  const name = newTag.value.trim()
+  if (!name) return
+  newTag.value = ''
+  tags.value = await api(`/api/papers/${props.id}/tags`, {
+    method: 'PUT',
+    body: { tags: [...tags.value, name] },
+  })
+}
+
+async function removeTag(name) {
+  tags.value = await api(`/api/papers/${props.id}/tags`, {
+    method: 'PUT',
+    body: { tags: tags.value.filter((t) => t !== name) },
+  })
+}
 
 async function addAttachments(fileList) {
   if (!fileList?.length) return
@@ -199,9 +223,51 @@ async function saveEdit() {
       <button v-if="canEdit && !editing" class="btn btn-ghost" @click="startEdit">Edit details</button>
     </div>
 
+    <div class="tags-line">
+      <span v-for="t in tags" :key="t" class="badge accent tag-badge">
+        # {{ t }}
+        <button v-if="canEdit" class="tag-remove" :aria-label="`Remove tag ${t}`"
+          @click="removeTag(t)">✕</button>
+      </span>
+      <form v-if="canEdit" class="tag-form" @submit.prevent="addTag">
+        <input v-model="newTag" placeholder="+ tag" class="tag-input" aria-label="Add tag" />
+      </form>
+    </div>
+
     <section v-if="paper.abstract && !editing" class="card block">
       <h2 class="block-title">Abstract</h2>
       <p class="abstract">{{ paper.abstract }}</p>
+    </section>
+
+    <section
+      v-if="links && (links.references.length || links.cited_by.length || links.external_reference_count)"
+      class="card block"
+    >
+      <h2 class="block-title">Connections</h2>
+      <div class="links-grid">
+        <div v-if="links.references.length">
+          <h3 class="links-head">Cites, in this library</h3>
+          <ul class="links-list">
+            <li v-for="p in links.references" :key="p.id">
+              <router-link :to="`/papers/${p.id}`">{{ p.title }}</router-link>
+              <span v-if="p.year" class="muted small"> ({{ p.year }})</span>
+            </li>
+          </ul>
+        </div>
+        <div v-if="links.cited_by.length">
+          <h3 class="links-head">Cited by, in this library</h3>
+          <ul class="links-list">
+            <li v-for="p in links.cited_by" :key="p.id">
+              <router-link :to="`/papers/${p.id}`">{{ p.title }}</router-link>
+              <span v-if="p.year" class="muted small"> ({{ p.year }})</span>
+            </li>
+          </ul>
+        </div>
+      </div>
+      <p v-if="links.external_reference_count" class="muted small external-refs">
+        + {{ links.external_reference_count }} reference{{ links.external_reference_count === 1 ? '' : 's' }}
+        outside this library
+      </p>
     </section>
 
     <section class="card block">
@@ -278,6 +344,38 @@ async function saveEdit() {
   margin: 18px 0 22px;
 }
 .chips { display: flex; gap: 8px; }
+
+.tags-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px;
+  margin: -8px 0 16px;
+}
+.tag-badge { gap: 6px; padding: 3px 10px; }
+.tag-remove {
+  color: inherit;
+  opacity: 0.65;
+  font-size: 10px;
+  padding: 0 1px;
+}
+.tag-remove:hover { opacity: 1; }
+.tag-input {
+  width: 90px;
+  min-height: 26px;
+  padding: 2px 10px;
+  font-size: 13px;
+  border-radius: 999px;
+  background: transparent;
+}
+
+.links-grid { display: grid; gap: 14px; }
+@media (min-width: 640px) {
+  .links-grid { grid-template-columns: 1fr 1fr; }
+}
+.links-head { font-size: 13px; color: var(--text-2); margin-bottom: 6px; font-weight: 600; }
+.links-list { list-style: none; padding: 0; display: flex; flex-direction: column; gap: 5px; }
+.external-refs { margin-top: 10px; }
 
 .block { padding: 18px; margin-bottom: 14px; }
 .block-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 10px; }

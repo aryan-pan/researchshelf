@@ -26,9 +26,10 @@ from ..models import (
     Role,
     User,
 )
+from .. import fts
 from ..citations import build_graph, refresh_papers
 from ..ingest import ingest_pdf
-from ..models import Collection, CollectionPaper
+from ..models import Collection, CollectionPaper, PaperTag, Tag
 from ..scanner import scan_library
 from ..schemas import (
     ActivityEvent,
@@ -38,10 +39,15 @@ from ..schemas import (
     LibraryCreate,
     LibraryDetailOut,
     LibraryOut,
+    LibraryStats,
     MemberUpsert,
+    NameCount,
     PaperListItem,
     PaperOut,
+    ReadingBreakdown,
     ScanReport,
+    TagOut,
+    YearCount,
     UploadReport,
     ZoteroImportReport,
     ZoteroImportRequest,
@@ -282,6 +288,7 @@ def list_papers(
     q: str | None = None,
     status: ReadingStatus | None = None,
     collection_id: int | None = None,
+    tag: str | None = None,
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
@@ -301,7 +308,13 @@ def list_papers(
             (CollectionPaper.paper_id == Paper.id)
             & (CollectionPaper.collection_id == collection_id),
         )
+    if tag:
+        query = query.join(PaperTag, PaperTag.paper_id == Paper.id).join(
+            Tag, (Tag.id == PaperTag.tag_id) & (Tag.name == tag)
+        )
+    fts_hits: dict[int, str] = {}
     if q:
+        fts_hits = fts.search(db, q)
         pattern = f"%{q}%"
         query = query.where(
             or_(
@@ -309,6 +322,7 @@ def list_papers(
                 Paper.authors_json.ilike(pattern),
                 Paper.venue.ilike(pattern),
                 Paper.doi.ilike(pattern),
+                Paper.id.in_(fts_hits.keys()) if fts_hits else False,
             )
         )
     if status == ReadingStatus.unread:
@@ -318,15 +332,99 @@ def list_papers(
     elif status is not None:
         query = query.where(ReadingState.status == status)
 
+    rows = db.execute(query.order_by(Paper.added_at.desc())).all()
+    tags_by_paper = _tags_for_papers(db, [paper.id for paper, _, _ in rows])
     items = []
-    for paper, state, note_id in db.execute(query.order_by(Paper.added_at.desc())):
+    for paper, state, note_id in rows:
         item = PaperListItem.model_validate(paper)
         if state:
             item.reading_status = state.status
             item.reading_page = state.page
         item.has_note = note_id is not None
+        item.tags = tags_by_paper.get(paper.id, [])
+        item.snippet = fts_hits.get(paper.id)
         items.append(item)
     return items
+
+
+def _tags_for_papers(db: Session, paper_ids: list[int]) -> dict[int, list[str]]:
+    if not paper_ids:
+        return {}
+    result: dict[int, list[str]] = {}
+    for paper_id, name in db.execute(
+        select(PaperTag.paper_id, Tag.name)
+        .join(Tag, Tag.id == PaperTag.tag_id)
+        .where(PaperTag.paper_id.in_(paper_ids))
+        .order_by(Tag.name)
+    ):
+        result.setdefault(paper_id, []).append(name)
+    return result
+
+
+@router.get("/{library_id}/tags", response_model=list[TagOut])
+def list_tags(
+    library_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    library = get_library_with_role(db, user, library_id, Role.viewer)
+    rows = db.execute(
+        select(Tag.name, func.count(PaperTag.id))
+        .outerjoin(PaperTag, PaperTag.tag_id == Tag.id)
+        .where(Tag.library_id == library.id)
+        .group_by(Tag.id)
+        .order_by(func.count(PaperTag.id).desc(), Tag.name)
+    ).all()
+    return [TagOut(name=name, paper_count=count) for name, count in rows]
+
+
+@router.get("/{library_id}/stats", response_model=LibraryStats)
+def library_stats(
+    library_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    library = get_library_with_role(db, user, library_id, Role.viewer)
+    papers = db.scalars(select(Paper).where(Paper.library_id == library.id)).all()
+
+    years: dict[int, int] = {}
+    venues: dict[str, int] = {}
+    authors: dict[str, int] = {}
+    for paper in papers:
+        if paper.year:
+            years[paper.year] = years.get(paper.year, 0) + 1
+        if paper.venue:
+            venues[paper.venue] = venues.get(paper.venue, 0) + 1
+        for author in paper.authors:
+            authors[author] = authors.get(author, 0) + 1
+
+    reading = ReadingBreakdown(unread=len(papers))
+    for status_value, count in db.execute(
+        select(ReadingState.status, func.count(ReadingState.id))
+        .join(Paper, Paper.id == ReadingState.paper_id)
+        .where(Paper.library_id == library.id, ReadingState.user_id == user.id)
+        .group_by(ReadingState.status)
+    ):
+        if status_value == ReadingStatus.reading:
+            reading.reading = count
+            reading.unread -= count
+        elif status_value == ReadingStatus.read:
+            reading.read = count
+            reading.unread -= count
+
+    top = lambda counter, n=5: [  # noqa: E731
+        NameCount(name=name, count=count)
+        for name, count in sorted(counter.items(), key=lambda kv: (-kv[1], kv[0]))[:n]
+    ]
+    return LibraryStats(
+        paper_count=len(papers),
+        papers_by_year=[
+            YearCount(year=year, count=count) for year, count in sorted(years.items())
+        ],
+        top_venues=top(venues),
+        top_authors=top(authors),
+        reading=reading,
+    )
 
 
 @router.get("/{library_id}/activity", response_model=list[ActivityEvent])

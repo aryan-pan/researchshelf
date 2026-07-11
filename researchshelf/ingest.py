@@ -7,9 +7,10 @@ from pathlib import Path
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from . import fts
 from .config import Settings
 from .metadata import enrich_from_crossref, extract_local
-from .models import Library, Paper
+from .models import Library, Paper, PaperTag, Tag
 
 UPLOADS_DIR = "uploads"
 ATTACHMENTS_DIR = "attachments"
@@ -32,6 +33,29 @@ def unique_destination(dest_root: Path, filename: str) -> Path:
 
 def sha256_bytes(content: bytes) -> str:
     return hashlib.sha256(content).hexdigest()
+
+
+def set_paper_tags(db: Session, paper: Paper, names: list[str]) -> None:
+    """Replace a paper's tags, creating library tags as needed."""
+    wanted = []
+    seen = set()
+    for name in names:
+        name = " ".join(name.split())[:100]
+        if name and name.lower() not in seen:
+            seen.add(name.lower())
+            wanted.append(name)
+    for link in db.scalars(select(PaperTag).where(PaperTag.paper_id == paper.id)):
+        db.delete(link)
+    db.flush()
+    for name in wanted:
+        tag = db.scalar(
+            select(Tag).where(Tag.library_id == paper.library_id, Tag.name == name)
+        )
+        if tag is None:
+            tag = Tag(library_id=paper.library_id, name=name)
+            db.add(tag)
+            db.flush()
+        db.add(PaperTag(paper_id=paper.id, tag_id=tag.id))
 
 
 def ingest_pdf(
@@ -77,4 +101,5 @@ def ingest_pdf(
     paper.authors = meta.authors
     db.add(paper)
     db.flush()
+    fts.index_pdf(db, paper.id, dest)
     return paper

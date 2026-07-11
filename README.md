@@ -29,17 +29,26 @@ primitive — not an add-on.
   of it from the browser — no export step. PDFs, metadata, your Zotero
   notes, and the collection hierarchy all come along, and collections are
   filterable in the library view
+- **Full-text search inside the PDFs** (SQLite FTS5) with match snippets —
+  "which paper mentioned X?" is one search box away, alongside metadata search
+- **Tags** with one-click filtering (imported from Zotero too)
+- **Library insights**: papers-per-year chart, top venues and authors, and
+  your reading progress at a glance
 - Search plus triage-first filters (Inbox / Reading / Read)
 - **Citation graph** of the whole library: references fetched from Semantic
   Scholar (or supplied by agents), edges resolved by DOI/arXiv match, nodes
   colored by your reading status and sized by in-library citations
 - Team activity feed: papers added, who started or finished what
 
+![Library with insights, tags, and full-text search](docs/screenshots/library-insights.png)
+
 **Reading & notes**
 - In-browser PDF reader (pdf.js) with reading-progress sync — start on the
   desktop, continue on your phone from the same page
 - Per-paper private Markdown notes that export as one literature-review
   document per library
+- **Connections panel** on every paper: what it cites and what cites it,
+  within your library
 - One-click `\cite{key}` and BibTeX copy per paper; always-current
   `export.bib` per library for LaTeX/CI
 
@@ -107,6 +116,23 @@ cd web && npm install && npm run build
 # frontend dev server with hot reload, proxying /api to :8340
 cd web && npm run dev
 ```
+
+## Capturing papers with the Zotero browser extension
+
+The official [Zotero Connector](https://www.zotero.org/download/connectors)
+extension can save straight into ResearchShelf. Run the relay on the machine
+where your browser runs (it speaks the connector's local protocol on port
+23119 and forwards captures to your server):
+
+```sh
+researchshelf-connector --server http://your-server:8340 \
+  --token $TOKEN --library 1
+```
+
+Click the Zotero button on a publisher or arXiv page: the PDF plus the
+translator's clean metadata (title, authors, venue, DOI, tags) land in your
+library. Quit Zotero itself first — both listen on the same port. Captures
+without a PDF are currently skipped.
 
 ## Letting an agent work a project
 

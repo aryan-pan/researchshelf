@@ -2,24 +2,42 @@ from pathlib import Path
 
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
 from fastapi.responses import FileResponse, PlainTextResponse
-from sqlalchemy import select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from ..bibtex import paper_to_bibtex
 from ..citations import replace_references
 from ..deps import get_current_user, get_db, get_library_with_role
-from ..ingest import ATTACHMENTS_DIR, safe_filename, sha256_bytes, unique_destination
-from ..models import Note, Paper, PaperFile, PaperReference, ReadingState, Role, User
+from ..ingest import (
+    ATTACHMENTS_DIR,
+    safe_filename,
+    set_paper_tags,
+    sha256_bytes,
+    unique_destination,
+)
+from ..models import (
+    Note,
+    Paper,
+    PaperFile,
+    PaperReference,
+    PaperTag,
+    ReadingState,
+    Role,
+    Tag,
+    User,
+)
 from ..schemas import (
     NoteIn,
     NoteOut,
     PaperFileOut,
+    PaperLinks,
     PaperOut,
     PaperPatch,
     ReadingStateIn,
     ReadingStateOut,
     ReferenceIn,
     ReferencesPutResult,
+    TagsPut,
 )
 
 router = APIRouter(prefix="/api/papers", tags=["papers"])
@@ -148,6 +166,85 @@ def export_paper_bibtex(
     paper = _get_paper(db, user, paper_id, Role.viewer)
     return PlainTextResponse(
         paper_to_bibtex(paper, set()) + "\n", media_type="application/x-bibtex"
+    )
+
+
+@router.get("/{paper_id}/tags", response_model=list[str])
+def get_tags(
+    paper_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    _get_paper(db, user, paper_id, Role.viewer)
+    return db.scalars(
+        select(Tag.name)
+        .join(PaperTag, PaperTag.tag_id == Tag.id)
+        .where(PaperTag.paper_id == paper_id)
+        .order_by(Tag.name)
+    ).all()
+
+
+@router.put("/{paper_id}/tags", response_model=list[str])
+def put_tags(
+    paper_id: int,
+    req: TagsPut,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    paper = _get_paper(db, user, paper_id, Role.editor)
+    set_paper_tags(db, paper, req.tags)
+    db.commit()
+    return get_tags(paper_id, db, user)
+
+
+@router.get("/{paper_id}/links", response_model=PaperLinks)
+def paper_links(
+    paper_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """How this paper connects within its library: stored references that
+    match other papers, and papers whose references match this one."""
+    paper = _get_paper(db, user, paper_id, Role.viewer)
+    library_papers = db.scalars(
+        select(Paper).where(Paper.library_id == paper.library_id)
+    ).all()
+    by_doi = {p.doi.lower(): p for p in library_papers if p.doi}
+    by_arxiv = {p.arxiv_id: p for p in library_papers if p.arxiv_id}
+
+    references, matched_ref_ids = [], set()
+    refs = db.scalars(
+        select(PaperReference).where(PaperReference.paper_id == paper.id)
+    ).all()
+    for ref in refs:
+        target = None
+        if ref.doi and ref.doi.lower() in by_doi:
+            target = by_doi[ref.doi.lower()]
+        elif ref.arxiv_id and ref.arxiv_id in by_arxiv:
+            target = by_arxiv[ref.arxiv_id]
+        if target and target.id != paper.id and target.id not in matched_ref_ids:
+            matched_ref_ids.add(target.id)
+            references.append(target)
+
+    cited_by_query = select(PaperReference.paper_id).where(
+        PaperReference.paper_id.in_([p.id for p in library_papers])
+    )
+    conditions = []
+    if paper.doi:
+        conditions.append(func.lower(PaperReference.doi) == paper.doi.lower())
+    if paper.arxiv_id:
+        conditions.append(PaperReference.arxiv_id == paper.arxiv_id)
+    cited_by = []
+    if conditions:
+        citing_ids = set(
+            db.scalars(cited_by_query.where(or_(*conditions))).all()
+        ) - {paper.id}
+        cited_by = [p for p in library_papers if p.id in citing_ids]
+
+    return PaperLinks(
+        references=references,
+        cited_by=cited_by,
+        external_reference_count=len(refs) - len(references),
     )
 
 

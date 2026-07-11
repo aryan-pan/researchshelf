@@ -99,6 +99,40 @@ pass will use.
 An MCP server wrapping these endpoints is on the roadmap; the REST contract
 is deliberately simple enough to use without one.
 
+## Capture via the Zotero connector
+
+`researchshelf-connector` is a small relay that implements the Zotero
+connector's local HTTP protocol (127.0.0.1:23119) — ping/handshake,
+`saveItems`, `saveAttachment`, `saveStandaloneAttachment`, `updateSession`,
+`sessionProgress` — and forwards captures to a ResearchShelf server over the
+normal REST API with a bearer token. The official browser extension therefore
+works unmodified: the PDF is uploaded through `/upload`, then the
+translator's metadata (title, creators, date, DOI, venue, abstract, tags,
+arXiv id from the URL) overwrites the extracted metadata, and tags added in
+the connector popup are merged in via `updateSession`. Snapshot HTML is
+acknowledged but not stored; items without a PDF attachment are skipped
+(fileless entries are on the roadmap).
+
+## Full-text search
+
+PDF text is extracted at ingest time (scan, upload, Zotero import; a scan
+backfills papers that predate the index) into a SQLite FTS5 table, capped
+per paper. The papers search endpoint combines metadata matching with FTS —
+terms are individually quoted and ANDed so user input can't break the query
+syntax — and full-text hits carry a match snippet in the response.
+
+## Tags, stats, and connections
+
+- **Tags** are per-library (`tags` + `paper_tags`), replace-set semantics via
+  `PUT /api/papers/{id}/tags`, filterable in the papers list, imported from
+  Zotero, and settable by the connector relay and agents.
+- **Library stats** (`GET /api/libraries/{id}/stats`) aggregate papers by
+  year, top venues/authors, and the caller's reading breakdown — the web
+  UI's insights strip.
+- **Paper connections** (`GET /api/papers/{id}/links`) resolve a paper's
+  stored references against its library (cites / cited-by / external count),
+  the list-form complement of the citation graph.
+
 ## Citation graphs
 
 References are stored per paper as raw DOI/arXiv identifiers and resolved to
@@ -150,6 +184,8 @@ across both entry points.
 | `collections` / `collection_papers` | virtual folders within a library (DB-level, never moves files) |
 | `reading_states` | (user, paper) → status unread/reading/read, page |
 | `notes` | (user, paper) → private Markdown note |
+| `tags` / `paper_tags` | per-library tags and their paper links |
+| `paper_fts` | FTS5 virtual table with extracted PDF text |
 | `projects` | name, brief, keywords, owner, last_refreshed_at |
 | `project_papers` | (project, paper) |
 | `project_suggestions` | external paper metadata + source + reason + status |
@@ -193,6 +229,8 @@ POST /api/libraries/{id}/scan                editor: scan folder → report
 GET  /api/libraries/{id}/papers?q=&status=   search + triage filter
 GET  /api/libraries/{id}/activity            team pulse feed
 GET  /api/libraries/{id}/collections         collections (Zotero import fills these)
+GET  /api/libraries/{id}/tags                tags with counts
+GET  /api/libraries/{id}/stats               insights: years, venues, authors, reading
 POST /api/libraries/{id}/upload              editor: upload PDFs as new papers
 GET  /api/libraries/{id}/graph               citation graph across the library
 POST /api/libraries/{id}/citations/refresh   editor: fetch references from S2
@@ -208,6 +246,8 @@ GET    /api/papers/{id}/export.bib
 GET/PUT /api/papers/{id}/note                private Markdown note
 GET/PUT /api/papers/{id}/reading-state       per-user status/page
 GET/PUT /api/papers/{id}/references          reference list (agents/GROBID feed)
+GET/PUT /api/papers/{id}/tags                replace-set tag editing
+GET  /api/papers/{id}/links                  cites / cited-by within the library
 GET/POST /api/papers/{id}/attachments        supplementary files on the entry
 GET  /api/attachments/{id}/file              download an attachment
 DELETE /api/attachments/{id}
@@ -239,18 +279,17 @@ zoom, and reading-progress sync (resume on any device).
 **Done**: library core (auth, team libraries/roles, scan + Crossref
 enrichment, search, streaming, reading states, BibTeX), researcher workflow
 (triage filters, continue-reading, notes + review export, citekey copy,
-activity feed), projects (workspaces, arXiv inbox, agent brief/suggestions),
-responsive web UI with PDF reader, Zotero import (data directory or uploaded
-zip, with collections browsable), citation graphs for libraries and projects
-(Semantic Scholar + agent-fed references), direct PDF upload with
-drag-and-drop, and per-paper supplementary attachments.
+activity feed, tags, insights), projects (workspaces, arXiv inbox, agent
+brief/suggestions), responsive web UI with PDF reader, Zotero import (data
+directory or uploaded zip, with collections and tags), Zotero-connector
+capture relay, full-text search with snippets, citation graphs and per-paper
+connections, direct PDF upload with drag-and-drop, per-paper attachments.
 
 **Next — capture & reading depth**
-Zotero connector protocol endpoint so the official browser extension saves
-into ResearchShelf; watch folders; in-reader highlights/annotations stored
-server-side and exported to Markdown; GROBID sidecar (feeding
-`paper_references` for offline citation graphs); full-text search
-(Meilisearch sidecar).
+Fileless (metadata-only) entries so connector captures without PDFs are
+kept; watch folders; in-reader highlights/annotations stored server-side and
+exported to Markdown; GROBID sidecar (feeding `paper_references` for offline
+citation graphs); OCR fallback for scanned PDFs feeding the FTS index.
 
 **Then — research intelligence**
 More discovery sources (OpenAlex author/keyword alerts, Crossref); an MCP

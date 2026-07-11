@@ -24,6 +24,10 @@ function authorsLine(paper) {
             <template v-if="paper.venue"> · {{ paper.venue }}</template>
             <template v-if="paper.year"> · {{ paper.year }}</template>
           </span>
+          <span v-if="paper.tags?.length" class="paper-tags">
+            <span v-for="t in paper.tags.slice(0, 4)" class="badge" :key="t">{{ t }}</span>
+          </span>
+          <span v-if="paper.snippet" class="snippet small">…{{ paper.snippet }}…</span>
         </span>
         <span class="paper-side">
           <span v-if="paper.has_note" class="badge accent" title="You have notes">✎</span>
@@ -67,6 +71,15 @@ function authorsLine(paper) {
 }
 
 .paper-main { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
+.paper-tags { display: flex; gap: 5px; flex-wrap: wrap; margin-top: 2px; }
+.snippet {
+  color: var(--text-2);
+  margin-top: 2px;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
 .paper-title { font-size: 16px; }
 .paper-meta {
   overflow: hidden;

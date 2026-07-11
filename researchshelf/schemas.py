@@ -87,6 +87,45 @@ class CollectionOut(BaseModel):
     paper_count: int = 0
 
 
+class TagOut(BaseModel):
+    name: str
+    paper_count: int = 0
+
+
+class TagsPut(BaseModel):
+    tags: list[str]
+
+
+class PaperLinks(BaseModel):
+    references: list["PaperOut"] = []
+    cited_by: list["PaperOut"] = []
+    external_reference_count: int = 0
+
+
+class YearCount(BaseModel):
+    year: int
+    count: int
+
+
+class NameCount(BaseModel):
+    name: str
+    count: int
+
+
+class ReadingBreakdown(BaseModel):
+    unread: int = 0
+    reading: int = 0
+    read: int = 0
+
+
+class LibraryStats(BaseModel):
+    paper_count: int
+    papers_by_year: list[YearCount] = []
+    top_venues: list[NameCount] = []
+    top_authors: list[NameCount] = []
+    reading: ReadingBreakdown = ReadingBreakdown()
+
+
 class ZoteroImportRequest(BaseModel):
     zotero_dir: str = Field(min_length=1)
 
@@ -119,11 +158,14 @@ class PaperOut(BaseModel):
 
 
 class PaperListItem(PaperOut):
-    """Paper plus the requesting user's own reading state and note flag."""
+    """Paper plus the requesting user's own reading state, note flag, tags,
+    and (for full-text hits) a matching snippet."""
 
     reading_status: ReadingStatus = ReadingStatus.unread
     reading_page: int = 0
     has_note: bool = False
+    tags: list[str] = []
+    snippet: str | None = None
 
 
 class ContinueReadingItem(BaseModel):
