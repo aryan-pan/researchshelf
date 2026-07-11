@@ -43,8 +43,12 @@ primitive — not an add-on.
 ![Library with insights, tags, and full-text search](docs/screenshots/library-insights.png)
 
 **Reading & notes**
-- In-browser PDF reader (pdf.js) with reading-progress sync — start on the
-  desktop, continue on your phone from the same page
+- In-browser PDF reader (pdf.js) with selectable text and reading-progress
+  sync — start on the desktop, continue on your phone from the same page
+- **Group highlights & comments, Google-Docs style**: select text to
+  highlight it (four colors) or start a comment thread; everyone in the
+  library sees them, replies in-line, and clicks a thread to jump to the
+  passage
 - Per-paper private Markdown notes that export as one literature-review
   document per library
 - **Connections panel** on every paper: what it cites and what cites it,
@@ -62,6 +66,8 @@ primitive — not an add-on.
   each other
 - Agent-ready: `GET /api/projects/{id}/brief` renders the whole project as
   Markdown for an LLM, and agents post suggestions back idempotently
+
+![Shared highlights and comment threads in the reader](docs/screenshots/reader-annotations.png)
 
 ![Library citation graph](docs/screenshots/library-graph-desktop.png)
 

@@ -9,7 +9,7 @@ from sqlalchemy.orm import sessionmaker
 from . import __version__, fts
 from .config import Settings, get_settings
 from .models import Base
-from .routers import auth, libraries, me, papers, projects
+from .routers import annotations, auth, libraries, me, papers, projects
 
 STATIC_DIR = (Path(__file__).parent / "static").resolve()
 
@@ -39,6 +39,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(me.router)
     app.include_router(papers.router)
     app.include_router(papers.attachments_router)
+    app.include_router(annotations.paper_router)
+    app.include_router(annotations.router)
     app.include_router(projects.router)
 
     @app.get("/api/health", tags=["meta"])
