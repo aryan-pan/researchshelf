@@ -5,7 +5,7 @@ from pathlib import Path
 from fastapi.testclient import TestClient
 from pypdf import PdfWriter
 
-from conftest import auth, make_pdf
+from conftest import auth, make_pdf, scan as run_scan, wait_job
 from test_api import create_library, create_member
 from test_zotero_import import build_zotero_dir
 
@@ -55,8 +55,8 @@ def test_upload_creates_papers_and_dedups(
     assert len(papers) == 1
     resp = client.get(f"/api/papers/{papers[0]['id']}/file", headers=auth(admin_token))
     assert resp.status_code == 200 and resp.content.startswith(b"%PDF")
-    scan = client.post(f"/api/libraries/{library_id}/scan", headers=auth(admin_token)).json()
-    assert scan == {"added": 0, "skipped": 1, "errors": []}
+    report = run_scan(client, admin_token, library_id)
+    assert report == {"added": 0, "skipped": 1, "errors": []}
 
 
 def test_upload_requires_editor(client: TestClient, admin_token: str, library_dir: Path):
@@ -78,7 +78,7 @@ def test_upload_requires_editor(client: TestClient, admin_token: str, library_di
 def test_attachments_roundtrip(client: TestClient, admin_token: str, library_dir: Path):
     make_pdf(library_dir / "paper.pdf", title="Main Paper")
     library_id = create_library(client, admin_token, library_dir)
-    client.post(f"/api/libraries/{library_id}/scan", headers=auth(admin_token))
+    run_scan(client, admin_token, library_id)
     paper = client.get(
         f"/api/libraries/{library_id}/papers", headers=auth(admin_token)
     ).json()[0]
@@ -111,8 +111,8 @@ def test_attachments_roundtrip(client: TestClient, admin_token: str, library_dir
     assert resp.status_code == 200 and resp.content == b"a,b\n1,2\n"
 
     # Attachment PDFs must not be indexed as papers by a rescan.
-    scan = client.post(f"/api/libraries/{library_id}/scan", headers=auth(admin_token)).json()
-    assert scan["added"] == 0
+    report = run_scan(client, admin_token, library_id)
+    assert report["added"] == 0
 
     assert (
         client.delete(f"/api/attachments/{csv['id']}", headers=auth(admin_token)).status_code
@@ -128,7 +128,7 @@ def test_attachments_roundtrip(client: TestClient, admin_token: str, library_dir
 def test_attachment_permissions(client: TestClient, admin_token: str, library_dir: Path):
     make_pdf(library_dir / "paper.pdf", title="Main Paper")
     library_id = create_library(client, admin_token, library_dir)
-    client.post(f"/api/libraries/{library_id}/scan", headers=auth(admin_token))
+    run_scan(client, admin_token, library_id)
     paper = client.get(
         f"/api/libraries/{library_id}/papers", headers=auth(admin_token)
     ).json()[0]
@@ -180,11 +180,13 @@ def test_zotero_archive_upload_and_collections(
     library_dir.mkdir()
     library_id = create_library(client, admin_token, library_dir)
 
-    report = client.post(
+    resp = client.post(
         f"/api/libraries/{library_id}/import/zotero-archive",
         files=[("archive", ("zotero.zip", buffer.getvalue(), "application/zip"))],
         headers=auth(admin_token),
-    ).json()
+    )
+    assert resp.status_code == 202
+    report = wait_job(client, admin_token, resp.json())
     assert report["imported"] == 1
     assert report["collections_created"] == 2
 

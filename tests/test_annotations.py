@@ -2,14 +2,14 @@ from pathlib import Path
 
 from fastapi.testclient import TestClient
 
-from conftest import auth, make_pdf
+from conftest import auth, make_pdf, scan
 from test_api import create_library, create_member
 
 
 def seed_paper(client: TestClient, token: str, folder: Path) -> dict:
     make_pdf(folder / "paper.pdf", title="Shared Paper")
     library_id = create_library(client, token, folder)
-    client.post(f"/api/libraries/{library_id}/scan", headers=auth(token))
+    scan(client, token, library_id)
     return client.get(f"/api/libraries/{library_id}/papers", headers=auth(token)).json()[0]
 
 

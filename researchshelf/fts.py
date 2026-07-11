@@ -6,6 +6,7 @@ break the FTS query syntax.
 """
 
 import logging
+import re
 from pathlib import Path
 
 from pypdf import PdfReader
@@ -16,6 +17,10 @@ from sqlalchemy.orm import Session
 logger = logging.getLogger(__name__)
 
 MAX_CHARS = 300_000
+
+# pypdf can emit lone UTF-16 surrogates and NUL bytes from malformed PDFs;
+# SQLite refuses to store either, so scrub before indexing.
+_UNSTORABLE = re.compile(r"[\ud800-\udfff\x00]")
 
 
 def ensure_fts(engine: Engine) -> None:
@@ -45,7 +50,7 @@ def extract_text(pdf_path: Path) -> str:
         total += len(chunk)
         if total >= MAX_CHARS:
             break
-    return "\n".join(chunks)[:MAX_CHARS]
+    return _UNSTORABLE.sub("", "\n".join(chunks))[:MAX_CHARS]
 
 
 def index_paper(db: Session, paper_id: int, content: str) -> None:
@@ -58,7 +63,11 @@ def index_paper(db: Session, paper_id: int, content: str) -> None:
 
 
 def index_pdf(db: Session, paper_id: int, pdf_path: Path) -> None:
-    index_paper(db, paper_id, extract_text(pdf_path))
+    """Index a paper's text; indexing failures must never break ingestion."""
+    try:
+        index_paper(db, paper_id, extract_text(pdf_path))
+    except Exception as exc:
+        logger.warning("fts: could not index paper %s: %s", paper_id, exc)
 
 
 def indexed_paper_ids(db: Session) -> set[int]:

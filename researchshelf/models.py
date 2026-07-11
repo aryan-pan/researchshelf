@@ -60,6 +60,21 @@ class AuthToken(Base):
     user: Mapped[User] = relationship()
 
 
+class ApiKey(Base):
+    """Long-lived named token for agents and integrations, managed from the
+    settings UI. Shown once at creation; only the hash is stored."""
+
+    __tablename__ = "api_keys"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    name: Mapped[str] = mapped_column(String(100))
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+    user: Mapped[User] = relationship()
+
+
 class Library(Base):
     __tablename__ = "libraries"
 

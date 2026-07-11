@@ -2,7 +2,7 @@ from pathlib import Path
 
 from fastapi.testclient import TestClient
 
-from conftest import auth, make_text_pdf
+from conftest import auth, make_text_pdf, scan
 from test_api import create_library
 from test_citations import seed_with_ids
 from test_workflow import seed_library
@@ -23,7 +23,7 @@ def test_fulltext_search_with_snippet(
         "This paper studies convex optimization and proximal operators.",
     )
     library_id = create_library(client, admin_token, library_dir)
-    client.post(f"/api/libraries/{library_id}/scan", headers=auth(admin_token))
+    scan(client, admin_token, library_id)
 
     # "SRAM" appears only in the PDF body, never in metadata.
     hits = client.get(

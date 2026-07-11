@@ -2,7 +2,7 @@ from pathlib import Path
 
 from fastapi.testclient import TestClient
 
-from conftest import auth, make_pdf
+from conftest import auth, make_pdf, scan
 
 
 def create_library(client: TestClient, token: str, folder: Path) -> int:
@@ -46,14 +46,10 @@ def test_scan_indexes_pdfs_and_is_idempotent(
     make_pdf(library_dir / "SHOUTY.PDF", title="Uppercase Extension")
     library_id = create_library(client, admin_token, library_dir)
 
-    report = client.post(
-        f"/api/libraries/{library_id}/scan", headers=auth(admin_token)
-    ).json()
+    report = scan(client, admin_token, library_id)
     assert report == {"added": 3, "skipped": 0, "errors": []}
 
-    report = client.post(
-        f"/api/libraries/{library_id}/scan", headers=auth(admin_token)
-    ).json()
+    report = scan(client, admin_token, library_id)
     assert report["added"] == 0 and report["skipped"] == 3
 
     papers = client.get(
@@ -100,7 +96,7 @@ def test_shared_library_roles(client: TestClient, admin_token: str, library_dir:
     # Viewers can read but not scan or edit.
     resp = client.post(f"/api/libraries/{library_id}/scan", headers=auth(viewer_token))
     assert resp.status_code == 403
-    client.post(f"/api/libraries/{library_id}/scan", headers=auth(admin_token))
+    scan(client, admin_token, library_id)
     papers = client.get(
         f"/api/libraries/{library_id}/papers", headers=auth(viewer_token)
     ).json()
@@ -124,7 +120,7 @@ def test_paper_file_metadata_and_reading_state(
 ):
     make_pdf(library_dir / "paper.pdf", title="Deep Learning")
     library_id = create_library(client, admin_token, library_dir)
-    client.post(f"/api/libraries/{library_id}/scan", headers=auth(admin_token))
+    scan(client, admin_token, library_id)
     paper = client.get(
         f"/api/libraries/{library_id}/papers", headers=auth(admin_token)
     ).json()[0]
@@ -159,7 +155,7 @@ def test_bibtex_export(client: TestClient, admin_token: str, library_dir: Path):
     make_pdf(library_dir / "paper.pdf", title="Deep Residual Learning",
              author="He; Zhang")
     library_id = create_library(client, admin_token, library_dir)
-    client.post(f"/api/libraries/{library_id}/scan", headers=auth(admin_token))
+    scan(client, admin_token, library_id)
     paper = client.get(
         f"/api/libraries/{library_id}/papers", headers=auth(admin_token)
     ).json()[0]

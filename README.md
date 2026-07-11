@@ -17,8 +17,12 @@ primitive — not an add-on.
 ## Features
 
 **Library**
-- Team libraries mapped to folders on disk, with `viewer`/`editor`/`owner`
-  roles per member; the filesystem stays the source of truth
+- Team libraries with `viewer`/`editor`/`owner` roles per member; the
+  filesystem stays the source of truth. Folders are managed for you inside
+  the data directory, or point at any folder on the server (with a
+  create-it-if-missing prompt); both editable later
+- Scans and imports run as **background jobs** — navigate away, come back,
+  the progress banner picks up where it was
 - Folder scanning: sha256 dedup, title/author from PDF metadata, DOI + arXiv
   id detection, optional Crossref enrichment
 - **Upload PDFs from the browser** (button or drag-and-drop) — they land in
@@ -122,6 +126,13 @@ cd web && npm install && npm run build
 # frontend dev server with hot reload, proxying /api to :8340
 cd web && npm run dev
 ```
+
+**Administration** — all from the UI at `/settings`
+- The first account is the root admin; manage users (create, promote,
+  password reset) without touching the server
+- **API keys** for agents and integrations: named, shown once, revocable,
+  with ready-to-copy snippets for the Zotero connector relay and LLM agent
+  access
 
 ## Capturing papers with the Zotero browser extension
 

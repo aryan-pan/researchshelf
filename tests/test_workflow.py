@@ -2,7 +2,7 @@ from pathlib import Path
 
 from fastapi.testclient import TestClient
 
-from conftest import auth, make_pdf
+from conftest import auth, make_pdf, scan
 from test_api import create_library, create_member
 
 
@@ -10,7 +10,7 @@ def seed_library(client: TestClient, token: str, folder: Path, titles: list[str]
     for i, title in enumerate(titles):
         make_pdf(folder / f"paper{i}.pdf", title=title, author="Doe")
     library_id = create_library(client, token, folder)
-    client.post(f"/api/libraries/{library_id}/scan", headers=auth(token))
+    scan(client, token, library_id)
     return client.get(f"/api/libraries/{library_id}/papers", headers=auth(token)).json()
 
 

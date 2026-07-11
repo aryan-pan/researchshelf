@@ -3,7 +3,7 @@ from pathlib import Path
 
 from fastapi.testclient import TestClient
 
-from conftest import auth, make_pdf
+from conftest import auth, make_pdf, scan, wait_job
 from test_api import create_library
 
 SCHEMA = """
@@ -99,11 +99,13 @@ def test_zotero_import(client: TestClient, admin_token: str, tmp_path: Path):
     library_dir.mkdir()
     library_id = create_library(client, admin_token, library_dir)
 
-    report = client.post(
+    resp = client.post(
         f"/api/libraries/{library_id}/import/zotero",
         json={"zotero_dir": str(zotero_dir)},
         headers=auth(admin_token),
-    ).json()
+    )
+    assert resp.status_code == 202
+    report = wait_job(client, admin_token, resp.json())
     assert report == {
         "imported": 1,
         "duplicates": 0,
@@ -139,18 +141,17 @@ def test_zotero_import(client: TestClient, admin_token: str, tmp_path: Path):
     assert (library_dir / paper["file_path"]).is_file()
 
     # Re-import is a no-op thanks to hash dedup.
-    report = client.post(
+    resp = client.post(
         f"/api/libraries/{library_id}/import/zotero",
         json={"zotero_dir": str(zotero_dir)},
         headers=auth(admin_token),
-    ).json()
+    )
+    report = wait_job(client, admin_token, resp.json())
     assert report["imported"] == 0 and report["duplicates"] == 1
 
     # A scan afterwards doesn't re-add the imported file either.
-    scan = client.post(
-        f"/api/libraries/{library_id}/scan", headers=auth(admin_token)
-    ).json()
-    assert scan == {"added": 0, "skipped": 1, "errors": []}
+    report = scan(client, admin_token, library_id)
+    assert report == {"added": 0, "skipped": 1, "errors": []}
 
 
 def test_zotero_import_requires_valid_dir(

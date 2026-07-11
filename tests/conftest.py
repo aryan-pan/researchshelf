@@ -96,3 +96,24 @@ def admin_token(client: TestClient) -> str:
 
 def auth(token: str) -> dict:
     return {"Authorization": f"Bearer {token}"}
+
+
+def wait_job(client: TestClient, token: str, job: dict, timeout: float = 30.0) -> dict:
+    """Poll a background job until it finishes; return its report."""
+    import time
+
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        current = client.get(f"/api/jobs/{job['id']}", headers=auth(token)).json()
+        if current["status"] == "done":
+            return current["report"]
+        if current["status"] == "failed":
+            raise AssertionError(f"job failed: {current['error']}")
+        time.sleep(0.05)
+    raise TimeoutError(f"job {job['id']} did not finish")
+
+
+def scan(client: TestClient, token: str, library_id: int) -> dict:
+    resp = client.post(f"/api/libraries/{library_id}/scan", headers=auth(token))
+    assert resp.status_code == 202, resp.text
+    return wait_job(client, token, resp.json())

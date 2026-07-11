@@ -22,6 +22,7 @@ onMounted(() => {
       </router-link>
       <div class="topbar-right" v-if="currentUser">
         <span class="muted small user-name">{{ currentUser.name }}</span>
+        <router-link to="/settings" class="btn btn-ghost btn-icon" title="Settings" aria-label="Settings">⚙</router-link>
         <button class="btn btn-ghost" @click="logout" title="Sign out">Sign out</button>
       </div>
     </header>

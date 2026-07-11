@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { api, apiForm, currentUser, downloadText } from '../api.js'
 import CitationGraph from '../components/CitationGraph.vue'
@@ -40,6 +40,13 @@ const importZip = ref(null)
 const stats = ref(null)
 const libraryTags = ref([])
 const tagFilter = ref('')
+const jobBanner = ref('')
+const showEdit = ref(false)
+const editForm = ref({})
+const editError = ref('')
+let jobTimer = null
+
+onBeforeUnmount(() => clearInterval(jobTimer))
 
 const canEdit = computed(() =>
   library.value && (['editor', 'owner'].includes(library.value.my_role) || currentUser.value?.is_admin)
@@ -61,6 +68,50 @@ watch([query, statusFilter, collectionFilter, tagFilter], loadPapers)
 async function load() {
   library.value = await api(`/api/libraries/${props.id}`)
   await Promise.all([loadPapers(), loadActivity(), loadCollections(), loadInsights()])
+  // Resume tracking a scan/import that kept running while we were away.
+  const jobs = await api(`/api/libraries/${props.id}/jobs`)
+  const running = jobs.find((j) => j.status === 'running')
+  if (running) trackJob(running)
+}
+
+function trackJob(job) {
+  applyJobState(job)
+  clearInterval(jobTimer)
+  jobTimer = setInterval(async () => {
+    try {
+      const current = await api(`/api/jobs/${job.id}`)
+      applyJobState(current)
+      if (current.status !== 'running') {
+        clearInterval(jobTimer)
+        library.value = await api(`/api/libraries/${props.id}`)
+        await Promise.all([loadPapers(), loadActivity(), loadCollections(), loadInsights()])
+      }
+    } catch {
+      clearInterval(jobTimer)
+    }
+  }, 1500)
+}
+
+function applyJobState(job) {
+  const label = job.kind === 'scan' ? 'Scan' : 'Zotero import'
+  if (job.kind === 'scan') scanning.value = job.status === 'running'
+  else importBusy.value = job.status === 'running'
+  if (job.status === 'running') {
+    jobBanner.value = `${label} running — you can leave this page, it continues in the background.`
+  } else if (job.status === 'failed') {
+    jobBanner.value = `${label} failed: ${job.error}`
+    if (job.kind !== 'scan') importError.value = job.error
+  } else if (job.kind === 'scan') {
+    const r = job.report
+    jobBanner.value = `Scan complete — ${r.added} added, ${r.skipped} already indexed` +
+      (r.errors?.length ? `, ${r.errors.length} unreadable.` : '.')
+  } else {
+    importReport.value = job.report
+    const r = job.report
+    jobBanner.value = `Zotero import complete — ${r.imported} imported` +
+      (r.duplicates ? `, ${r.duplicates} already in the library` : '') +
+      (r.no_pdf ? `, ${r.no_pdf} items had no PDF` : '') + '.'
+  }
 }
 
 async function loadPapers() {
@@ -124,14 +175,40 @@ async function loadActivity() {
 
 async function scan() {
   scanning.value = true
-  scanReport.value = null
   try {
-    scanReport.value = await api(`/api/libraries/${props.id}/scan`, { method: 'POST' })
-    await Promise.all([loadPapers(), loadActivity(), loadInsights()])
+    trackJob(await api(`/api/libraries/${props.id}/scan`, { method: 'POST' }))
   } catch (e) {
-    scanReport.value = { error: e.message }
-  } finally {
+    jobBanner.value = `Scan failed: ${e.message}`
     scanning.value = false
+  }
+}
+
+function openEdit() {
+  editForm.value = { name: library.value.name, folder_path: library.value.folder_path }
+  editError.value = ''
+  showEdit.value = true
+}
+
+async function saveEdit(createFolder = false) {
+  editError.value = ''
+  try {
+    library.value = {
+      ...library.value,
+      ...(await api(`/api/libraries/${props.id}`, {
+        method: 'PATCH',
+        body: { ...editForm.value, create_folder: createFolder },
+      })),
+    }
+    showEdit.value = false
+  } catch (e) {
+    if (e.status === 422 && e.message.startsWith('FOLDER_MISSING: ')) {
+      const folder = e.message.slice('FOLDER_MISSING: '.length)
+      if (window.confirm(`The folder ${folder} doesn't exist. Create it?`)) {
+        await saveEdit(true)
+      }
+    } else {
+      editError.value = e.message
+    }
   }
 }
 
@@ -165,25 +242,24 @@ async function importZotero() {
   importReport.value = null
   try {
     const zipFile = importZip.value?.files?.[0]
+    let job
     if (zipFile) {
       const form = new FormData()
       form.append('archive', zipFile)
-      importReport.value = await apiForm(
-        `/api/libraries/${props.id}/import/zotero-archive`, form
-      )
+      job = await apiForm(`/api/libraries/${props.id}/import/zotero-archive`, form)
     } else if (importDir.value) {
-      importReport.value = await api(`/api/libraries/${props.id}/import/zotero`, {
+      job = await api(`/api/libraries/${props.id}/import/zotero`, {
         method: 'POST',
         body: { zotero_dir: importDir.value },
       })
     } else {
       importError.value = 'Choose a zip archive or enter a server path.'
+      importBusy.value = false
       return
     }
-    await load()
+    trackJob(job)
   } catch (e) {
     importError.value = e.message
-  } finally {
     importBusy.value = false
   }
 }
@@ -240,18 +316,15 @@ function timeAgo(iso) {
           ↓ My notes
         </button>
         <button v-if="canOwn" class="btn" @click="showMembers = true">Members</button>
+        <button v-if="canOwn" class="btn" @click="openEdit">Edit</button>
         <button class="btn" @click="showActivity = !showActivity">
           {{ showActivity ? 'Hide activity' : 'Activity' }}
         </button>
       </div>
     </header>
 
-    <p v-if="scanReport" class="small scan-report" :class="{ 'error-text': scanReport.error }">
-      <template v-if="scanReport.error">Scan failed: {{ scanReport.error }}</template>
-      <template v-else>
-        Scan complete — {{ scanReport.added }} added, {{ scanReport.skipped }} already indexed<template
-          v-if="scanReport.errors?.length">, {{ scanReport.errors.length }} unreadable</template>.
-      </template>
+    <p v-if="jobBanner" class="small scan-report" :class="{ 'error-text': jobBanner.includes('failed') }">
+      <span v-if="scanning || importBusy" class="job-spinner"></span>{{ jobBanner }}
     </p>
     <p v-if="uploadNote" class="small scan-report" :class="{ 'error-text': uploadNote.includes('failed') }">
       {{ uploadNote }}
@@ -350,6 +423,26 @@ function timeAgo(iso) {
       </aside>
     </div>
 
+    <Modal v-if="showEdit" title="Library settings" @close="showEdit = false">
+      <form class="modal-form" @submit.prevent="saveEdit()">
+        <div>
+          <label for="edit-name">Name</label>
+          <input id="edit-name" v-model="editForm.name" required />
+        </div>
+        <div>
+          <label for="edit-folder">Folder on server</label>
+          <input id="edit-folder" v-model="editForm.folder_path" required class="mono" />
+          <p class="muted small hint">
+            Papers already indexed keep their paths relative to this folder —
+            point it at a folder containing the same files (e.g. after moving
+            them), not an unrelated one.
+          </p>
+        </div>
+        <p v-if="editError" class="error-text">{{ editError }}</p>
+        <button class="btn btn-primary">Save</button>
+      </form>
+    </Modal>
+
     <Modal v-if="showImport" title="Import from Zotero" @close="showImport = false">
       <form class="import-form" @submit.prevent="importZotero">
         <p class="muted small">
@@ -432,6 +525,17 @@ function timeAgo(iso) {
 
 .scan-report { margin-bottom: 12px; color: var(--read); }
 .scan-report.error-text { color: var(--danger); }
+.job-spinner {
+  display: inline-block;
+  width: 11px;
+  height: 11px;
+  margin-right: 7px;
+  border: 2px solid var(--accent-soft);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: spin 0.9s linear infinite;
+}
+@keyframes spin { to { transform: rotate(360deg); } }
 
 .layout { display: flex; flex-direction: column; gap: 16px; }
 @media (min-width: 900px) {
