@@ -1,0 +1,160 @@
+"""Reference fetching and citation graph resolution.
+
+References come from the Semantic Scholar Graph API (keyed by DOI or arXiv
+id, no API key required) or are supplied directly via the API (agents, or a
+future GROBID pass). Edges are computed by matching stored reference
+identifiers against papers in scope.
+"""
+
+import logging
+import time
+
+import httpx
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from .models import Paper, PaperReference, ReadingState
+
+logger = logging.getLogger(__name__)
+
+S2_API = "https://api.semanticscholar.org/graph/v1/paper/{key}/references"
+
+
+def fetch_references_s2(
+    doi: str | None, arxiv_id: str | None, timeout: float = 15
+) -> list[dict] | None:
+    """Fetch a paper's reference list from Semantic Scholar. Returns None on
+    failure (distinct from an empty reference list)."""
+    if arxiv_id:
+        key = f"arXiv:{arxiv_id}"
+    elif doi:
+        key = f"DOI:{doi}"
+    else:
+        return None
+    try:
+        resp = httpx.get(
+            S2_API.format(key=key),
+            params={"fields": "externalIds,title,year", "limit": 1000},
+            timeout=timeout,
+        )
+        resp.raise_for_status()
+        rows = resp.json().get("data", [])
+    except Exception as exc:
+        logger.info("semantic scholar lookup failed for %s: %s", key, exc)
+        return None
+
+    references = []
+    for row in rows:
+        cited = row.get("citedPaper") or {}
+        ids = cited.get("externalIds") or {}
+        references.append(
+            {
+                "doi": ids.get("DOI"),
+                "arxiv_id": ids.get("ArXiv"),
+                "title": cited.get("title") or "",
+                "year": cited.get("year"),
+            }
+        )
+    return references
+
+
+def replace_references(
+    db: Session, paper: Paper, references: list[dict], source: str
+) -> int:
+    for row in db.scalars(
+        select(PaperReference).where(PaperReference.paper_id == paper.id)
+    ):
+        db.delete(row)
+    added = 0
+    for ref in references:
+        if not (ref.get("doi") or ref.get("arxiv_id") or ref.get("title")):
+            continue
+        db.add(
+            PaperReference(
+                paper_id=paper.id,
+                doi=(ref.get("doi") or None),
+                arxiv_id=(ref.get("arxiv_id") or None),
+                title=ref.get("title") or "",
+                year=ref.get("year"),
+                source=source,
+            )
+        )
+        added += 1
+    return added
+
+
+def refresh_papers(db: Session, papers: list[Paper], pause: float = 0.15) -> dict:
+    """Fetch references for papers that have identifiers but no stored
+    references yet. Individual failures are counted, not fatal."""
+    updated = added_total = failed = 0
+    existing = set(
+        db.scalars(
+            select(PaperReference.paper_id).where(
+                PaperReference.paper_id.in_([p.id for p in papers])
+            )
+        ).all()
+    )
+    for paper in papers:
+        if paper.id in existing or not (paper.doi or paper.arxiv_id):
+            continue
+        references = fetch_references_s2(paper.doi, paper.arxiv_id)
+        if references is None:
+            failed += 1
+            continue
+        added_total += replace_references(db, paper, references, source="semanticscholar")
+        updated += 1
+        if pause:
+            time.sleep(pause)
+    db.commit()
+    return {"papers_updated": updated, "references_added": added_total, "failed": failed}
+
+
+def build_graph(db: Session, papers: list[Paper], user_id: int) -> dict:
+    """Nodes for the given papers; edges where one paper's stored references
+    match another's DOI/arXiv id."""
+    paper_ids = [p.id for p in papers]
+    by_doi = {p.doi.lower(): p.id for p in papers if p.doi}
+    by_arxiv = {p.arxiv_id: p.id for p in papers if p.arxiv_id}
+
+    states = dict(
+        db.execute(
+            select(ReadingState.paper_id, ReadingState.status).where(
+                ReadingState.user_id == user_id,
+                ReadingState.paper_id.in_(paper_ids),
+            )
+        ).all()
+    )
+    has_refs = set(
+        db.scalars(
+            select(PaperReference.paper_id.distinct()).where(
+                PaperReference.paper_id.in_(paper_ids)
+            )
+        )
+    )
+
+    edges = set()
+    if paper_ids:
+        for ref in db.scalars(
+            select(PaperReference).where(PaperReference.paper_id.in_(paper_ids))
+        ):
+            target = None
+            if ref.doi and ref.doi.lower() in by_doi:
+                target = by_doi[ref.doi.lower()]
+            elif ref.arxiv_id and ref.arxiv_id in by_arxiv:
+                target = by_arxiv[ref.arxiv_id]
+            if target and target != ref.paper_id:
+                edges.add((ref.paper_id, target))
+
+    return {
+        "nodes": [
+            {
+                "id": p.id,
+                "title": p.title,
+                "year": p.year,
+                "reading_status": getattr(states.get(p.id), "value", "unread"),
+                "has_references": p.id in has_refs,
+            }
+            for p in papers
+        ],
+        "edges": [{"source": s, "target": t} for s, t in sorted(edges)],
+    }

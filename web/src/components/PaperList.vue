@@ -1,0 +1,91 @@
+<script setup>
+defineProps({
+  papers: { type: Array, required: true },
+})
+const emit = defineEmits(['remove'])
+
+function authorsLine(paper) {
+  const authors = paper.authors || []
+  if (authors.length === 0) return ''
+  if (authors.length > 3) return `${authors.slice(0, 3).join(', ')} et al.`
+  return authors.join(', ')
+}
+</script>
+
+<template>
+  <ul class="paper-list">
+    <li v-for="paper in papers" :key="paper.id">
+      <router-link :to="`/papers/${paper.id}`" class="paper-row">
+        <span class="dot" :class="paper.reading_status" :title="paper.reading_status"></span>
+        <span class="paper-main">
+          <span class="paper-title display">{{ paper.title }}</span>
+          <span class="paper-meta muted small">
+            <template v-if="authorsLine(paper)">{{ authorsLine(paper) }}</template>
+            <template v-if="paper.venue"> · {{ paper.venue }}</template>
+            <template v-if="paper.year"> · {{ paper.year }}</template>
+          </span>
+          <span v-if="paper.tags?.length" class="paper-tags">
+            <span v-for="t in paper.tags.slice(0, 4)" class="badge" :key="t">{{ t }}</span>
+          </span>
+          <span v-if="paper.snippet" class="snippet small">…{{ paper.snippet }}…</span>
+        </span>
+        <span class="paper-side">
+          <span v-if="paper.has_note" class="badge accent" title="You have notes">✎</span>
+          <span v-if="paper.reading_status === 'reading'" class="badge reading">p.{{ paper.reading_page }}</span>
+          <button
+            v-if="$attrs.onRemove"
+            class="btn btn-ghost btn-icon remove"
+            title="Remove from project"
+            @click.prevent="emit('remove', paper)"
+          >✕</button>
+        </span>
+      </router-link>
+    </li>
+  </ul>
+</template>
+
+<style scoped>
+.paper-list {
+  list-style: none;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.paper-row {
+  display: flex;
+  align-items: center;
+  gap: 13px;
+  padding: 13px 16px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  color: var(--text);
+  transition: border-color 0.12s, background 0.12s;
+}
+.paper-row:hover {
+  text-decoration: none;
+  border-color: var(--border-strong);
+  background: color-mix(in srgb, var(--surface) 60%, var(--surface-2));
+}
+
+.paper-main { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
+.paper-tags { display: flex; gap: 5px; flex-wrap: wrap; margin-top: 2px; }
+.snippet {
+  color: var(--text-2);
+  margin-top: 2px;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.paper-title { font-size: 16px; }
+.paper-meta {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.paper-side { display: flex; align-items: center; gap: 8px; flex: none; }
+.remove { min-height: 30px; min-width: 30px; padding: 4px; }
+</style>

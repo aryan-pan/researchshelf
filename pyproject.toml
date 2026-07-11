@@ -1,6 +1,6 @@
 [project]
 name = "researchshelf"
-version = "0.1.0"
+version = "0.2.0"
 description = "Self-hosted, server-first library for research papers — shared team libraries, scanning, enrichment, and BibTeX export."
 requires-python = ">=3.11"
 dependencies = [
@@ -10,6 +10,7 @@ dependencies = [
     "pypdf>=4.0",
     "httpx>=0.27",
     "email-validator>=2.0",
+    "python-multipart>=0.0.9",
 ]
 
 [project.optional-dependencies]
@@ -19,6 +20,7 @@ dev = [
 
 [project.scripts]
 researchshelf = "researchshelf.main:run"
+researchshelf-connector = "researchshelf.connector:run"
 
 [build-system]
 requires = ["hatchling"]
@@ -26,6 +28,10 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["researchshelf"]
+artifacts = ["researchshelf/static/**"]
+
+[tool.hatch.build.targets.sdist]
+artifacts = ["researchshelf/static/**"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

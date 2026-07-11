@@ -7,6 +7,7 @@ from pathlib import Path
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from . import fts
 from .config import Settings
 from .metadata import enrich_from_crossref, extract_local
 from .models import Library, Paper
@@ -37,9 +38,17 @@ def scan_library(db: Session, library: Library, settings: Settings) -> dict:
     )
     added, skipped, errors = 0, 0, []
 
-    for pdf_path in sorted(root.rglob("*.pdf")):
-        if not pdf_path.is_file():
-            continue
+    # The attachments tree holds supplementary files tied to existing papers,
+    # so it must not be indexed as new papers.
+    attachments_root = root / "attachments"
+    pdf_paths = sorted(
+        p
+        for p in root.rglob("*")
+        if p.is_file()
+        and p.suffix.lower() == ".pdf"
+        and not p.is_relative_to(attachments_root)
+    )
+    for pdf_path in pdf_paths:
         try:
             file_hash = sha256_file(pdf_path)
         except OSError as exc:
@@ -60,15 +69,33 @@ def scan_library(db: Session, library: Library, settings: Settings) -> dict:
             doi=meta.doi,
             arxiv_id=meta.arxiv_id,
             abstract=meta.abstract,
-            file_path=str(pdf_path.relative_to(root)),
+            file_path=pdf_path.relative_to(root).as_posix(),
             file_sha256=file_hash,
             file_size=pdf_path.stat().st_size,
             metadata_source=meta.source,
         )
         paper.authors = meta.authors
         db.add(paper)
+        db.flush()
+        fts.index_pdf(db, paper.id, pdf_path)
         known_hashes.add(file_hash)
         added += 1
 
+    _backfill_fts(db, library)
     db.commit()
     return {"added": added, "skipped": skipped, "errors": errors}
+
+
+def _backfill_fts(db: Session, library: Library) -> None:
+    """Index full text for papers that predate the search index."""
+    indexed = fts.indexed_paper_ids(db)
+    root = Path(library.folder_path).resolve()
+    rows = db.execute(
+        select(Paper.id, Paper.file_path).where(Paper.library_id == library.id)
+    ).all()
+    for paper_id, file_path in rows:
+        if paper_id in indexed:
+            continue
+        pdf_path = root / file_path
+        if pdf_path.is_file():
+            fts.index_pdf(db, paper_id, pdf_path)

@@ -1,18 +1,24 @@
+from pathlib import Path
+
 from fastapi import FastAPI
-from fastapi.responses import HTMLResponse
+from fastapi.responses import FileResponse, HTMLResponse
+from fastapi.staticfiles import StaticFiles
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
-from . import __version__
+from . import __version__, fts
 from .config import Settings, get_settings
 from .models import Base
-from .routers import auth, libraries, papers
+from .routers import annotations, auth, libraries, me, papers, projects
+
+STATIC_DIR = (Path(__file__).parent / "static").resolve()
 
 PLACEHOLDER = """<!doctype html>
 <title>ResearchShelf</title>
 <h1>ResearchShelf</h1>
-<p>Self-hosted research paper library. The web UI is coming in Phase 2 —
-for now, explore the API at <a href="/docs">/docs</a>.</p>
+<p>API is running, but the web UI has not been built into this install.
+Build it with <code>cd web && npm run build</code>, or explore the API at
+<a href="/docs">/docs</a>.</p>
 """
 
 
@@ -22,6 +28,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     engine = create_engine(settings.database_url, connect_args={"check_same_thread": False})
     Base.metadata.create_all(engine)
+    fts.ensure_fts(engine)
 
     app = FastAPI(title="ResearchShelf", version=__version__)
     app.state.settings = settings
@@ -29,15 +36,32 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     app.include_router(auth.router)
     app.include_router(libraries.router)
+    app.include_router(me.router)
     app.include_router(papers.router)
-
-    @app.get("/", response_class=HTMLResponse, include_in_schema=False)
-    def index() -> str:
-        return PLACEHOLDER
+    app.include_router(papers.attachments_router)
+    app.include_router(annotations.paper_router)
+    app.include_router(annotations.router)
+    app.include_router(projects.router)
 
     @app.get("/api/health", tags=["meta"])
     def health() -> dict:
         return {"status": "ok", "version": __version__}
+
+    if (STATIC_DIR / "index.html").is_file():
+        app.mount("/assets", StaticFiles(directory=STATIC_DIR / "assets"), name="assets")
+
+        @app.get("/{path:path}", include_in_schema=False)
+        def spa(path: str) -> FileResponse:
+            file = STATIC_DIR / path
+            if path and file.is_file() and file.resolve().is_relative_to(STATIC_DIR):
+                return FileResponse(file)
+            return FileResponse(STATIC_DIR / "index.html")
+
+    else:
+
+        @app.get("/", response_class=HTMLResponse, include_in_schema=False)
+        def index() -> str:
+            return PLACEHOLDER
 
     return app
 
@@ -45,4 +69,5 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 def run() -> None:
     import uvicorn
 
-    uvicorn.run(create_app(), host="0.0.0.0", port=8340)
+    settings = get_settings()
+    uvicorn.run(create_app(settings), host=settings.host, port=settings.port)

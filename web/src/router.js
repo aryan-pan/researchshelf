@@ -1,0 +1,22 @@
+import { createRouter, createWebHistory } from 'vue-router'
+import { token } from './api.js'
+
+const routes = [
+  { path: '/login', component: () => import('./views/LoginView.vue'), meta: { public: true, bare: true } },
+  { path: '/', component: () => import('./views/HomeView.vue') },
+  { path: '/libraries/:id', component: () => import('./views/LibraryView.vue'), props: true },
+  { path: '/projects/:id', component: () => import('./views/ProjectView.vue'), props: true },
+  { path: '/papers/:id', component: () => import('./views/PaperView.vue'), props: true },
+  { path: '/papers/:id/read', component: () => import('./views/ReaderView.vue'), props: true, meta: { bare: true } },
+  { path: '/:pathMatch(.*)*', redirect: '/' },
+]
+
+export const router = createRouter({
+  history: createWebHistory(),
+  routes,
+})
+
+router.beforeEach((to) => {
+  if (!to.meta.public && !token.value) return '/login'
+  if (to.path === '/login' && token.value) return '/'
+})

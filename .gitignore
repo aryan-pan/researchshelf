@@ -11,3 +11,5 @@ build/
 *.egg-info/
 uv.lock
 .env
+node_modules/
+researchshelf/static/
