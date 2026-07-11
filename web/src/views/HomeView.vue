@@ -35,15 +35,30 @@ function openModal(which) {
   else showNewProject.value = true
 }
 
-async function createLibrary() {
+async function createLibrary(createFolder = false) {
   busy.value = true
   formError.value = ''
   try {
-    await api('/api/libraries', { method: 'POST', body: { name: form.value.name, folder_path: form.value.folder_path } })
+    await api('/api/libraries', {
+      method: 'POST',
+      body: {
+        name: form.value.name,
+        folder_path: form.value.folder_path || null,
+        create_folder: createFolder,
+      },
+    })
     showNewLibrary.value = false
     await load()
   } catch (e) {
-    formError.value = e.message
+    if (e.status === 422 && e.message.startsWith('FOLDER_MISSING: ')) {
+      const folder = e.message.slice('FOLDER_MISSING: '.length)
+      if (window.confirm(`The folder ${folder} doesn't exist. Create it?`)) {
+        busy.value = false
+        return createLibrary(true)
+      }
+    } else {
+      formError.value = e.message
+    }
   } finally {
     busy.value = false
   }
@@ -133,15 +148,20 @@ async function createProject() {
     </section>
 
     <Modal v-if="showNewLibrary" title="New library" @close="showNewLibrary = false">
-      <form class="modal-form" @submit.prevent="createLibrary">
+      <form class="modal-form" @submit.prevent="createLibrary()">
         <div>
           <label for="lib-name">Name</label>
           <input id="lib-name" v-model="form.name" required placeholder="Lab Library" />
         </div>
         <div>
-          <label for="lib-folder">Folder on server</label>
-          <input id="lib-folder" v-model="form.folder_path" required placeholder="/papers" class="mono" />
-          <p class="muted small hint">Existing folder of PDFs, as seen by the server.</p>
+          <label for="lib-folder">Folder on server <span class="muted">(optional)</span></label>
+          <input id="lib-folder" v-model="form.folder_path" placeholder="/papers" class="mono" />
+          <p class="muted small hint">
+            Leave empty and ResearchShelf manages a folder for you inside its
+            data directory. Or point at an existing folder of PDFs on the
+            server — if it doesn't exist yet, you'll be asked whether to
+            create it.
+          </p>
         </div>
         <p v-if="formError" class="error-text">{{ formError }}</p>
         <button class="btn btn-primary" :disabled="busy">Create library</button>

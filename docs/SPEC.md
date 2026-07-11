@@ -221,6 +221,28 @@ Papers are deduplicated within a library by file sha256; DOI/arXiv id are the
 cross-version identity keys used by enrichment, suggestion dedup, and
 suggestion→paper matching.
 
+## Storage, jobs, and administration
+
+- **Managed library folders**: creating a library without a path gives it a
+  folder under `<data_dir>/libraries/<slug>` (the Audiobookshelf model —
+  users never need to know server paths). A custom path that doesn't exist
+  triggers a create-it? prompt in the UI (422 with a `FOLDER_MISSING`
+  marker); library name and folder are editable by owners afterwards.
+- **Background jobs**: scans and Zotero imports run in worker threads with
+  their own sessions (`POST` returns 202 + a job id; poll
+  `GET /api/jobs/{id}`). The UI shows a progress banner, resumes tracking
+  when you come back to the library, and work continues if you navigate
+  away. Imports commit in batches so completed work persists.
+- **SQLite hardening**: WAL journal mode plus a 10s busy timeout, so reads
+  proceed during long imports; extracted PDF text is scrubbed of lone
+  surrogates/NULs before FTS indexing, and indexing failures never abort an
+  ingest.
+- **Settings console** (`/settings`): admin user management (create,
+  promote/demote, password reset — the first account is the root admin),
+  per-user **API keys** (named, shown once, revocable; accepted wherever a
+  bearer token is) and copy-paste snippets that wire up the Zotero connector
+  relay and agent access without leaving the UI.
+
 ## Ingestion pipeline
 
 ```

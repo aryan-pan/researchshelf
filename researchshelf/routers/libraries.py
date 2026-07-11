@@ -1,9 +1,10 @@
+import re
 import shutil
 import tempfile
 import zipfile
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
+from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile, status
 from fastapi.responses import PlainTextResponse
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
@@ -38,7 +39,9 @@ from ..schemas import (
     GraphOut,
     LibraryCreate,
     LibraryDetailOut,
+    JobOut,
     LibraryOut,
+    LibraryPatch,
     LibraryStats,
     MemberUpsert,
     NameCount,
@@ -94,13 +97,56 @@ def list_libraries(db: Session = Depends(get_db), user: User = Depends(get_curre
     ]
 
 
+FOLDER_MISSING = "FOLDER_MISSING: "
+
+
+def _resolve_folder(
+    settings: Settings, name: str, folder_path: str | None, create_folder: bool
+) -> str:
+    """Normalize the library folder. No path given → a managed folder under
+    the server's data directory. A missing path → 422 the UI turns into a
+    'create it?' prompt, unless create_folder is set."""
+    if not folder_path or not folder_path.strip():
+        slug = re.sub(r"[^\w\- ]", "", name).strip().replace(" ", "-").lower() or "library"
+        base = (settings.data_dir / "libraries").resolve()
+        folder = base / slug
+        counter = 2
+        while folder.exists():
+            folder = base / f"{slug}-{counter}"
+            counter += 1
+        folder.mkdir(parents=True)
+        return str(folder)
+
+    folder = Path(folder_path).expanduser()
+    try:
+        folder = folder.resolve()
+        if folder.exists():
+            if not folder.is_dir():
+                raise HTTPException(
+                    422, f"{folder} is not a directory"
+                )
+        elif create_folder:
+            folder.mkdir(parents=True)
+        else:
+            raise HTTPException(
+                422, f"{FOLDER_MISSING}{folder}"
+            )
+    except OSError as exc:
+        raise HTTPException(
+            422, f"Cannot use {folder}: {exc}"
+        )
+    return str(folder)
+
+
 @router.post("", response_model=LibraryOut, status_code=201)
 def create_library(
     req: LibraryCreate,
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
+    settings: Settings = Depends(get_settings_dep),
 ):
-    library = Library(name=req.name, folder_path=req.folder_path, created_by=user.id)
+    folder = _resolve_folder(settings, req.name, req.folder_path, req.create_folder)
+    library = Library(name=req.name, folder_path=folder, created_by=user.id)
     library.members.append(LibraryMember(user_id=user.id, role=Role.owner))
     db.add(library)
     db.commit()
@@ -110,6 +156,32 @@ def create_library(
         name=library.name,
         folder_path=library.folder_path,
         my_role=Role.owner,
+    )
+
+
+@router.patch("/{library_id}", response_model=LibraryOut)
+def patch_library(
+    library_id: int,
+    req: LibraryPatch,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+    settings: Settings = Depends(get_settings_dep),
+):
+    library = get_library_with_role(db, user, library_id, Role.owner)
+    if req.name is not None and req.name.strip():
+        library.name = req.name.strip()
+    if req.folder_path is not None and req.folder_path.strip():
+        library.folder_path = _resolve_folder(
+            settings, library.name, req.folder_path, req.create_folder
+        )
+    db.commit()
+    db.refresh(library)
+    return LibraryOut(
+        id=library.id,
+        name=library.name,
+        folder_path=library.folder_path,
+        paper_count=_paper_count(db, library.id),
+        my_role=_my_role(db, user, library.id),
     )
 
 
@@ -154,18 +226,34 @@ def upsert_member(
     db.commit()
 
 
-@router.post("/{library_id}/scan", response_model=ScanReport)
+@router.post("/{library_id}/scan", response_model=JobOut, status_code=202)
 def scan(
     library_id: int,
+    request: Request,
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
     settings: Settings = Depends(get_settings_dep),
 ):
+    """Start a folder scan as a background job; poll GET /api/jobs/{id}."""
     library = get_library_with_role(db, user, library_id, Role.editor)
-    try:
-        return scan_library(db, library, settings)
-    except FileNotFoundError as exc:
-        raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc))
+    library_id = library.id
+
+    def work(job_db: Session) -> dict:
+        job_library = job_db.get(Library, library_id)
+        return scan_library(job_db, job_library, settings)
+
+    return request.app.state.jobs.start("scan", library_id, work)
+
+
+@router.get("/{library_id}/jobs", response_model=list[JobOut])
+def library_jobs(
+    library_id: int,
+    request: Request,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    library = get_library_with_role(db, user, library_id, Role.viewer)
+    return request.app.state.jobs.for_library(library.id)
 
 
 @router.post("/{library_id}/upload", response_model=UploadReport)
@@ -222,64 +310,88 @@ def list_collections(
     ]
 
 
-@router.post("/{library_id}/import/zotero", response_model=ZoteroImportReport)
+@router.post("/{library_id}/import/zotero", response_model=JobOut, status_code=202)
 def zotero_import(
     library_id: int,
     req: ZoteroImportRequest,
+    request: Request,
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    """Import a Zotero library from its data directory on the server
-    (the folder containing zotero.sqlite and storage/). Items with PDF
-    attachments become papers; their child notes become the importing
-    user's notes; collections are preserved."""
+    """Import a Zotero library from its data directory on the server (the
+    folder containing zotero.sqlite and storage/), as a background job.
+    Items with PDF attachments become papers; their child notes become the
+    importing user's notes; collections and tags are preserved."""
     library = get_library_with_role(db, user, library_id, Role.editor)
-    try:
-        return import_zotero(db, library, Path(req.zotero_dir), user.id)
-    except FileNotFoundError as exc:
-        raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc))
+    zotero_dir = Path(req.zotero_dir).expanduser()
+    if not (zotero_dir / "zotero.sqlite").is_file():
+        raise HTTPException(
+            status.HTTP_400_BAD_REQUEST, f"no zotero.sqlite in {zotero_dir}"
+        )
+    library_id, user_id = library.id, user.id
+
+    def work(job_db: Session) -> dict:
+        job_library = job_db.get(Library, library_id)
+        return import_zotero(job_db, job_library, zotero_dir, user_id)
+
+    return request.app.state.jobs.start("zotero-import", library_id, work)
 
 
-@router.post("/{library_id}/import/zotero-archive", response_model=ZoteroImportReport)
+@router.post(
+    "/{library_id}/import/zotero-archive", response_model=JobOut, status_code=202
+)
 def zotero_import_archive(
     library_id: int,
+    request: Request,
     archive: UploadFile = File(...),
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    """Import from an uploaded zip of the Zotero data directory — for when
-    the Zotero folder isn't on the server's filesystem."""
+    """Import from an uploaded zip of the Zotero data directory (background
+    job) — for when the Zotero folder isn't on the server's filesystem."""
     library = get_library_with_role(db, user, library_id, Role.editor)
-    with tempfile.TemporaryDirectory() as tmp:
-        base = Path(tmp).resolve()
-        zip_path = base / "zotero-archive.zip"
-        with zip_path.open("wb") as out:
-            shutil.copyfileobj(archive.file, out)
-        extracted = base / "extracted"
-        try:
-            with zipfile.ZipFile(zip_path) as zf:
-                for member in zf.infolist():
-                    if member.is_dir():
-                        continue
-                    target = extracted / member.filename
-                    if not target.resolve().is_relative_to(extracted.resolve()):
-                        raise HTTPException(
-                            status.HTTP_400_BAD_REQUEST, "Archive contains unsafe paths"
-                        )
-                    target.parent.mkdir(parents=True, exist_ok=True)
-                    with zf.open(member) as src, target.open("wb") as dst:
-                        shutil.copyfileobj(src, dst)
-        except zipfile.BadZipFile:
-            raise HTTPException(status.HTTP_400_BAD_REQUEST, "Not a valid zip archive")
+    workdir = Path(tempfile.mkdtemp(prefix="researchshelf-zotero-"))
+    zip_path = workdir / "zotero-archive.zip"
+    with zip_path.open("wb") as out:
+        shutil.copyfileobj(archive.file, out)
 
-        sqlite_file = next(extracted.rglob("zotero.sqlite"), None)
-        if sqlite_file is None:
-            raise HTTPException(
-                status.HTTP_400_BAD_REQUEST,
-                "No zotero.sqlite found in the archive — zip your whole Zotero "
-                "data folder including storage/",
-            )
-        return import_zotero(db, library, sqlite_file.parent, user.id)
+    extracted = workdir / "extracted"
+    try:
+        with zipfile.ZipFile(zip_path) as zf:
+            for member in zf.infolist():
+                if member.is_dir():
+                    continue
+                target = extracted / member.filename
+                if not target.resolve().is_relative_to(extracted.resolve()):
+                    raise HTTPException(
+                        status.HTTP_400_BAD_REQUEST, "Archive contains unsafe paths"
+                    )
+                target.parent.mkdir(parents=True, exist_ok=True)
+                with zf.open(member) as src, target.open("wb") as dst:
+                    shutil.copyfileobj(src, dst)
+    except zipfile.BadZipFile:
+        shutil.rmtree(workdir, ignore_errors=True)
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Not a valid zip archive")
+
+    sqlite_file = next(extracted.rglob("zotero.sqlite"), None)
+    if sqlite_file is None:
+        shutil.rmtree(workdir, ignore_errors=True)
+        raise HTTPException(
+            status.HTTP_400_BAD_REQUEST,
+            "No zotero.sqlite found in the archive — zip your whole Zotero "
+            "data folder including storage/",
+        )
+
+    library_id, user_id, zotero_dir = library.id, user.id, sqlite_file.parent
+
+    def work(job_db: Session) -> dict:
+        try:
+            job_library = job_db.get(Library, library_id)
+            return import_zotero(job_db, job_library, zotero_dir, user_id)
+        finally:
+            shutil.rmtree(workdir, ignore_errors=True)
+
+    return request.app.state.jobs.start("zotero-import", library_id, work)
 
 
 @router.get("/{library_id}/papers", response_model=list[PaperListItem])

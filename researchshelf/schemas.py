@@ -32,7 +32,25 @@ class UserOut(BaseModel):
 
 class LibraryCreate(BaseModel):
     name: str = Field(min_length=1)
-    folder_path: str = Field(min_length=1)
+    folder_path: str | None = None
+    create_folder: bool = False
+
+
+class LibraryPatch(BaseModel):
+    name: str | None = None
+    folder_path: str | None = None
+    create_folder: bool = False
+
+
+class JobOut(BaseModel):
+    id: str
+    kind: str
+    library_id: int
+    status: str
+    report: dict | None = None
+    error: str | None = None
+    started_at: str
+    finished_at: str | None = None
 
 
 class MemberOut(BaseModel):
@@ -236,6 +254,27 @@ class NoteOut(NoteIn):
 
 class AuthStatus(BaseModel):
     setup_required: bool
+
+
+class UserPatch(BaseModel):
+    is_admin: bool | None = None
+    password: str | None = Field(default=None, min_length=8)
+
+
+class ApiKeyCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=100)
+
+
+class ApiKeyOut(BaseModel):
+    id: int
+    name: str
+    created_at: datetime
+
+    model_config = {"from_attributes": True}
+
+
+class ApiKeyCreated(ApiKeyOut):
+    token: str
 
 
 class ReferenceIn(BaseModel):
