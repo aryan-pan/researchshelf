@@ -1,0 +1,485 @@
+<script setup>
+import { computed, onMounted, ref, watch } from 'vue'
+import { useRouter } from 'vue-router'
+import { api, apiForm, currentUser, downloadText } from '../api.js'
+import CitationGraph from '../components/CitationGraph.vue'
+import LibraryInsights from '../components/LibraryInsights.vue'
+import Modal from '../components/Modal.vue'
+import PaperList from '../components/PaperList.vue'
+
+const props = defineProps({ id: String })
+
+const library = ref(null)
+const papers = ref([])
+const activity = ref([])
+const query = ref('')
+const statusFilter = ref('')
+const scanReport = ref(null)
+const scanning = ref(false)
+const showMembers = ref(false)
+const showActivity = ref(false)
+const memberForm = ref({ email: '', role: 'viewer' })
+const memberError = ref('')
+const showImport = ref(false)
+const importDir = ref('')
+const importBusy = ref(false)
+const importError = ref('')
+const importReport = ref(null)
+const router = useRouter()
+const viewMode = ref('list')
+const graph = ref(null)
+const citationsBusy = ref(false)
+const citationsNote = ref('')
+const uploadInput = ref(null)
+const uploading = ref(false)
+const uploadNote = ref('')
+const dropActive = ref(false)
+const collections = ref([])
+const collectionFilter = ref('')
+const importZip = ref(null)
+const stats = ref(null)
+const libraryTags = ref([])
+const tagFilter = ref('')
+
+const canEdit = computed(() =>
+  library.value && (['editor', 'owner'].includes(library.value.my_role) || currentUser.value?.is_admin)
+)
+const canOwn = computed(() =>
+  library.value && (library.value.my_role === 'owner' || currentUser.value?.is_admin)
+)
+
+const filters = [
+  { value: '', label: 'All' },
+  { value: 'unread', label: 'Inbox' },
+  { value: 'reading', label: 'Reading' },
+  { value: 'read', label: 'Read' },
+]
+
+onMounted(load)
+watch([query, statusFilter, collectionFilter, tagFilter], loadPapers)
+
+async function load() {
+  library.value = await api(`/api/libraries/${props.id}`)
+  await Promise.all([loadPapers(), loadActivity(), loadCollections(), loadInsights()])
+}
+
+async function loadPapers() {
+  const params = new URLSearchParams()
+  if (query.value) params.set('q', query.value)
+  if (statusFilter.value) params.set('status', statusFilter.value)
+  if (collectionFilter.value) params.set('collection_id', collectionFilter.value)
+  if (tagFilter.value) params.set('tag', tagFilter.value)
+  const qs = params.toString()
+  papers.value = await api(`/api/libraries/${props.id}/papers${qs ? '?' + qs : ''}`)
+}
+
+async function loadCollections() {
+  collections.value = await api(`/api/libraries/${props.id}/collections`)
+}
+
+async function loadInsights() {
+  const [libStats, tags] = await Promise.all([
+    api(`/api/libraries/${props.id}/stats`),
+    api(`/api/libraries/${props.id}/tags`),
+  ])
+  stats.value = libStats
+  libraryTags.value = tags
+}
+
+async function uploadFiles(fileList) {
+  const pdfs = [...fileList].filter((f) => f.name.toLowerCase().endsWith('.pdf'))
+  if (!pdfs.length) {
+    uploadNote.value = 'Only PDF files can be uploaded as papers.'
+    return
+  }
+  uploading.value = true
+  uploadNote.value = ''
+  try {
+    const form = new FormData()
+    for (const file of pdfs) form.append('files', file)
+    const report = await apiForm(`/api/libraries/${props.id}/upload`, form)
+    const parts = [`${report.added.length} added`]
+    if (report.duplicates) parts.push(`${report.duplicates} already in the library`)
+    if (report.invalid.length) parts.push(`${report.invalid.length} not valid PDFs`)
+    uploadNote.value = `Upload complete — ${parts.join(', ')}.`
+    library.value = await api(`/api/libraries/${props.id}`)
+    graph.value = null
+    await Promise.all([loadPapers(), loadInsights()])
+  } catch (e) {
+    uploadNote.value = `Upload failed: ${e.message}`
+  } finally {
+    uploading.value = false
+    if (uploadInput.value) uploadInput.value.value = ''
+  }
+}
+
+function onDrop(event) {
+  dropActive.value = false
+  if (canEdit.value && event.dataTransfer?.files?.length) uploadFiles(event.dataTransfer.files)
+}
+
+async function loadActivity() {
+  activity.value = await api(`/api/libraries/${props.id}/activity`)
+}
+
+async function scan() {
+  scanning.value = true
+  scanReport.value = null
+  try {
+    scanReport.value = await api(`/api/libraries/${props.id}/scan`, { method: 'POST' })
+    await Promise.all([loadPapers(), loadActivity(), loadInsights()])
+  } catch (e) {
+    scanReport.value = { error: e.message }
+  } finally {
+    scanning.value = false
+  }
+}
+
+async function setViewMode(mode) {
+  viewMode.value = mode
+  if (mode === 'graph' && !graph.value) await loadGraph()
+}
+
+async function loadGraph() {
+  graph.value = await api(`/api/libraries/${props.id}/graph`)
+}
+
+async function fetchCitations() {
+  citationsBusy.value = true
+  citationsNote.value = ''
+  try {
+    const report = await api(`/api/libraries/${props.id}/citations/refresh`, { method: 'POST' })
+    await loadGraph()
+    citationsNote.value = `Fetched references for ${report.papers_updated} papers` +
+      (report.failed ? ` (${report.failed} lookups failed)` : '')
+  } catch (e) {
+    citationsNote.value = e.message
+  } finally {
+    citationsBusy.value = false
+  }
+}
+
+async function importZotero() {
+  importBusy.value = true
+  importError.value = ''
+  importReport.value = null
+  try {
+    const zipFile = importZip.value?.files?.[0]
+    if (zipFile) {
+      const form = new FormData()
+      form.append('archive', zipFile)
+      importReport.value = await apiForm(
+        `/api/libraries/${props.id}/import/zotero-archive`, form
+      )
+    } else if (importDir.value) {
+      importReport.value = await api(`/api/libraries/${props.id}/import/zotero`, {
+        method: 'POST',
+        body: { zotero_dir: importDir.value },
+      })
+    } else {
+      importError.value = 'Choose a zip archive or enter a server path.'
+      return
+    }
+    await load()
+  } catch (e) {
+    importError.value = e.message
+  } finally {
+    importBusy.value = false
+  }
+}
+
+async function addMember() {
+  memberError.value = ''
+  try {
+    await api(`/api/libraries/${props.id}/members`, { method: 'POST', body: memberForm.value })
+    memberForm.value = { email: '', role: 'viewer' }
+    library.value = await api(`/api/libraries/${props.id}`)
+  } catch (e) {
+    memberError.value = e.message
+  }
+}
+
+function eventLine(event) {
+  if (event.type === 'added') return `added to the library`
+  if (event.type === 'reading') return `${event.user_name} started reading`
+  return `${event.user_name} finished reading`
+}
+
+function timeAgo(iso) {
+  const seconds = (Date.now() - new Date(iso + (iso.endsWith('Z') ? '' : 'Z')).getTime()) / 1000
+  if (seconds < 90) return 'just now'
+  if (seconds < 3600) return `${Math.round(seconds / 60)}m ago`
+  if (seconds < 86400) return `${Math.round(seconds / 3600)}h ago`
+  return `${Math.round(seconds / 86400)}d ago`
+}
+</script>
+
+<template>
+  <div v-if="library" class="library">
+    <header class="page-head">
+      <div>
+        <h1 class="display page-title">{{ library.name }}</h1>
+        <p class="muted small">{{ library.paper_count }} papers · you are {{ library.my_role }}</p>
+      </div>
+      <div class="actions">
+        <button v-if="canEdit" class="btn" :disabled="uploading" @click="uploadInput?.click()">
+          {{ uploading ? 'Uploading…' : '⤒ Upload PDFs' }}
+        </button>
+        <input
+          ref="uploadInput" type="file" multiple accept=".pdf,application/pdf"
+          class="hidden-input" @change="uploadFiles($event.target.files)"
+        />
+        <button v-if="canEdit" class="btn" :disabled="scanning" @click="scan">
+          {{ scanning ? 'Scanning…' : '⟳ Scan folder' }}
+        </button>
+        <button v-if="canEdit" class="btn" @click="showImport = true">Import Zotero</button>
+        <button class="btn" @click="downloadText(`/api/libraries/${id}/export.bib`, `${library.name}.bib`)">
+          ↓ BibTeX
+        </button>
+        <button class="btn" @click="downloadText(`/api/libraries/${id}/notes/export.md`, `${library.name}-notes.md`)">
+          ↓ My notes
+        </button>
+        <button v-if="canOwn" class="btn" @click="showMembers = true">Members</button>
+        <button class="btn" @click="showActivity = !showActivity">
+          {{ showActivity ? 'Hide activity' : 'Activity' }}
+        </button>
+      </div>
+    </header>
+
+    <p v-if="scanReport" class="small scan-report" :class="{ 'error-text': scanReport.error }">
+      <template v-if="scanReport.error">Scan failed: {{ scanReport.error }}</template>
+      <template v-else>
+        Scan complete — {{ scanReport.added }} added, {{ scanReport.skipped }} already indexed<template
+          v-if="scanReport.errors?.length">, {{ scanReport.errors.length }} unreadable</template>.
+      </template>
+    </p>
+    <p v-if="uploadNote" class="small scan-report" :class="{ 'error-text': uploadNote.includes('failed') }">
+      {{ uploadNote }}
+    </p>
+
+    <LibraryInsights v-if="stats && stats.paper_count > 0" :stats="stats" />
+
+    <div class="layout" :class="{ 'with-activity': showActivity }">
+      <div
+        class="main-col" :class="{ 'drop-active': dropActive }"
+        @dragover.prevent="dropActive = canEdit"
+        @dragleave="dropActive = false"
+        @drop.prevent="onDrop"
+      >
+        <div class="toolbar">
+          <input
+            v-model="query" type="search" placeholder="Search title, authors, venue, DOI…"
+            class="search" aria-label="Search papers"
+          />
+          <div class="chips" role="tablist">
+            <button
+              v-for="f in filters" :key="f.value" class="chip"
+              :class="{ active: statusFilter === f.value }"
+              @click="statusFilter = f.value"
+            >{{ f.label }}</button>
+          </div>
+          <select
+            v-if="collections.length" v-model="collectionFilter"
+            class="collection-select" aria-label="Collection"
+          >
+            <option value="">All collections</option>
+            <option v-for="c in collections" :key="c.id" :value="c.id">
+              {{ c.parent_id ? '– ' : '' }}{{ c.name }} ({{ c.paper_count }})
+            </option>
+          </select>
+          <div class="chips view-toggle" role="tablist" aria-label="View">
+            <button class="chip" :class="{ active: viewMode === 'list' }" @click="setViewMode('list')">☰ List</button>
+            <button class="chip" :class="{ active: viewMode === 'graph' }" @click="setViewMode('graph')">⌬ Graph</button>
+          </div>
+        </div>
+
+        <div v-if="libraryTags.length && viewMode === 'list'" class="chips tag-row">
+          <button
+            v-for="t in libraryTags.slice(0, 12)" :key="t.name" class="chip tag-chip"
+            :class="{ active: tagFilter === t.name }"
+            @click="tagFilter = tagFilter === t.name ? '' : t.name"
+          ># {{ t.name }} <span class="muted">{{ t.paper_count }}</span></button>
+        </div>
+
+        <template v-if="viewMode === 'list'">
+          <PaperList v-if="papers.length" :papers="papers" />
+          <div v-else class="empty card">
+            <span class="glyph">🔍</span>
+            <template v-if="query || statusFilter">Nothing matches this filter.</template>
+            <template v-else-if="canEdit">No papers yet — drop PDFs into
+              <span class="mono">{{ library.folder_path }}</span> and scan.</template>
+            <template v-else>No papers yet.</template>
+          </div>
+        </template>
+
+        <template v-else-if="graph">
+          <div class="graph-toolbar">
+            <button v-if="canEdit" class="btn" :disabled="citationsBusy" @click="fetchCitations">
+              {{ citationsBusy ? 'Fetching…' : '⇣ Fetch citations' }}
+            </button>
+            <span v-if="citationsNote" class="muted small">{{ citationsNote }}</span>
+          </div>
+          <CitationGraph
+            v-if="graph.nodes.length"
+            :nodes="graph.nodes" :edges="graph.edges"
+            @select="(id) => router.push(`/papers/${id}`)"
+          />
+          <div v-if="graph.nodes.length && !graph.edges.length" class="empty card graph-hint">
+            No citation links yet between these papers.
+            <template v-if="canEdit">“Fetch citations” pulls reference lists from
+              Semantic Scholar for papers with a DOI or arXiv id.</template>
+          </div>
+          <div v-else-if="!graph.nodes.length" class="empty card">
+            <span class="glyph">⌬</span>No papers to graph yet.
+          </div>
+        </template>
+      </div>
+
+      <aside v-if="showActivity" class="activity card">
+        <h2 class="activity-title">Team activity</h2>
+        <ul v-if="activity.length" class="activity-list">
+          <li v-for="(event, i) in activity" :key="i">
+            <span class="dot" :class="{ read: event.type === 'read', reading: event.type === 'reading' }"></span>
+            <span>
+              <router-link :to="`/papers/${event.paper_id}`" class="activity-paper">{{ event.paper_title }}</router-link>
+              <span class="muted small"> {{ eventLine(event) }} · {{ timeAgo(event.at) }}</span>
+            </span>
+          </li>
+        </ul>
+        <p v-else class="muted small">Nothing yet.</p>
+      </aside>
+    </div>
+
+    <Modal v-if="showImport" title="Import from Zotero" @close="showImport = false">
+      <form class="import-form" @submit.prevent="importZotero">
+        <p class="muted small">
+          Imports straight from Zotero's data folder — no export needed. Items
+          with PDF attachments become papers with their metadata, your Zotero
+          notes come along, and collections are preserved.
+        </p>
+        <div>
+          <label for="zotero-zip">Upload a zip of your Zotero folder</label>
+          <input id="zotero-zip" ref="importZip" type="file" accept=".zip,application/zip" />
+          <p class="muted small hint">
+            Zip the whole Zotero data folder — the one containing
+            <span class="mono">zotero.sqlite</span> and <span class="mono">storage/</span>,
+            usually <span class="mono">~/Zotero</span> on Linux/macOS or
+            <span class="mono">C:\Users\you\Zotero</span> on Windows.
+          </p>
+        </div>
+        <div>
+          <label for="zotero-dir">…or a directory path on the server</label>
+          <input id="zotero-dir" v-model="importDir" class="mono"
+            placeholder="/home/you/Zotero" />
+          <p class="muted small hint">
+            For when the Zotero folder is on the same machine. If ResearchShelf
+            runs in Docker, mount it into the container first.
+          </p>
+        </div>
+        <p v-if="importError" class="error-text">{{ importError }}</p>
+        <p v-if="importReport" class="small import-result">
+          Imported {{ importReport.imported }} papers
+          ({{ importReport.notes_imported }} with notes,
+          {{ importReport.collections_created }} collections)<template
+            v-if="importReport.duplicates">, {{ importReport.duplicates }} already in the library</template><template
+            v-if="importReport.no_pdf">, {{ importReport.no_pdf }} items had no PDF</template><template
+            v-if="importReport.missing_files">, {{ importReport.missing_files }} files missing on disk</template>.
+        </p>
+        <button class="btn btn-primary" :disabled="importBusy">
+          {{ importBusy ? 'Importing…' : 'Import' }}
+        </button>
+      </form>
+    </Modal>
+
+    <Modal v-if="showMembers" title="Members" @close="showMembers = false">
+      <ul class="member-list">
+        <li v-for="member in library.members" :key="member.user.id">
+          <span>
+            {{ member.user.name }}
+            <span class="muted small">{{ member.user.email }}</span>
+          </span>
+          <span class="badge">{{ member.role }}</span>
+        </li>
+      </ul>
+      <form class="member-form" @submit.prevent="addMember">
+        <label for="member-email">Add or update a member</label>
+        <div class="member-row">
+          <input id="member-email" v-model="memberForm.email" type="email" required placeholder="colleague@lab.edu" />
+          <select v-model="memberForm.role" aria-label="Role">
+            <option value="viewer">viewer</option>
+            <option value="editor">editor</option>
+            <option value="owner">owner</option>
+          </select>
+        </div>
+        <p v-if="memberError" class="error-text">{{ memberError }}</p>
+        <button class="btn btn-primary">Add member</button>
+      </form>
+    </Modal>
+  </div>
+</template>
+
+<style scoped>
+.page-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 18px;
+}
+.page-title { font-size: clamp(22px, 4vw, 28px); }
+.actions { display: flex; flex-wrap: wrap; gap: 8px; }
+
+.scan-report { margin-bottom: 12px; color: var(--read); }
+.scan-report.error-text { color: var(--danger); }
+
+.layout { display: flex; flex-direction: column; gap: 16px; }
+@media (min-width: 900px) {
+  .layout.with-activity { display: grid; grid-template-columns: 1fr 290px; align-items: start; }
+}
+
+.toolbar { display: flex; flex-direction: column; gap: 10px; margin-bottom: 14px; }
+.chips { display: flex; gap: 8px; overflow-x: auto; }
+@media (min-width: 640px) {
+  .toolbar { flex-direction: row; align-items: center; flex-wrap: wrap; }
+  .search { max-width: 340px; }
+  .view-toggle { margin-left: auto; }
+}
+
+.graph-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 12px;
+  flex-wrap: wrap;
+}
+.graph-hint { margin-top: 12px; padding: 20px; }
+
+.hidden-input { display: none; }
+.collection-select { width: auto; max-width: 240px; }
+.tag-row { margin-bottom: 12px; }
+.tag-chip { flex: none; }
+.main-col { border-radius: var(--radius); }
+.main-col.drop-active {
+  outline: 2px dashed var(--accent);
+  outline-offset: 6px;
+}
+
+.activity { padding: 16px; }
+.activity-title { font-size: 14px; margin-bottom: 12px; color: var(--text-2); text-transform: uppercase; letter-spacing: 0.05em; }
+.activity-list { list-style: none; padding: 0; display: flex; flex-direction: column; gap: 12px; }
+.activity-list li { display: flex; gap: 9px; align-items: baseline; }
+.activity-list .dot { position: relative; top: -1px; }
+.activity-paper { color: var(--text); font-weight: 550; }
+
+.import-form { display: flex; flex-direction: column; gap: 14px; }
+.import-form .hint { margin-top: 4px; }
+.import-result { color: var(--read); }
+
+.member-list { list-style: none; padding: 0; margin: 10px 0 18px; display: flex; flex-direction: column; gap: 10px; }
+.member-list li { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+.member-list .muted { display: block; }
+.member-form { display: flex; flex-direction: column; gap: 10px; border-top: 1px solid var(--border); padding-top: 16px; }
+.member-row { display: flex; gap: 8px; }
+.member-row select { width: 110px; flex: none; }
+</style>

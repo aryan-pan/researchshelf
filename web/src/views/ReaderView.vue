@@ -1,0 +1,618 @@
+<script setup>
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import * as pdfjs from 'pdfjs-dist'
+import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
+import 'pdfjs-dist/web/pdf_viewer.css'
+import { api, authorizedUrl, currentUser } from '../api.js'
+
+pdfjs.GlobalWorkerOptions.workerSrc = workerUrl
+
+const props = defineProps({ id: String })
+
+const COLORS = ['yellow', 'green', 'blue', 'pink']
+
+const paper = ref(null)
+const pageCount = ref(0)
+const currentPage = ref(1)
+const zoom = ref(1)
+const status = ref('')
+const error = ref('')
+const scroller = ref(null)
+
+const annotations = ref([])
+const panelOpen = ref(false)
+const activeId = ref(null)
+const replyText = ref({})
+const popover = ref(null) // {x, y, page, rects, quote, mode, text}
+
+let pdf = null
+let observer = null
+let baseAspect = 1.4
+const rendered = new Map()
+let saveTimer = null
+let lastSavedPage = 0
+let readingStatus = 'reading'
+
+const sortedAnnotations = computed(() =>
+  [...annotations.value].sort((a, b) => a.page - b.page || a.id - b.id)
+)
+
+onMounted(async () => {
+  try {
+    paper.value = await api(`/api/papers/${props.id}`)
+    const [state, anns] = await Promise.all([
+      api(`/api/papers/${props.id}/reading-state`),
+      api(`/api/papers/${props.id}/annotations`),
+    ])
+    annotations.value = anns
+    const startPage = state?.page || 1
+    readingStatus = state?.status === 'read' ? 'read' : 'reading'
+
+    const { url, headers } = authorizedUrl(`/api/papers/${props.id}/file`)
+    pdf = await pdfjs.getDocument({ url, httpHeaders: headers }).promise
+    pageCount.value = pdf.numPages
+
+    const first = await pdf.getPage(1)
+    const viewport = first.getViewport({ scale: 1 })
+    baseAspect = viewport.height / viewport.width
+
+    await buildPlaceholders()
+    if (startPage > 1 && startPage <= pdf.numPages) {
+      document.getElementById(`page-${startPage}`)?.scrollIntoView()
+      currentPage.value = startPage
+      lastSavedPage = startPage
+    }
+    document.addEventListener('pointerup', onPointerUp)
+  } catch (e) {
+    error.value = e.message || 'Could not load PDF'
+  }
+})
+
+onBeforeUnmount(() => {
+  observer?.disconnect()
+  document.removeEventListener('pointerup', onPointerUp)
+  clearTimeout(saveTimer)
+  if (currentPage.value !== lastSavedPage) saveProgress()
+  pdf?.destroy()
+})
+
+/* ---------- rendering ---------- */
+
+async function buildPlaceholders() {
+  const container = scroller.value
+  container.querySelectorAll('.page').forEach((el) => el.remove())
+  rendered.clear()
+  observer?.disconnect()
+  observer = new IntersectionObserver(onIntersect, { root: container, rootMargin: '600px 0px' })
+
+  const width = pageWidth()
+  for (let i = 1; i <= pdf.numPages; i++) {
+    const holder = document.createElement('div')
+    holder.className = 'page'
+    holder.id = `page-${i}`
+    holder.dataset.page = i
+    holder.style.width = `${width}px`
+    holder.style.height = `${Math.round(width * baseAspect)}px`
+    holder.addEventListener('click', (event) => onPageClick(event, i, holder))
+    container.appendChild(holder)
+    observer.observe(holder)
+  }
+}
+
+function pageWidth() {
+  const available = Math.min(scroller.value.clientWidth - 16, 860)
+  return Math.round(available * zoom.value)
+}
+
+function onIntersect(entries) {
+  for (const entry of entries) {
+    const pageNum = Number(entry.target.dataset.page)
+    if (entry.isIntersecting) {
+      renderPage(pageNum, entry.target)
+      if (entry.intersectionRatio > 0) trackPage()
+    }
+  }
+}
+
+async function renderPage(pageNum, holder) {
+  if (rendered.has(pageNum)) return
+  rendered.set(pageNum, true)
+  try {
+    const page = await pdf.getPage(pageNum)
+    const width = pageWidth()
+    const scale = width / page.getViewport({ scale: 1 }).width
+    const viewport = page.getViewport({ scale })
+    const ratio = window.devicePixelRatio || 1
+
+    const canvas = document.createElement('canvas')
+    canvas.width = Math.floor(viewport.width * ratio)
+    canvas.height = Math.floor(viewport.height * ratio)
+    canvas.style.width = `${Math.floor(viewport.width)}px`
+    canvas.style.height = `${Math.floor(viewport.height)}px`
+    holder.style.width = `${Math.floor(viewport.width)}px`
+    holder.style.height = `${Math.floor(viewport.height)}px`
+    holder.style.setProperty('--scale-factor', String(scale))
+
+    await page.render({
+      canvasContext: canvas.getContext('2d'),
+      viewport,
+      transform: ratio !== 1 ? [ratio, 0, 0, ratio, 0, 0] : undefined,
+    }).promise
+
+    const highlightLayer = document.createElement('div')
+    highlightLayer.className = 'hl-layer'
+
+    const textLayerDiv = document.createElement('div')
+    textLayerDiv.className = 'textLayer'
+    holder.replaceChildren(canvas, highlightLayer, textLayerDiv)
+
+    try {
+      const textLayer = new pdfjs.TextLayer({
+        textContentSource: page.streamTextContent(),
+        container: textLayerDiv,
+        viewport,
+      })
+      await textLayer.render()
+    } catch {
+      /* text layer is progressive enhancement; the page still shows */
+    }
+    drawHighlights(pageNum, highlightLayer)
+  } catch {
+    rendered.delete(pageNum)
+  }
+}
+
+function drawHighlights(pageNum, layer) {
+  layer.replaceChildren()
+  for (const annotation of annotations.value) {
+    if (annotation.page !== pageNum) continue
+    for (const rect of annotation.rects) {
+      const div = document.createElement('div')
+      div.className = `hl hl-${annotation.color}`
+      if (annotation.id === activeId.value) div.classList.add('hl-active')
+      div.style.left = `${rect[0] * 100}%`
+      div.style.top = `${rect[1] * 100}%`
+      div.style.width = `${(rect[2] - rect[0]) * 100}%`
+      div.style.height = `${(rect[3] - rect[1]) * 100}%`
+      layer.appendChild(div)
+    }
+  }
+}
+
+function redrawAllHighlights() {
+  scroller.value.querySelectorAll('.page').forEach((holder) => {
+    const layer = holder.querySelector('.hl-layer')
+    if (layer) drawHighlights(Number(holder.dataset.page), layer)
+  })
+}
+
+/* ---------- selection → highlight ---------- */
+
+function onPointerUp(event) {
+  const el = event.target instanceof Element ? event.target : null
+  if (el && (el.closest('.hl-popover') || el.closest('.panel'))) return
+  setTimeout(captureSelection, 10)
+}
+
+function captureSelection() {
+  const selection = window.getSelection()
+  if (!selection || selection.isCollapsed || !selection.rangeCount) {
+    if (popover.value?.mode === 'bar') popover.value = null
+    return
+  }
+  const range = selection.getRangeAt(0)
+  const pageDiv = (
+    range.commonAncestorContainer.nodeType === 1
+      ? range.commonAncestorContainer
+      : range.commonAncestorContainer.parentElement
+  )?.closest('.page')
+  if (!pageDiv) return
+
+  const pageRect = pageDiv.getBoundingClientRect()
+  const rects = []
+  for (const r of range.getClientRects()) {
+    if (r.width < 2 || r.height < 2) continue
+    const rect = [
+      (r.left - pageRect.left) / pageRect.width,
+      (r.top - pageRect.top) / pageRect.height,
+      (r.right - pageRect.left) / pageRect.width,
+      (r.bottom - pageRect.top) / pageRect.height,
+    ]
+    if (rect[0] < -0.01 || rect[2] > 1.01 || rect[1] < -0.01 || rect[3] > 1.01) continue
+    // Skip fragments fully contained in an already-kept rect.
+    if (
+      !rects.some(
+        (k) => rect[0] >= k[0] - 0.005 && rect[2] <= k[2] + 0.005 &&
+               rect[1] >= k[1] - 0.005 && rect[3] <= k[3] + 0.005
+      )
+    ) {
+      rects.push(rect)
+    }
+  }
+  if (!rects.length || rects.length > 80) return
+
+  const last = range.getClientRects()[range.getClientRects().length - 1]
+  popover.value = {
+    page: Number(pageDiv.dataset.page),
+    rects,
+    quote: selection.toString().trim().slice(0, 2000),
+    x: Math.min(Math.max(last.right, 170), window.innerWidth - 180),
+    y: Math.min(Math.max(last.bottom + 8, 64), window.innerHeight - 170),
+    mode: 'bar',
+    text: '',
+  }
+}
+
+async function createHighlight(color, comment = null) {
+  const draft = popover.value
+  if (!draft) return
+  const created = await api(`/api/papers/${props.id}/annotations`, {
+    method: 'POST',
+    body: {
+      page: draft.page,
+      rects: draft.rects,
+      quote: draft.quote,
+      color,
+      comment,
+    },
+  })
+  annotations.value = [...annotations.value, created]
+  popover.value = null
+  window.getSelection()?.removeAllRanges()
+  redrawAllHighlights()
+  if (comment) {
+    activeId.value = created.id
+    panelOpen.value = true
+  }
+}
+
+/* ---------- clicking a highlight opens its thread ---------- */
+
+function onPageClick(event, pageNum, holder) {
+  const selection = window.getSelection()
+  if (selection && !selection.isCollapsed) return
+  const pageRect = holder.getBoundingClientRect()
+  const x = (event.clientX - pageRect.left) / pageRect.width
+  const y = (event.clientY - pageRect.top) / pageRect.height
+  const hit = annotations.value.find(
+    (a) =>
+      a.page === pageNum &&
+      a.rects.some((r) => x >= r[0] && x <= r[2] && y >= r[1] && y <= r[3])
+  )
+  if (hit) {
+    activeId.value = hit.id
+    panelOpen.value = true
+    redrawAllHighlights()
+  }
+}
+
+/* ---------- panel actions ---------- */
+
+function jumpTo(annotation) {
+  activeId.value = annotation.id
+  document.getElementById(`page-${annotation.page}`)?.scrollIntoView({ behavior: 'smooth' })
+  redrawAllHighlights()
+}
+
+async function reply(annotation) {
+  const content = (replyText.value[annotation.id] || '').trim()
+  if (!content) return
+  const updated = await api(`/api/annotations/${annotation.id}/comments`, {
+    method: 'POST',
+    body: { content },
+  })
+  annotations.value = annotations.value.map((a) => (a.id === updated.id ? updated : a))
+  replyText.value[annotation.id] = ''
+}
+
+async function removeAnnotation(annotation) {
+  await api(`/api/annotations/${annotation.id}`, { method: 'DELETE' })
+  annotations.value = annotations.value.filter((a) => a.id !== annotation.id)
+  redrawAllHighlights()
+}
+
+async function removeComment(annotation, comment) {
+  await api(`/api/annotations/${annotation.id}/comments/${comment.id}`, { method: 'DELETE' })
+  annotation.comments = annotation.comments.filter((c) => c.id !== comment.id)
+}
+
+function timeAgo(iso) {
+  const seconds = (Date.now() - new Date(iso + (iso.endsWith('Z') ? '' : 'Z')).getTime()) / 1000
+  if (seconds < 90) return 'just now'
+  if (seconds < 3600) return `${Math.round(seconds / 60)}m`
+  if (seconds < 86400) return `${Math.round(seconds / 3600)}h`
+  return `${Math.round(seconds / 86400)}d`
+}
+
+/* ---------- paging / zoom / progress (unchanged core) ---------- */
+
+function trackPage() {
+  const container = scroller.value
+  if (!container) return
+  const middle = container.scrollTop + container.clientHeight / 2
+  let best = 1
+  container.querySelectorAll('.page').forEach((el) => {
+    if (el.offsetTop <= middle) best = Number(el.dataset.page)
+  })
+  if (best !== currentPage.value) {
+    currentPage.value = best
+    scheduleSave()
+  }
+}
+
+function scheduleSave() {
+  clearTimeout(saveTimer)
+  saveTimer = setTimeout(saveProgress, 1200)
+}
+
+async function saveProgress() {
+  if (!paper.value) return
+  lastSavedPage = currentPage.value
+  try {
+    await api(`/api/papers/${props.id}/reading-state`, {
+      method: 'PUT',
+      body: { status: readingStatus, page: currentPage.value },
+    })
+  } catch {}
+}
+
+async function markRead() {
+  readingStatus = 'read'
+  status.value = 'read'
+  await saveProgress()
+}
+
+async function setZoom(delta) {
+  zoom.value = Math.min(2.5, Math.max(0.5, Math.round((zoom.value + delta) * 10) / 10))
+  const page = currentPage.value
+  await buildPlaceholders()
+  document.getElementById(`page-${page}`)?.scrollIntoView()
+}
+</script>
+
+<template>
+  <div class="reader">
+    <header class="reader-bar">
+      <button class="btn btn-ghost btn-icon" @click="$router.push(`/papers/${id}`)" aria-label="Back">←</button>
+      <span class="reader-title display">{{ paper?.title || '…' }}</span>
+      <div class="reader-controls">
+        <span class="muted small pages" v-if="pageCount">{{ currentPage }} / {{ pageCount }}</span>
+        <button class="btn btn-ghost btn-icon" @click="setZoom(-0.2)" aria-label="Zoom out">−</button>
+        <button class="btn btn-ghost btn-icon" @click="setZoom(0.2)" aria-label="Zoom in">+</button>
+        <button class="btn btn-ghost" :class="{ 'panel-toggle-active': panelOpen }"
+          @click="panelOpen = !panelOpen">
+          ✎ {{ annotations.length }}
+        </button>
+        <button class="btn" :class="{ 'btn-primary': status !== 'read' }" :disabled="status === 'read'" @click="markRead">
+          {{ status === 'read' ? 'Read ✓' : 'Mark read' }}
+        </button>
+      </div>
+    </header>
+    <div v-if="error" class="empty"><span class="glyph">⚠️</span>{{ error }}</div>
+
+    <div class="reader-body">
+      <div ref="scroller" class="scroller" @scroll.passive="trackPage" />
+
+      <aside v-if="panelOpen" class="panel">
+        <h2 class="panel-title">Highlights & comments</h2>
+        <p v-if="!annotations.length" class="muted small panel-empty">
+          Select text in the paper to highlight it or start a comment thread.
+          Everyone with access to this library sees them.
+        </p>
+        <div
+          v-for="a in sortedAnnotations" :key="a.id"
+          class="thread card" :class="{ active: a.id === activeId }"
+          @click="jumpTo(a)"
+        >
+          <div class="thread-head">
+            <span class="dot" :class="`dot-${a.color}`"></span>
+            <span class="thread-author">{{ a.user.name }}</span>
+            <span class="muted small">p.{{ a.page }} · {{ timeAgo(a.created_at) }}</span>
+            <button
+              v-if="currentUser && (a.user.id === currentUser.id || currentUser.is_admin)"
+              class="btn btn-ghost btn-icon thread-delete" aria-label="Delete highlight"
+              @click.stop="removeAnnotation(a)"
+            >✕</button>
+          </div>
+          <blockquote v-if="a.quote" class="quote small">{{ a.quote }}</blockquote>
+          <div v-for="c in a.comments" :key="c.id" class="comment">
+            <span class="comment-author">{{ c.user.name }}</span>
+            <span class="muted small"> · {{ timeAgo(c.created_at) }}</span>
+            <button
+              v-if="currentUser && (c.user.id === currentUser.id || currentUser.is_admin)"
+              class="btn btn-ghost btn-icon comment-delete" aria-label="Delete comment"
+              @click.stop="removeComment(a, c)"
+            >✕</button>
+            <p class="comment-body">{{ c.content }}</p>
+          </div>
+          <form class="reply-form" @submit.prevent="reply(a)" @click.stop>
+            <input v-model="replyText[a.id]" placeholder="Reply…" class="reply-input" />
+          </form>
+        </div>
+      </aside>
+    </div>
+
+    <div
+      v-if="popover" class="hl-popover card"
+      :style="{ left: popover.x + 'px', top: popover.y + 'px' }"
+    >
+      <template v-if="popover.mode === 'bar'">
+        <button
+          v-for="c in COLORS" :key="c" class="color-dot" :class="`dot-${c}`"
+          :aria-label="`Highlight ${c}`" @click="createHighlight(c)"
+        ></button>
+        <button class="btn btn-ghost popover-comment" @click="popover.mode = 'comment'">💬 Comment</button>
+      </template>
+      <form v-else class="popover-form" @submit.prevent="createHighlight('yellow', popover.text)">
+        <textarea
+          v-model="popover.text" rows="2" placeholder="Add a comment for the group…"
+          class="popover-textarea" autofocus
+        />
+        <div class="popover-actions">
+          <button type="button" class="btn btn-ghost" @click="popover = null">Cancel</button>
+          <button class="btn btn-primary" :disabled="!popover.text.trim()">Comment</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</template>
+
+<style scoped>
+.reader {
+  height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  background: var(--surface-2);
+}
+
+.reader-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px;
+  padding-top: calc(8px + env(safe-area-inset-top));
+  background: var(--bg);
+  border-bottom: 1px solid var(--border);
+  flex: none;
+}
+.reader-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 15px;
+}
+.reader-controls { display: flex; align-items: center; gap: 6px; flex: none; }
+.pages { min-width: 52px; text-align: center; }
+.panel-toggle-active { color: var(--accent-text); background: var(--accent-soft); }
+@media (max-width: 640px) {
+  .reader-title { display: none; }
+  .reader-bar { justify-content: space-between; }
+}
+
+.reader-body { flex: 1; display: flex; min-height: 0; }
+
+.scroller {
+  flex: 1;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  padding: 16px 8px calc(24px + env(safe-area-inset-bottom));
+}
+.scroller :deep(.page) {
+  background: #fff;
+  box-shadow: var(--shadow);
+  border-radius: 3px;
+  flex: none;
+  position: relative;
+}
+.scroller :deep(.hl-layer) {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.scroller :deep(.hl) {
+  position: absolute;
+  mix-blend-mode: multiply;
+  border-radius: 2px;
+}
+.scroller :deep(.hl-yellow) { background: rgba(250, 204, 21, 0.45); }
+.scroller :deep(.hl-green) { background: rgba(74, 222, 128, 0.4); }
+.scroller :deep(.hl-blue) { background: rgba(96, 165, 250, 0.4); }
+.scroller :deep(.hl-pink) { background: rgba(244, 114, 182, 0.4); }
+.scroller :deep(.hl-active) { outline: 2px solid var(--accent); outline-offset: 1px; }
+.scroller :deep(.textLayer) { position: absolute; inset: 0; }
+.scroller :deep(.textLayer ::selection) { background: rgba(59, 91, 219, 0.3); }
+
+/* ---------- panel ---------- */
+.panel {
+  width: 320px;
+  flex: none;
+  overflow-y: auto;
+  border-left: 1px solid var(--border);
+  background: var(--bg);
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+@media (max-width: 760px) {
+  .panel {
+    position: fixed;
+    inset: auto 0 0 0;
+    max-height: 55dvh;
+    width: 100%;
+    border-left: none;
+    border-top: 1px solid var(--border);
+    border-radius: 16px 16px 0 0;
+    box-shadow: var(--shadow-lg);
+    z-index: 30;
+    padding-bottom: calc(14px + env(safe-area-inset-bottom));
+  }
+}
+.panel-title {
+  font-size: 12.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--text-2);
+}
+.panel-empty { line-height: 1.55; }
+
+.thread { padding: 11px 12px; cursor: pointer; }
+.thread.active { border-color: var(--accent); }
+.thread-head { display: flex; align-items: center; gap: 7px; }
+.thread-author { font-weight: 600; font-size: 13.5px; }
+.thread-head .muted { margin-left: auto; }
+.thread-delete, .comment-delete { min-height: 22px; min-width: 22px; padding: 1px; font-size: 10px; }
+
+.dot-yellow { background: #eab308; }
+.dot-green { background: #4ade80; }
+.dot-blue { background: #60a5fa; }
+.dot-pink { background: #f472b6; }
+
+.quote {
+  border-left: 3px solid var(--border-strong);
+  padding: 2px 0 2px 9px;
+  margin: 7px 0;
+  color: var(--text-2);
+  font-style: italic;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.comment { margin-top: 7px; }
+.comment-author { font-weight: 600; font-size: 13px; }
+.comment-body { font-size: 13.5px; line-height: 1.5; margin-top: 1px; }
+
+.reply-form { margin-top: 8px; }
+.reply-input { min-height: 32px; padding: 5px 11px; font-size: 13px; border-radius: 999px; }
+
+/* ---------- popover ---------- */
+.hl-popover {
+  position: fixed;
+  z-index: 40;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  box-shadow: var(--shadow-lg);
+  transform: translateX(-50%);
+}
+.color-dot {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: 2px solid var(--surface);
+  box-shadow: 0 0 0 1px var(--border-strong);
+}
+.color-dot:hover { transform: scale(1.15); }
+.popover-comment { white-space: nowrap; padding: 4px 10px; min-height: 30px; font-size: 13px; }
+.popover-form { display: flex; flex-direction: column; gap: 8px; width: min(320px, 78vw); }
+.popover-textarea { font-size: 13.5px; }
+.popover-actions { display: flex; justify-content: flex-end; gap: 8px; }
+</style>

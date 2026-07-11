@@ -1,0 +1,417 @@
+<script setup>
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { api, apiForm, currentUser, downloadBlob } from '../api.js'
+
+const props = defineProps({ id: String })
+
+const paper = ref(null)
+const library = ref(null)
+const readingState = ref(null)
+const note = ref('')
+const noteStatus = ref('')
+const bibtex = ref('')
+const copied = ref('')
+const editing = ref(false)
+const editForm = ref({})
+const editError = ref('')
+const attachments = ref([])
+const attachmentInput = ref(null)
+const attachmentBusy = ref(false)
+const attachmentError = ref('')
+const tags = ref([])
+const newTag = ref('')
+const links = ref(null)
+
+let noteTimer = null
+let savedNote = ''
+
+const canEdit = computed(() =>
+  library.value && (['editor', 'owner'].includes(library.value.my_role) || currentUser.value?.is_admin)
+)
+const citekey = computed(() => {
+  const match = bibtex.value.match(/@article\{([^,]+),/)
+  return match ? match[1] : ''
+})
+const citeCommand = computed(() => '\\cite{' + citekey.value + '}')
+const statuses = [
+  { value: 'unread', label: 'Inbox' },
+  { value: 'reading', label: 'Reading' },
+  { value: 'read', label: 'Read' },
+]
+
+onMounted(async () => {
+  paper.value = await api(`/api/papers/${props.id}`)
+  const [lib, state, noteData, bib, files, paperTags, paperLinks] = await Promise.all([
+    api(`/api/libraries/${paper.value.library_id}`),
+    api(`/api/papers/${props.id}/reading-state`),
+    api(`/api/papers/${props.id}/note`),
+    api(`/api/papers/${props.id}/export.bib`, { raw: true }),
+    api(`/api/papers/${props.id}/attachments`),
+    api(`/api/papers/${props.id}/tags`),
+    api(`/api/papers/${props.id}/links`),
+  ])
+  library.value = lib
+  readingState.value = state || { status: 'unread', page: 0 }
+  note.value = savedNote = noteData?.content_md || ''
+  bibtex.value = bib
+  attachments.value = files
+  tags.value = paperTags
+  links.value = paperLinks
+})
+
+async function addTag() {
+  const name = newTag.value.trim()
+  if (!name) return
+  newTag.value = ''
+  tags.value = await api(`/api/papers/${props.id}/tags`, {
+    method: 'PUT',
+    body: { tags: [...tags.value, name] },
+  })
+}
+
+async function removeTag(name) {
+  tags.value = await api(`/api/papers/${props.id}/tags`, {
+    method: 'PUT',
+    body: { tags: tags.value.filter((t) => t !== name) },
+  })
+}
+
+async function addAttachments(fileList) {
+  if (!fileList?.length) return
+  attachmentBusy.value = true
+  attachmentError.value = ''
+  try {
+    const form = new FormData()
+    for (const file of fileList) form.append('files', file)
+    await apiForm(`/api/papers/${props.id}/attachments`, form)
+    attachments.value = await api(`/api/papers/${props.id}/attachments`)
+  } catch (e) {
+    attachmentError.value = e.message
+  } finally {
+    attachmentBusy.value = false
+    if (attachmentInput.value) attachmentInput.value.value = ''
+  }
+}
+
+async function removeAttachment(attachment) {
+  await api(`/api/attachments/${attachment.id}`, { method: 'DELETE' })
+  attachments.value = attachments.value.filter((a) => a.id !== attachment.id)
+}
+
+function formatSize(bytes) {
+  if (bytes >= 1 << 20) return `${(bytes / (1 << 20)).toFixed(1)} MB`
+  if (bytes >= 1 << 10) return `${Math.round(bytes / (1 << 10))} KB`
+  return `${bytes} B`
+}
+
+onBeforeUnmount(() => {
+  clearTimeout(noteTimer)
+  if (note.value !== savedNote) saveNote()
+})
+
+async function setStatus(status) {
+  readingState.value = await api(`/api/papers/${props.id}/reading-state`, {
+    method: 'PUT',
+    body: { status, page: readingState.value.page },
+  })
+}
+
+function onNoteInput() {
+  noteStatus.value = 'unsaved'
+  clearTimeout(noteTimer)
+  noteTimer = setTimeout(saveNote, 900)
+}
+
+async function saveNote() {
+  try {
+    await api(`/api/papers/${props.id}/note`, { method: 'PUT', body: { content_md: note.value } })
+    savedNote = note.value
+    noteStatus.value = 'saved'
+    setTimeout(() => { if (noteStatus.value === 'saved') noteStatus.value = '' }, 1600)
+  } catch {
+    noteStatus.value = 'error'
+  }
+}
+
+async function copy(text, which) {
+  await navigator.clipboard.writeText(text)
+  copied.value = which
+  setTimeout(() => (copied.value = ''), 1400)
+}
+
+function startEdit() {
+  editForm.value = {
+    title: paper.value.title,
+    authors: paper.value.authors.join(', '),
+    year: paper.value.year,
+    venue: paper.value.venue,
+    doi: paper.value.doi,
+    arxiv_id: paper.value.arxiv_id,
+    abstract: paper.value.abstract,
+  }
+  editError.value = ''
+  editing.value = true
+}
+
+async function saveEdit() {
+  try {
+    paper.value = await api(`/api/papers/${props.id}`, {
+      method: 'PATCH',
+      body: {
+        ...editForm.value,
+        year: editForm.value.year ? Number(editForm.value.year) : null,
+        authors: editForm.value.authors.split(',').map((a) => a.trim()).filter(Boolean),
+      },
+    })
+    bibtex.value = await api(`/api/papers/${props.id}/export.bib`, { raw: true })
+    editing.value = false
+  } catch (e) {
+    editError.value = e.message
+  }
+}
+</script>
+
+<template>
+  <div v-if="paper && readingState" class="paper">
+    <nav class="breadcrumb small">
+      <router-link :to="`/libraries/${paper.library_id}`">← {{ library?.name || 'Library' }}</router-link>
+    </nav>
+
+    <template v-if="!editing">
+      <h1 class="display title">{{ paper.title }}</h1>
+      <p class="muted byline">
+        {{ paper.authors.join(', ') }}
+        <template v-if="paper.venue"> · {{ paper.venue }}</template>
+        <template v-if="paper.year"> · {{ paper.year }}</template>
+      </p>
+      <p class="ids small">
+        <a v-if="paper.doi" :href="`https://doi.org/${paper.doi}`" target="_blank" rel="noopener">doi:{{ paper.doi }}</a>
+        <a v-if="paper.arxiv_id" :href="`https://arxiv.org/abs/${paper.arxiv_id}`" target="_blank" rel="noopener">arXiv:{{ paper.arxiv_id }}</a>
+      </p>
+    </template>
+
+    <form v-else class="card edit-card" @submit.prevent="saveEdit">
+      <div><label>Title</label><input v-model="editForm.title" required /></div>
+      <div><label>Authors (comma-separated)</label><input v-model="editForm.authors" /></div>
+      <div class="edit-row">
+        <div><label>Year</label><input v-model="editForm.year" type="number" /></div>
+        <div><label>Venue</label><input v-model="editForm.venue" /></div>
+      </div>
+      <div class="edit-row">
+        <div><label>DOI</label><input v-model="editForm.doi" class="mono" /></div>
+        <div><label>arXiv id</label><input v-model="editForm.arxiv_id" class="mono" /></div>
+      </div>
+      <div><label>Abstract</label><textarea v-model="editForm.abstract" rows="4" /></div>
+      <p v-if="editError" class="error-text">{{ editError }}</p>
+      <div class="edit-actions">
+        <button type="button" class="btn btn-ghost" @click="editing = false">Cancel</button>
+        <button class="btn btn-primary">Save details</button>
+      </div>
+    </form>
+
+    <div class="action-bar">
+      <router-link :to="`/papers/${id}/read`" class="btn btn-primary">
+        ▸ {{ readingState.page > 0 ? `Continue on page ${readingState.page}` : 'Read PDF' }}
+      </router-link>
+      <div class="chips" role="tablist" aria-label="Reading status">
+        <button
+          v-for="s in statuses" :key="s.value" class="chip"
+          :class="{ active: readingState.status === s.value }"
+          @click="setStatus(s.value)"
+        >{{ s.label }}</button>
+      </div>
+      <button v-if="canEdit && !editing" class="btn btn-ghost" @click="startEdit">Edit details</button>
+    </div>
+
+    <div class="tags-line">
+      <span v-for="t in tags" :key="t" class="badge accent tag-badge">
+        # {{ t }}
+        <button v-if="canEdit" class="tag-remove" :aria-label="`Remove tag ${t}`"
+          @click="removeTag(t)">✕</button>
+      </span>
+      <form v-if="canEdit" class="tag-form" @submit.prevent="addTag">
+        <input v-model="newTag" placeholder="+ tag" class="tag-input" aria-label="Add tag" />
+      </form>
+    </div>
+
+    <section v-if="paper.abstract && !editing" class="card block">
+      <h2 class="block-title">Abstract</h2>
+      <p class="abstract">{{ paper.abstract }}</p>
+    </section>
+
+    <section
+      v-if="links && (links.references.length || links.cited_by.length || links.external_reference_count)"
+      class="card block"
+    >
+      <h2 class="block-title">Connections</h2>
+      <div class="links-grid">
+        <div v-if="links.references.length">
+          <h3 class="links-head">Cites, in this library</h3>
+          <ul class="links-list">
+            <li v-for="p in links.references" :key="p.id">
+              <router-link :to="`/papers/${p.id}`">{{ p.title }}</router-link>
+              <span v-if="p.year" class="muted small"> ({{ p.year }})</span>
+            </li>
+          </ul>
+        </div>
+        <div v-if="links.cited_by.length">
+          <h3 class="links-head">Cited by, in this library</h3>
+          <ul class="links-list">
+            <li v-for="p in links.cited_by" :key="p.id">
+              <router-link :to="`/papers/${p.id}`">{{ p.title }}</router-link>
+              <span v-if="p.year" class="muted small"> ({{ p.year }})</span>
+            </li>
+          </ul>
+        </div>
+      </div>
+      <p v-if="links.external_reference_count" class="muted small external-refs">
+        + {{ links.external_reference_count }} reference{{ links.external_reference_count === 1 ? '' : 's' }}
+        outside this library
+      </p>
+    </section>
+
+    <section class="card block">
+      <div class="block-head">
+        <h2 class="block-title">My notes</h2>
+        <span class="muted small" aria-live="polite">
+          {{ noteStatus === 'saved' ? 'Saved' : noteStatus === 'unsaved' ? 'Saving…' : noteStatus === 'error' ? 'Save failed' : '' }}
+        </span>
+      </div>
+      <textarea
+        v-model="note" rows="6" @input="onNoteInput"
+        placeholder="Markdown. Private to you — exports into your library-wide notes document."
+      />
+    </section>
+
+    <section class="card block">
+      <div class="block-head">
+        <h2 class="block-title">Attachments</h2>
+        <button v-if="canEdit" class="btn small-btn" :disabled="attachmentBusy"
+          @click="attachmentInput?.click()">
+          {{ attachmentBusy ? 'Uploading…' : '+ Add files' }}
+        </button>
+        <input
+          ref="attachmentInput" type="file" multiple class="hidden-input"
+          @change="addAttachments($event.target.files)"
+        />
+      </div>
+      <ul v-if="attachments.length" class="attachment-list">
+        <li v-for="a in attachments" :key="a.id">
+          <button class="attachment-name" :title="`Download ${a.filename}`"
+            @click="downloadBlob(`/api/attachments/${a.id}/file`, a.filename)">
+            {{ a.filename }}
+          </button>
+          <span class="muted small">{{ formatSize(a.file_size) }}</span>
+          <button v-if="canEdit" class="btn btn-ghost btn-icon remove-attachment"
+            :aria-label="`Delete ${a.filename}`" @click="removeAttachment(a)">✕</button>
+        </li>
+      </ul>
+      <p v-else class="muted small">
+        Supplementary files for this entry — supplements, slides, data, code archives.
+      </p>
+      <p v-if="attachmentError" class="error-text small">{{ attachmentError }}</p>
+    </section>
+
+    <section class="card block">
+      <div class="block-head">
+        <h2 class="block-title">Cite</h2>
+        <div class="cite-actions">
+          <button v-if="citekey" class="btn small-btn" @click="copy(citeCommand, 'key')">
+            {{ copied === 'key' ? 'Copied ✓' : citeCommand }}
+          </button>
+          <button class="btn small-btn" @click="copy(bibtex, 'bib')">
+            {{ copied === 'bib' ? 'Copied ✓' : 'Copy BibTeX' }}
+          </button>
+        </div>
+      </div>
+      <pre class="bibtex mono">{{ bibtex.trim() }}</pre>
+    </section>
+  </div>
+</template>
+
+<style scoped>
+.paper { max-width: 760px; }
+.breadcrumb { margin-bottom: 14px; }
+.title { font-size: clamp(22px, 4.5vw, 30px); margin-bottom: 8px; text-wrap: balance; }
+.byline { margin-bottom: 4px; }
+.ids { display: flex; gap: 14px; margin-bottom: 6px; }
+
+.action-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  margin: 18px 0 22px;
+}
+.chips { display: flex; gap: 8px; }
+
+.tags-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px;
+  margin: -8px 0 16px;
+}
+.tag-badge { gap: 6px; padding: 3px 10px; }
+.tag-remove {
+  color: inherit;
+  opacity: 0.65;
+  font-size: 10px;
+  padding: 0 1px;
+}
+.tag-remove:hover { opacity: 1; }
+.tag-input {
+  width: 90px;
+  min-height: 26px;
+  padding: 2px 10px;
+  font-size: 13px;
+  border-radius: 999px;
+  background: transparent;
+}
+
+.links-grid { display: grid; gap: 14px; }
+@media (min-width: 640px) {
+  .links-grid { grid-template-columns: 1fr 1fr; }
+}
+.links-head { font-size: 13px; color: var(--text-2); margin-bottom: 6px; font-weight: 600; }
+.links-list { list-style: none; padding: 0; display: flex; flex-direction: column; gap: 5px; }
+.external-refs { margin-top: 10px; }
+
+.block { padding: 18px; margin-bottom: 14px; }
+.block-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 10px; }
+.block-title { font-size: 13.5px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-2); }
+.block > .block-title { margin-bottom: 10px; }
+.abstract { line-height: 1.65; }
+
+.cite-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.small-btn { min-height: 32px; padding: 4px 12px; font-size: 13px; }
+.bibtex {
+  background: var(--surface-2);
+  border-radius: var(--radius-sm);
+  padding: 12px 14px;
+  overflow-x: auto;
+  font-size: 12.5px;
+  line-height: 1.55;
+}
+
+.hidden-input { display: none; }
+.attachment-list { list-style: none; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.attachment-list li { display: flex; align-items: center; gap: 10px; }
+.attachment-name {
+  color: var(--accent-text);
+  font-weight: 550;
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.attachment-name:hover { text-decoration: underline; }
+.remove-attachment { min-height: 28px; min-width: 28px; padding: 3px; margin-left: auto; }
+
+.edit-card { padding: 18px; display: flex; flex-direction: column; gap: 12px; margin-bottom: 6px; }
+.edit-row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.edit-actions { display: flex; justify-content: flex-end; gap: 8px; }
+@media (max-width: 520px) {
+  .edit-row { grid-template-columns: 1fr; }
+}
+</style>

@@ -141,6 +141,173 @@ class CollectionPaper(Base):
     paper_id: Mapped[int] = mapped_column(ForeignKey("papers.id"), index=True)
 
 
+class Tag(Base):
+    __tablename__ = "tags"
+    __table_args__ = (UniqueConstraint("library_id", "name"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    library_id: Mapped[int] = mapped_column(ForeignKey("libraries.id"), index=True)
+    name: Mapped[str] = mapped_column(String(100))
+
+
+class PaperTag(Base):
+    __tablename__ = "paper_tags"
+    __table_args__ = (UniqueConstraint("paper_id", "tag_id"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    paper_id: Mapped[int] = mapped_column(ForeignKey("papers.id"), index=True)
+    tag_id: Mapped[int] = mapped_column(ForeignKey("tags.id"), index=True)
+
+
+class PaperFile(Base):
+    """A supplementary attachment on a paper (supplement, slides, data, code
+    archive). The paper's primary PDF stays on the papers row."""
+
+    __tablename__ = "paper_files"
+    __table_args__ = (UniqueConstraint("paper_id", "file_sha256"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    paper_id: Mapped[int] = mapped_column(ForeignKey("papers.id"), index=True)
+    filename: Mapped[str] = mapped_column(String(255))
+    file_path: Mapped[str] = mapped_column(Text)  # relative to library folder
+    file_sha256: Mapped[str] = mapped_column(String(64))
+    file_size: Mapped[int] = mapped_column(Integer, default=0)
+    added_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class PaperReference(Base):
+    """One outgoing reference from a paper, stored as raw identifiers.
+    Graph edges are resolved at query time by matching DOI/arXiv id against
+    papers in scope, so edges appear as the library grows."""
+
+    __tablename__ = "paper_references"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    paper_id: Mapped[int] = mapped_column(ForeignKey("papers.id"), index=True)
+    doi: Mapped[str | None] = mapped_column(String(255), nullable=True, index=True)
+    arxiv_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    title: Mapped[str] = mapped_column(Text, default="")
+    year: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    source: Mapped[str] = mapped_column(String(32), default="agent")
+
+
+class SuggestionStatus(str, enum.Enum):
+    pending = "pending"
+    accepted = "accepted"
+    dismissed = "dismissed"
+
+
+class Project(Base):
+    """A personal research workspace: a brief describing intent, papers pulled
+    from any accessible library, and an inbox of suggested papers."""
+
+    __tablename__ = "projects"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(255))
+    description_md: Mapped[str] = mapped_column(Text, default="")
+    keywords: Mapped[str] = mapped_column(Text, default="")
+    created_by: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    last_refreshed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+
+class ProjectPaper(Base):
+    __tablename__ = "project_papers"
+    __table_args__ = (UniqueConstraint("project_id", "paper_id"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id"), index=True)
+    paper_id: Mapped[int] = mapped_column(ForeignKey("papers.id"), index=True)
+    added_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class ProjectSuggestion(Base):
+    """An externally-proposed paper waiting in a project's inbox. Posted by
+    the built-in arXiv discovery or by any agent via the API."""
+
+    __tablename__ = "project_suggestions"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id"), index=True)
+    title: Mapped[str] = mapped_column(Text)
+    authors_json: Mapped[str] = mapped_column(Text, default="[]")
+    year: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    venue: Mapped[str | None] = mapped_column(Text, nullable=True)
+    doi: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    arxiv_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    abstract: Mapped[str | None] = mapped_column(Text, nullable=True)
+    url: Mapped[str | None] = mapped_column(Text, nullable=True)
+    source: Mapped[str] = mapped_column(String(64), default="agent")
+    reason: Mapped[str] = mapped_column(Text, default="")
+    status: Mapped[SuggestionStatus] = mapped_column(
+        Enum(SuggestionStatus), default=SuggestionStatus.pending
+    )
+    paper_id: Mapped[int | None] = mapped_column(ForeignKey("papers.id"), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+    @property
+    def authors(self) -> list[str]:
+        return json.loads(self.authors_json)
+
+    @authors.setter
+    def authors(self, value: list[str]) -> None:
+        self.authors_json = json.dumps(value)
+
+
+class Annotation(Base):
+    """A highlight on a page of a paper, shared with everyone who can see the
+    paper. Rects are normalized (0..1) relative to the page so they survive
+    any zoom level or screen size."""
+
+    __tablename__ = "annotations"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    paper_id: Mapped[int] = mapped_column(ForeignKey("papers.id"), index=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    page: Mapped[int] = mapped_column(Integer)
+    rects_json: Mapped[str] = mapped_column(Text, default="[]")
+    quote: Mapped[str] = mapped_column(Text, default="")
+    color: Mapped[str] = mapped_column(String(16), default="yellow")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+    user: Mapped["User"] = relationship()
+
+    @property
+    def rects(self) -> list[list[float]]:
+        return json.loads(self.rects_json)
+
+    @rects.setter
+    def rects(self, value: list[list[float]]) -> None:
+        self.rects_json = json.dumps(value)
+
+
+class AnnotationComment(Base):
+    __tablename__ = "annotation_comments"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    annotation_id: Mapped[int] = mapped_column(ForeignKey("annotations.id"), index=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    content: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+    user: Mapped["User"] = relationship()
+
+
+class Note(Base):
+    """One private Markdown note per user per paper — the unit that library-wide
+    literature-review export is assembled from."""
+
+    __tablename__ = "notes"
+    __table_args__ = (UniqueConstraint("user_id", "paper_id"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    paper_id: Mapped[int] = mapped_column(ForeignKey("papers.id"), index=True)
+    content_md: Mapped[str] = mapped_column(Text, default="")
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
+
+
 class ReadingState(Base):
     __tablename__ = "reading_states"
     __table_args__ = (UniqueConstraint("user_id", "paper_id"),)

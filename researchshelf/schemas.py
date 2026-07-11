@@ -2,7 +2,7 @@ from datetime import datetime
 
 from pydantic import BaseModel, EmailStr, Field
 
-from .models import ReadingStatus, Role
+from .models import ReadingStatus, Role, SuggestionStatus
 
 
 class RegisterRequest(BaseModel):
@@ -65,6 +65,121 @@ class ScanReport(BaseModel):
     errors: list[str] = []
 
 
+class UploadReport(BaseModel):
+    added: list["PaperOut"] = []
+    duplicates: int = 0
+    invalid: list[str] = []
+
+
+class PaperFileOut(BaseModel):
+    id: int
+    filename: str
+    file_size: int
+    added_at: datetime
+
+    model_config = {"from_attributes": True}
+
+
+class CollectionOut(BaseModel):
+    id: int
+    name: str
+    parent_id: int | None
+    paper_count: int = 0
+
+
+class AnnotationUser(BaseModel):
+    id: int
+    name: str
+
+    model_config = {"from_attributes": True}
+
+
+class AnnotationCommentOut(BaseModel):
+    id: int
+    content: str
+    user: AnnotationUser
+    created_at: datetime
+
+    model_config = {"from_attributes": True}
+
+
+class AnnotationIn(BaseModel):
+    page: int = Field(ge=1)
+    rects: list[list[float]] = Field(min_length=1)
+    quote: str = ""
+    color: str = Field(default="yellow", max_length=16)
+    comment: str | None = None
+
+
+class AnnotationOut(BaseModel):
+    id: int
+    page: int
+    rects: list[list[float]]
+    quote: str
+    color: str
+    user: AnnotationUser
+    created_at: datetime
+    comments: list[AnnotationCommentOut] = []
+
+    model_config = {"from_attributes": True}
+
+
+class AnnotationCommentIn(BaseModel):
+    content: str = Field(min_length=1)
+
+
+class TagOut(BaseModel):
+    name: str
+    paper_count: int = 0
+
+
+class TagsPut(BaseModel):
+    tags: list[str]
+
+
+class PaperLinks(BaseModel):
+    references: list["PaperOut"] = []
+    cited_by: list["PaperOut"] = []
+    external_reference_count: int = 0
+
+
+class YearCount(BaseModel):
+    year: int
+    count: int
+
+
+class NameCount(BaseModel):
+    name: str
+    count: int
+
+
+class ReadingBreakdown(BaseModel):
+    unread: int = 0
+    reading: int = 0
+    read: int = 0
+
+
+class LibraryStats(BaseModel):
+    paper_count: int
+    papers_by_year: list[YearCount] = []
+    top_venues: list[NameCount] = []
+    top_authors: list[NameCount] = []
+    reading: ReadingBreakdown = ReadingBreakdown()
+
+
+class ZoteroImportRequest(BaseModel):
+    zotero_dir: str = Field(min_length=1)
+
+
+class ZoteroImportReport(BaseModel):
+    imported: int
+    duplicates: int
+    no_pdf: int
+    missing_files: int
+    notes_imported: int
+    collections_created: int
+
+
 class PaperOut(BaseModel):
     id: int
     library_id: int
@@ -81,6 +196,139 @@ class PaperOut(BaseModel):
     added_at: datetime
 
     model_config = {"from_attributes": True}
+
+
+class PaperListItem(PaperOut):
+    """Paper plus the requesting user's own reading state, note flag, tags,
+    and (for full-text hits) a matching snippet."""
+
+    reading_status: ReadingStatus = ReadingStatus.unread
+    reading_page: int = 0
+    has_note: bool = False
+    tags: list[str] = []
+    snippet: str | None = None
+
+
+class ContinueReadingItem(BaseModel):
+    paper: PaperOut
+    library_name: str
+    page: int
+    updated_at: datetime
+
+
+class ActivityEvent(BaseModel):
+    type: str  # "added" | "reading" | "read"
+    paper_id: int
+    paper_title: str
+    user_name: str | None = None
+    at: datetime
+
+
+class NoteIn(BaseModel):
+    content_md: str
+
+
+class NoteOut(NoteIn):
+    updated_at: datetime
+
+    model_config = {"from_attributes": True}
+
+
+class AuthStatus(BaseModel):
+    setup_required: bool
+
+
+class ReferenceIn(BaseModel):
+    doi: str | None = None
+    arxiv_id: str | None = None
+    title: str = ""
+    year: int | None = None
+
+    model_config = {"from_attributes": True}
+
+
+class ReferencesPutResult(BaseModel):
+    stored: int
+
+
+class CitationRefreshReport(BaseModel):
+    papers_updated: int
+    references_added: int
+    failed: int
+
+
+class GraphNode(BaseModel):
+    id: int
+    title: str
+    year: int | None
+    reading_status: str
+    has_references: bool
+
+
+class GraphEdge(BaseModel):
+    source: int
+    target: int
+
+
+class GraphOut(BaseModel):
+    nodes: list[GraphNode]
+    edges: list[GraphEdge]
+
+
+class ProjectCreate(BaseModel):
+    name: str = Field(min_length=1)
+    description_md: str = ""
+    keywords: str = ""
+
+
+class ProjectPatch(BaseModel):
+    name: str | None = None
+    description_md: str | None = None
+    keywords: str | None = None
+
+
+class ProjectOut(BaseModel):
+    id: int
+    name: str
+    description_md: str
+    keywords: str
+    created_at: datetime
+    last_refreshed_at: datetime | None
+    paper_count: int = 0
+    pending_count: int = 0
+
+    model_config = {"from_attributes": True}
+
+
+class SuggestionIn(BaseModel):
+    title: str = Field(min_length=1)
+    authors: list[str] = []
+    year: int | None = None
+    venue: str | None = None
+    doi: str | None = None
+    arxiv_id: str | None = None
+    abstract: str | None = None
+    url: str | None = None
+    source: str = "agent"
+    reason: str = ""
+
+
+class SuggestionOut(SuggestionIn):
+    id: int
+    status: SuggestionStatus
+    paper_id: int | None
+    created_at: datetime
+
+    model_config = {"from_attributes": True}
+
+
+class SuggestionBatchResult(BaseModel):
+    added: int
+    duplicates: int
+
+
+class SuggestionStatusIn(BaseModel):
+    status: SuggestionStatus
 
 
 class PaperPatch(BaseModel):

@@ -1,4 +1,9 @@
-from fastapi import APIRouter, Depends, HTTPException, status
+import shutil
+import tempfile
+import zipfile
+from pathlib import Path
+
+from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
 from fastapi.responses import PlainTextResponse
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
@@ -11,16 +16,43 @@ from ..deps import (
     get_library_with_role,
     get_settings_dep,
 )
-from ..models import Library, LibraryMember, Paper, Role, User
+from ..models import (
+    Library,
+    LibraryMember,
+    Note,
+    Paper,
+    ReadingState,
+    ReadingStatus,
+    Role,
+    User,
+)
+from .. import fts
+from ..citations import build_graph, refresh_papers
+from ..ingest import ingest_pdf
+from ..models import Collection, CollectionPaper, PaperTag, Tag
 from ..scanner import scan_library
 from ..schemas import (
+    ActivityEvent,
+    CitationRefreshReport,
+    CollectionOut,
+    GraphOut,
     LibraryCreate,
     LibraryDetailOut,
     LibraryOut,
+    LibraryStats,
     MemberUpsert,
+    NameCount,
+    PaperListItem,
     PaperOut,
+    ReadingBreakdown,
     ScanReport,
+    TagOut,
+    YearCount,
+    UploadReport,
+    ZoteroImportReport,
+    ZoteroImportRequest,
 )
+from ..zotero import import_zotero
 
 router = APIRouter(prefix="/api/libraries", tags=["libraries"])
 
@@ -136,16 +168,153 @@ def scan(
         raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc))
 
 
-@router.get("/{library_id}/papers", response_model=list[PaperOut])
-def list_papers(
+@router.post("/{library_id}/upload", response_model=UploadReport)
+def upload_papers(
     library_id: int,
-    q: str | None = None,
+    files: list[UploadFile] = File(...),
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+    settings: Settings = Depends(get_settings_dep),
+):
+    """Upload PDFs directly: each file is stored in the library's uploads
+    folder and indexed through the same pipeline as a scan."""
+    library = get_library_with_role(db, user, library_id, Role.editor)
+    report = UploadReport()
+    for upload in files:
+        name = upload.filename or "upload.pdf"
+        content = upload.file.read()
+        if not name.lower().endswith(".pdf") or not content.startswith(b"%PDF"):
+            report.invalid.append(name)
+            continue
+        paper = ingest_pdf(db, library, content, name, settings)
+        if paper is None:
+            report.duplicates += 1
+        else:
+            report.added.append(PaperOut.model_validate(paper))
+    db.commit()
+    return report
+
+
+@router.get("/{library_id}/collections", response_model=list[CollectionOut])
+def list_collections(
+    library_id: int,
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
     library = get_library_with_role(db, user, library_id, Role.viewer)
-    query = select(Paper).where(Paper.library_id == library.id)
+    counts = dict(
+        db.execute(
+            select(CollectionPaper.collection_id, func.count(CollectionPaper.id))
+            .join(Collection, Collection.id == CollectionPaper.collection_id)
+            .where(Collection.library_id == library.id)
+            .group_by(CollectionPaper.collection_id)
+        ).all()
+    )
+    return [
+        CollectionOut(
+            id=c.id, name=c.name, parent_id=c.parent_id, paper_count=counts.get(c.id, 0)
+        )
+        for c in db.scalars(
+            select(Collection)
+            .where(Collection.library_id == library.id)
+            .order_by(Collection.name)
+        )
+    ]
+
+
+@router.post("/{library_id}/import/zotero", response_model=ZoteroImportReport)
+def zotero_import(
+    library_id: int,
+    req: ZoteroImportRequest,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """Import a Zotero library from its data directory on the server
+    (the folder containing zotero.sqlite and storage/). Items with PDF
+    attachments become papers; their child notes become the importing
+    user's notes; collections are preserved."""
+    library = get_library_with_role(db, user, library_id, Role.editor)
+    try:
+        return import_zotero(db, library, Path(req.zotero_dir), user.id)
+    except FileNotFoundError as exc:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc))
+
+
+@router.post("/{library_id}/import/zotero-archive", response_model=ZoteroImportReport)
+def zotero_import_archive(
+    library_id: int,
+    archive: UploadFile = File(...),
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """Import from an uploaded zip of the Zotero data directory — for when
+    the Zotero folder isn't on the server's filesystem."""
+    library = get_library_with_role(db, user, library_id, Role.editor)
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp).resolve()
+        zip_path = base / "zotero-archive.zip"
+        with zip_path.open("wb") as out:
+            shutil.copyfileobj(archive.file, out)
+        extracted = base / "extracted"
+        try:
+            with zipfile.ZipFile(zip_path) as zf:
+                for member in zf.infolist():
+                    if member.is_dir():
+                        continue
+                    target = extracted / member.filename
+                    if not target.resolve().is_relative_to(extracted.resolve()):
+                        raise HTTPException(
+                            status.HTTP_400_BAD_REQUEST, "Archive contains unsafe paths"
+                        )
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    with zf.open(member) as src, target.open("wb") as dst:
+                        shutil.copyfileobj(src, dst)
+        except zipfile.BadZipFile:
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, "Not a valid zip archive")
+
+        sqlite_file = next(extracted.rglob("zotero.sqlite"), None)
+        if sqlite_file is None:
+            raise HTTPException(
+                status.HTTP_400_BAD_REQUEST,
+                "No zotero.sqlite found in the archive — zip your whole Zotero "
+                "data folder including storage/",
+            )
+        return import_zotero(db, library, sqlite_file.parent, user.id)
+
+
+@router.get("/{library_id}/papers", response_model=list[PaperListItem])
+def list_papers(
+    library_id: int,
+    q: str | None = None,
+    status: ReadingStatus | None = None,
+    collection_id: int | None = None,
+    tag: str | None = None,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    library = get_library_with_role(db, user, library_id, Role.viewer)
+    query = (
+        select(Paper, ReadingState, Note.id)
+        .outerjoin(
+            ReadingState,
+            (ReadingState.paper_id == Paper.id) & (ReadingState.user_id == user.id),
+        )
+        .outerjoin(Note, (Note.paper_id == Paper.id) & (Note.user_id == user.id))
+        .where(Paper.library_id == library.id)
+    )
+    if collection_id is not None:
+        query = query.join(
+            CollectionPaper,
+            (CollectionPaper.paper_id == Paper.id)
+            & (CollectionPaper.collection_id == collection_id),
+        )
+    if tag:
+        query = query.join(PaperTag, PaperTag.paper_id == Paper.id).join(
+            Tag, (Tag.id == PaperTag.tag_id) & (Tag.name == tag)
+        )
+    fts_hits: dict[int, str] = {}
     if q:
+        fts_hits = fts.search(db, q)
         pattern = f"%{q}%"
         query = query.where(
             or_(
@@ -153,9 +322,201 @@ def list_papers(
                 Paper.authors_json.ilike(pattern),
                 Paper.venue.ilike(pattern),
                 Paper.doi.ilike(pattern),
+                Paper.id.in_(fts_hits.keys()) if fts_hits else False,
             )
         )
-    return db.scalars(query.order_by(Paper.added_at.desc())).all()
+    if status == ReadingStatus.unread:
+        query = query.where(
+            or_(ReadingState.status.is_(None), ReadingState.status == status)
+        )
+    elif status is not None:
+        query = query.where(ReadingState.status == status)
+
+    rows = db.execute(query.order_by(Paper.added_at.desc())).all()
+    tags_by_paper = _tags_for_papers(db, [paper.id for paper, _, _ in rows])
+    items = []
+    for paper, state, note_id in rows:
+        item = PaperListItem.model_validate(paper)
+        if state:
+            item.reading_status = state.status
+            item.reading_page = state.page
+        item.has_note = note_id is not None
+        item.tags = tags_by_paper.get(paper.id, [])
+        item.snippet = fts_hits.get(paper.id)
+        items.append(item)
+    return items
+
+
+def _tags_for_papers(db: Session, paper_ids: list[int]) -> dict[int, list[str]]:
+    if not paper_ids:
+        return {}
+    result: dict[int, list[str]] = {}
+    for paper_id, name in db.execute(
+        select(PaperTag.paper_id, Tag.name)
+        .join(Tag, Tag.id == PaperTag.tag_id)
+        .where(PaperTag.paper_id.in_(paper_ids))
+        .order_by(Tag.name)
+    ):
+        result.setdefault(paper_id, []).append(name)
+    return result
+
+
+@router.get("/{library_id}/tags", response_model=list[TagOut])
+def list_tags(
+    library_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    library = get_library_with_role(db, user, library_id, Role.viewer)
+    rows = db.execute(
+        select(Tag.name, func.count(PaperTag.id))
+        .outerjoin(PaperTag, PaperTag.tag_id == Tag.id)
+        .where(Tag.library_id == library.id)
+        .group_by(Tag.id)
+        .order_by(func.count(PaperTag.id).desc(), Tag.name)
+    ).all()
+    return [TagOut(name=name, paper_count=count) for name, count in rows]
+
+
+@router.get("/{library_id}/stats", response_model=LibraryStats)
+def library_stats(
+    library_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    library = get_library_with_role(db, user, library_id, Role.viewer)
+    papers = db.scalars(select(Paper).where(Paper.library_id == library.id)).all()
+
+    years: dict[int, int] = {}
+    venues: dict[str, int] = {}
+    authors: dict[str, int] = {}
+    for paper in papers:
+        if paper.year:
+            years[paper.year] = years.get(paper.year, 0) + 1
+        if paper.venue:
+            venues[paper.venue] = venues.get(paper.venue, 0) + 1
+        for author in paper.authors:
+            authors[author] = authors.get(author, 0) + 1
+
+    reading = ReadingBreakdown(unread=len(papers))
+    for status_value, count in db.execute(
+        select(ReadingState.status, func.count(ReadingState.id))
+        .join(Paper, Paper.id == ReadingState.paper_id)
+        .where(Paper.library_id == library.id, ReadingState.user_id == user.id)
+        .group_by(ReadingState.status)
+    ):
+        if status_value == ReadingStatus.reading:
+            reading.reading = count
+            reading.unread -= count
+        elif status_value == ReadingStatus.read:
+            reading.read = count
+            reading.unread -= count
+
+    top = lambda counter, n=5: [  # noqa: E731
+        NameCount(name=name, count=count)
+        for name, count in sorted(counter.items(), key=lambda kv: (-kv[1], kv[0]))[:n]
+    ]
+    return LibraryStats(
+        paper_count=len(papers),
+        papers_by_year=[
+            YearCount(year=year, count=count) for year, count in sorted(years.items())
+        ],
+        top_venues=top(venues),
+        top_authors=top(authors),
+        reading=reading,
+    )
+
+
+@router.get("/{library_id}/activity", response_model=list[ActivityEvent])
+def activity(
+    library_id: int,
+    limit: int = 30,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """Team pulse: recently added papers and members' reading milestones.
+    Notes stay private and never appear here."""
+    library = get_library_with_role(db, user, library_id, Role.viewer)
+    events = [
+        ActivityEvent(type="added", paper_id=p.id, paper_title=p.title, at=p.added_at)
+        for p in db.scalars(
+            select(Paper)
+            .where(Paper.library_id == library.id)
+            .order_by(Paper.added_at.desc())
+            .limit(limit)
+        )
+    ]
+    reading = db.execute(
+        select(ReadingState, User.name, Paper)
+        .join(Paper, ReadingState.paper_id == Paper.id)
+        .join(User, ReadingState.user_id == User.id)
+        .where(
+            Paper.library_id == library.id,
+            ReadingState.status != ReadingStatus.unread,
+        )
+        .order_by(ReadingState.updated_at.desc())
+        .limit(limit)
+    )
+    events += [
+        ActivityEvent(
+            type=state.status.value,
+            paper_id=paper.id,
+            paper_title=paper.title,
+            user_name=user_name,
+            at=state.updated_at,
+        )
+        for state, user_name, paper in reading
+    ]
+    events.sort(key=lambda e: e.at, reverse=True)
+    return events[:limit]
+
+
+@router.get("/{library_id}/notes/export.md", response_class=PlainTextResponse)
+def export_notes(
+    library_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """The requesting user's notes across the library, assembled into a single
+    literature-review Markdown document."""
+    library = get_library_with_role(db, user, library_id, Role.viewer)
+    rows = db.execute(
+        select(Note, Paper)
+        .join(Paper, Note.paper_id == Paper.id)
+        .where(Paper.library_id == library.id, Note.user_id == user.id, Note.content_md != "")
+        .order_by(Paper.year.desc().nulls_last(), Paper.title)
+    ).all()
+    sections = [f"# Notes — {library.name}\n"]
+    for note, paper in rows:
+        authors = ", ".join(paper.authors)
+        heading = f"## {paper.title}" + (f" ({paper.year})" if paper.year else "")
+        meta = " — ".join(part for part in (authors, paper.venue, paper.doi) if part)
+        sections.append(f"{heading}\n\n{meta}\n\n{note.content_md.strip()}\n")
+    return PlainTextResponse("\n".join(sections), media_type="text/markdown")
+
+
+@router.get("/{library_id}/graph", response_model=GraphOut)
+def library_graph(
+    library_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    library = get_library_with_role(db, user, library_id, Role.viewer)
+    papers = db.scalars(select(Paper).where(Paper.library_id == library.id)).all()
+    return build_graph(db, papers, user.id)
+
+
+@router.post("/{library_id}/citations/refresh", response_model=CitationRefreshReport)
+def refresh_citations(
+    library_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """Fetch reference lists from Semantic Scholar for papers that have a
+    DOI/arXiv id but no stored references yet."""
+    library = get_library_with_role(db, user, library_id, Role.editor)
+    papers = db.scalars(select(Paper).where(Paper.library_id == library.id)).all()
+    return refresh_papers(db, papers)
 
 
 @router.get("/{library_id}/export.bib", response_class=PlainTextResponse)
