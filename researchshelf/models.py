@@ -141,6 +141,24 @@ class CollectionPaper(Base):
     paper_id: Mapped[int] = mapped_column(ForeignKey("papers.id"), index=True)
 
 
+class Tag(Base):
+    __tablename__ = "tags"
+    __table_args__ = (UniqueConstraint("library_id", "name"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    library_id: Mapped[int] = mapped_column(ForeignKey("libraries.id"), index=True)
+    name: Mapped[str] = mapped_column(String(100))
+
+
+class PaperTag(Base):
+    __tablename__ = "paper_tags"
+    __table_args__ = (UniqueConstraint("paper_id", "tag_id"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    paper_id: Mapped[int] = mapped_column(ForeignKey("papers.id"), index=True)
+    tag_id: Mapped[int] = mapped_column(ForeignKey("tags.id"), index=True)
+
+
 class PaperFile(Base):
     """A supplementary attachment on a paper (supplement, slides, data, code
     archive). The paper's primary PDF stays on the papers row."""

@@ -3,6 +3,7 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { api, apiForm, currentUser, downloadText } from '../api.js'
 import CitationGraph from '../components/CitationGraph.vue'
+import LibraryInsights from '../components/LibraryInsights.vue'
 import Modal from '../components/Modal.vue'
 import PaperList from '../components/PaperList.vue'
 
@@ -36,6 +37,9 @@ const dropActive = ref(false)
 const collections = ref([])
 const collectionFilter = ref('')
 const importZip = ref(null)
+const stats = ref(null)
+const libraryTags = ref([])
+const tagFilter = ref('')
 
 const canEdit = computed(() =>
   library.value && (['editor', 'owner'].includes(library.value.my_role) || currentUser.value?.is_admin)
@@ -52,11 +56,11 @@ const filters = [
 ]
 
 onMounted(load)
-watch([query, statusFilter, collectionFilter], loadPapers)
+watch([query, statusFilter, collectionFilter, tagFilter], loadPapers)
 
 async function load() {
   library.value = await api(`/api/libraries/${props.id}`)
-  await Promise.all([loadPapers(), loadActivity(), loadCollections()])
+  await Promise.all([loadPapers(), loadActivity(), loadCollections(), loadInsights()])
 }
 
 async function loadPapers() {
@@ -64,12 +68,22 @@ async function loadPapers() {
   if (query.value) params.set('q', query.value)
   if (statusFilter.value) params.set('status', statusFilter.value)
   if (collectionFilter.value) params.set('collection_id', collectionFilter.value)
+  if (tagFilter.value) params.set('tag', tagFilter.value)
   const qs = params.toString()
   papers.value = await api(`/api/libraries/${props.id}/papers${qs ? '?' + qs : ''}`)
 }
 
 async function loadCollections() {
   collections.value = await api(`/api/libraries/${props.id}/collections`)
+}
+
+async function loadInsights() {
+  const [libStats, tags] = await Promise.all([
+    api(`/api/libraries/${props.id}/stats`),
+    api(`/api/libraries/${props.id}/tags`),
+  ])
+  stats.value = libStats
+  libraryTags.value = tags
 }
 
 async function uploadFiles(fileList) {
@@ -90,7 +104,7 @@ async function uploadFiles(fileList) {
     uploadNote.value = `Upload complete — ${parts.join(', ')}.`
     library.value = await api(`/api/libraries/${props.id}`)
     graph.value = null
-    await loadPapers()
+    await Promise.all([loadPapers(), loadInsights()])
   } catch (e) {
     uploadNote.value = `Upload failed: ${e.message}`
   } finally {
@@ -113,7 +127,7 @@ async function scan() {
   scanReport.value = null
   try {
     scanReport.value = await api(`/api/libraries/${props.id}/scan`, { method: 'POST' })
-    await Promise.all([loadPapers(), loadActivity()])
+    await Promise.all([loadPapers(), loadActivity(), loadInsights()])
   } catch (e) {
     scanReport.value = { error: e.message }
   } finally {
@@ -243,6 +257,8 @@ function timeAgo(iso) {
       {{ uploadNote }}
     </p>
 
+    <LibraryInsights v-if="stats && stats.paper_count > 0" :stats="stats" />
+
     <div class="layout" :class="{ 'with-activity': showActivity }">
       <div
         class="main-col" :class="{ 'drop-active': dropActive }"
@@ -275,6 +291,14 @@ function timeAgo(iso) {
             <button class="chip" :class="{ active: viewMode === 'list' }" @click="setViewMode('list')">☰ List</button>
             <button class="chip" :class="{ active: viewMode === 'graph' }" @click="setViewMode('graph')">⌬ Graph</button>
           </div>
+        </div>
+
+        <div v-if="libraryTags.length && viewMode === 'list'" class="chips tag-row">
+          <button
+            v-for="t in libraryTags.slice(0, 12)" :key="t.name" class="chip tag-chip"
+            :class="{ active: tagFilter === t.name }"
+            @click="tagFilter = tagFilter === t.name ? '' : t.name"
+          ># {{ t.name }} <span class="muted">{{ t.paper_count }}</span></button>
         </div>
 
         <template v-if="viewMode === 'list'">
@@ -433,6 +457,8 @@ function timeAgo(iso) {
 
 .hidden-input { display: none; }
 .collection-select { width: auto; max-width: 240px; }
+.tag-row { margin-bottom: 12px; }
+.tag-chip { flex: none; }
 .main-col { border-radius: var(--radius); }
 .main-col.drop-active {
   outline: 2px dashed var(--accent);

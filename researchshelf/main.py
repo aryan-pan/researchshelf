@@ -6,7 +6,7 @@ from fastapi.staticfiles import StaticFiles
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
-from . import __version__
+from . import __version__, fts
 from .config import Settings, get_settings
 from .models import Base
 from .routers import auth, libraries, me, papers, projects
@@ -28,6 +28,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     engine = create_engine(settings.database_url, connect_args={"check_same_thread": False})
     Base.metadata.create_all(engine)
+    fts.ensure_fts(engine)
 
     app = FastAPI(title="ResearchShelf", version=__version__)
     app.state.settings = settings

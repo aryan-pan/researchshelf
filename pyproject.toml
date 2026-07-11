@@ -20,6 +20,7 @@ dev = [
 
 [project.scripts]
 researchshelf = "researchshelf.main:run"
+researchshelf-connector = "researchshelf.connector:run"
 
 [build-system]
 requires = ["hatchling"]

@@ -17,6 +17,8 @@ from pathlib import Path
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from . import fts
+from .ingest import set_paper_tags
 from .models import Collection, CollectionPaper, Library, Note, Paper
 
 ARXIV_RE = re.compile(r"ar[xX]iv[:./\s]+(\d{4}\.\d{4,5})", re.IGNORECASE)
@@ -35,6 +37,7 @@ class ZoteroItem:
     pdf_path: Path | None = None
     notes: list[str] = field(default_factory=list)
     collection_ids: list[int] = field(default_factory=list)
+    tags: list[str] = field(default_factory=list)
 
 
 def import_zotero(
@@ -94,6 +97,10 @@ def import_zotero(
         db.flush()
         known_hashes.add(file_hash)
         imported += 1
+
+        fts.index_pdf(db, paper.id, dest)
+        if item.tags:
+            set_paper_tags(db, paper, item.tags)
 
         note_text = "\n\n---\n\n".join(_html_to_text(n) for n in item.notes if n.strip())
         if note_text.strip():
@@ -195,6 +202,17 @@ def _query_items(conn: sqlite3.Connection, storage_dir: Path) -> list[ZoteroItem
     ):
         if item_id in items:
             items[item_id].collection_ids.append(collection_id)
+
+    try:
+        tag_rows = conn.execute(
+            """SELECT it.itemID, t.name FROM itemTags it
+               JOIN tags t ON t.tagID = it.tagID"""
+        ).fetchall()
+    except sqlite3.OperationalError:
+        tag_rows = []
+    for item_id, tag_name in tag_rows:
+        if item_id in items and tag_name:
+            items[item_id].tags.append(tag_name)
 
     return list(items.values())
 
