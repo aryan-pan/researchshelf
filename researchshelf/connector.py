@@ -14,6 +14,7 @@ HTML is acknowledged but not stored.
 """
 
 import argparse
+import contextlib
 import json
 import os
 import re
@@ -249,10 +250,8 @@ async def _apply_item_metadata(
 
 
 async def _put_tags(client: httpx.AsyncClient, paper_id: int, tags: list[str]) -> None:
-    try:
+    with contextlib.suppress(Exception):
         await client.put(f"/api/papers/{paper_id}/tags", json={"tags": tags})
-    except Exception:
-        pass
 
 
 def run() -> None:

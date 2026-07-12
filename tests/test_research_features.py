@@ -1,8 +1,7 @@
 from pathlib import Path
 
-from fastapi.testclient import TestClient
-
 from conftest import auth, make_text_pdf, scan
+from fastapi.testclient import TestClient
 from test_api import create_library
 from test_citations import seed_with_ids
 from test_workflow import seed_library
@@ -147,7 +146,7 @@ def test_paper_links(client: TestClient, admin_token: str, library_dir: Path):
 def test_library_stats(client: TestClient, admin_token: str, library_dir: Path):
     papers = seed_library(client, admin_token, library_dir, ["Alpha", "Beta", "Gamma"])
     library_id = papers[0]["library_id"]
-    for paper, year, venue in zip(papers, (2020, 2020, 2022), ("NeurIPS", "NeurIPS", "ICLR")):
+    for paper, year, venue in zip(papers, (2020, 2020, 2022), ("NeurIPS", "NeurIPS", "ICLR"), strict=True):
         client.patch(
             f"/api/papers/{paper['id']}",
             json={"year": year, "venue": venue},

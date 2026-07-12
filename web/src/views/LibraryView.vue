@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { api, apiForm, currentUser, downloadText } from '../api.js'
+import { prefs } from '../prefs.js'
 import CitationGraph from '../components/CitationGraph.vue'
 import LibraryInsights from '../components/LibraryInsights.vue'
 import Modal from '../components/Modal.vue'
@@ -26,7 +27,7 @@ const importBusy = ref(false)
 const importError = ref('')
 const importReport = ref(null)
 const router = useRouter()
-const viewMode = ref('list')
+const viewMode = ref(prefs.value.default_library_view || 'list')
 const graph = ref(null)
 const citationsBusy = ref(false)
 const citationsNote = ref('')
@@ -68,6 +69,7 @@ watch([query, statusFilter, collectionFilter, tagFilter], loadPapers)
 async function load() {
   library.value = await api(`/api/libraries/${props.id}`)
   await Promise.all([loadPapers(), loadActivity(), loadCollections(), loadInsights()])
+  if (viewMode.value === 'graph' && !graph.value) await loadGraph()
   // Resume tracking a scan/import that kept running while we were away.
   const jobs = await api(`/api/libraries/${props.id}/jobs`)
   const running = jobs.find((j) => j.status === 'running')

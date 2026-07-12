@@ -1,20 +1,74 @@
+import platform
+
 from fastapi import APIRouter, Depends, HTTPException, Request, status
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from ..deps import get_current_user, get_db, get_library_with_role, require_admin
-from ..models import ApiKey, Role, User
+from .. import __version__, server_settings
+from ..config import Settings
+from ..deps import (
+    get_current_user,
+    get_db,
+    get_library_with_role,
+    get_settings_dep,
+    require_admin,
+)
+from ..models import Annotation, ApiKey, Library, Paper, Role, User
 from ..schemas import (
     ApiKeyCreate,
     ApiKeyCreated,
     ApiKeyOut,
     JobOut,
+    ServerInfo,
+    ServerSettingsModel,
     UserOut,
     UserPatch,
 )
 from ..security import hash_password, new_token
 
 router = APIRouter(prefix="/api", tags=["admin"])
+
+
+@router.get("/server-settings", response_model=ServerSettingsModel)
+def get_server_settings(
+    db: Session = Depends(get_db), _admin: User = Depends(require_admin)
+):
+    return server_settings.all_settings(db)
+
+
+@router.put("/server-settings", response_model=ServerSettingsModel)
+def put_server_settings(
+    req: ServerSettingsModel,
+    db: Session = Depends(get_db),
+    _admin: User = Depends(require_admin),
+):
+    return server_settings.update_settings(db, req.model_dump())
+
+
+@router.get("/server-info", response_model=ServerInfo)
+def server_info(
+    db: Session = Depends(get_db),
+    _admin: User = Depends(require_admin),
+    settings: Settings = Depends(get_settings_dep),
+):
+    db_file = settings.data_dir / "researchshelf.db"
+    count = lambda model: db.scalar(select(func.count(model.id))) or 0  # noqa: E731
+    return ServerInfo(
+        version=__version__,
+        data_dir=str(settings.data_dir.resolve()),
+        database_bytes=db_file.stat().st_size if db_file.exists() else 0,
+        users=count(User),
+        libraries=count(Library),
+        papers=count(Paper),
+        annotations=count(Annotation),
+        platform=f"Python {platform.python_version()} on {platform.system()}",
+    )
+
+
+@router.get("/jobs", response_model=list[JobOut])
+def list_jobs(request: Request, _admin: User = Depends(require_admin)):
+    """Recent background jobs across all libraries (admin transparency view)."""
+    return request.app.state.jobs.recent()
 
 
 @router.get("/jobs/{job_id}", response_model=JobOut)

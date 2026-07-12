@@ -221,6 +221,26 @@ Papers are deduplicated within a library by file sha256; DOI/arXiv id are the
 cross-version identity keys used by enrichment, suggestion dedup, and
 suggestion→paper matching.
 
+## Customization & transparency
+
+- **Per-user preferences** (`GET/PUT /api/me/prefs`, validated enums): theme
+  auto/light/dark, five accent palettes, comfortable/compact density, and
+  the default library view (list or graph). Stored server-side so they
+  follow the user across devices; the SPA applies them as `html.dark` +
+  `data-accent`/`data-density` attributes (a localStorage cache prevents
+  theme flash), and every component color derives from the design tokens so
+  accents apply everywhere at once.
+- **Admin server settings** (`GET/PUT /api/server-settings`): server display
+  name (branding in the header and sign-in page), open/closed
+  self-registration, and kill-switches for external calls (Crossref
+  enrichment, arXiv discovery). Stored in `server_settings`, overriding
+  environment defaults; `GET /api/auth/status` exposes the public subset.
+- **Transparency**: `GET /api/server-info` (admin) reports version, data
+  directory, database size, content counts, and runtime;
+  `GET /api/jobs` lists recent background jobs with status and errors —
+  both rendered in the settings console. Code style is enforced with ruff
+  (config in pyproject).
+
 ## Storage, jobs, and administration
 
 - **Managed library folders**: creating a library without a path gives it a

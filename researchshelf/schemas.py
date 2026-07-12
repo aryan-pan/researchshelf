@@ -1,4 +1,5 @@
 from datetime import datetime
+from typing import Literal
 
 from pydantic import BaseModel, EmailStr, Field
 
@@ -254,6 +255,33 @@ class NoteOut(NoteIn):
 
 class AuthStatus(BaseModel):
     setup_required: bool
+    server_name: str = "ResearchShelf"
+    registration_open: bool = False
+
+
+class Prefs(BaseModel):
+    theme: Literal["auto", "light", "dark"] = "auto"
+    accent: Literal["indigo", "teal", "crimson", "forest", "violet"] = "indigo"
+    density: Literal["comfortable", "compact"] = "comfortable"
+    default_library_view: Literal["list", "graph"] = "list"
+
+
+class ServerSettingsModel(BaseModel):
+    server_name: str = ""
+    registration_open: str = "0"
+    crossref_enabled: str = ""
+    discovery_enabled: str = "1"
+
+
+class ServerInfo(BaseModel):
+    version: str
+    data_dir: str
+    database_bytes: int
+    users: int
+    libraries: int
+    papers: int
+    annotations: int
+    platform: str
 
 
 class UserPatch(BaseModel):

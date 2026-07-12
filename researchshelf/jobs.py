@@ -60,3 +60,8 @@ class JobManager:
     def for_library(self, library_id: int) -> list[dict]:
         with self._lock:
             return [j for j in self._jobs.values() if j["library_id"] == library_id]
+
+    def recent(self, limit: int = 25) -> list[dict]:
+        with self._lock:
+            jobs = sorted(self._jobs.values(), key=lambda j: j["started_at"], reverse=True)
+        return jobs[:limit]

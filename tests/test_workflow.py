@@ -1,8 +1,7 @@
 from pathlib import Path
 
-from fastapi.testclient import TestClient
-
 from conftest import auth, make_pdf, scan
+from fastapi.testclient import TestClient
 from test_api import create_library, create_member
 
 
@@ -15,12 +14,12 @@ def seed_library(client: TestClient, token: str, folder: Path, titles: list[str]
 
 
 def test_setup_status_flips_after_first_user(client: TestClient):
-    assert client.get("/api/auth/status").json() == {"setup_required": True}
+    assert client.get("/api/auth/status").json()["setup_required"] is True
     client.post(
         "/api/auth/register",
         json={"email": "a@lab.edu", "name": "A", "password": "secret123"},
     )
-    assert client.get("/api/auth/status").json() == {"setup_required": False}
+    assert client.get("/api/auth/status").json()["setup_required"] is False
 
 
 def test_paper_list_includes_reading_state_and_filters(

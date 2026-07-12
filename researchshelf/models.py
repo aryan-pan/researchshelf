@@ -60,6 +60,25 @@ class AuthToken(Base):
     user: Mapped[User] = relationship()
 
 
+class UserPref(Base):
+    """Per-user UI preferences (theme, accent, density, layout) — stored
+    server-side so they follow the user across devices."""
+
+    __tablename__ = "user_prefs"
+
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), primary_key=True)
+    prefs_json: Mapped[str] = mapped_column(Text, default="{}")
+
+
+class ServerSetting(Base):
+    """Admin-editable server configuration, overriding environment defaults."""
+
+    __tablename__ = "server_settings"
+
+    key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    value: Mapped[str] = mapped_column(Text, default="")
+
+
 class ApiKey(Base):
     """Long-lived named token for agents and integrations, managed from the
     settings UI. Shown once at creation; only the hash is stored."""

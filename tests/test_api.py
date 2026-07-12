@@ -1,8 +1,7 @@
 from pathlib import Path
 
-from fastapi.testclient import TestClient
-
 from conftest import auth, make_pdf, scan
+from fastapi.testclient import TestClient
 
 
 def create_library(client: TestClient, token: str, folder: Path) -> int:
