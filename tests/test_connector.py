@@ -3,11 +3,11 @@ from pathlib import Path
 import httpx
 import pytest
 from fastapi.testclient import TestClient
+from test_uploads import pdf_bytes
 
 from researchshelf import connector
 from researchshelf.config import Settings
 from researchshelf.main import create_app
-from test_uploads import pdf_bytes
 
 ITEM = {
     "id": "item-1",

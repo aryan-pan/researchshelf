@@ -1,11 +1,11 @@
 from pathlib import Path
 
-from fastapi.testclient import TestClient
-
 from conftest import auth
-from researchshelf import discovery
+from fastapi.testclient import TestClient
 from test_api import create_member
 from test_workflow import seed_library
+
+from researchshelf import discovery
 
 ATOM_SAMPLE = """<?xml version="1.0" encoding="UTF-8"?>
 <feed xmlns="http://www.w3.org/2005/Atom" xmlns:arxiv="http://arxiv.org/schemas/atom">

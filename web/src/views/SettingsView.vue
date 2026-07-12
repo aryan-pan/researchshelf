@@ -1,6 +1,10 @@
 <script setup>
 import { computed, onMounted, ref } from 'vue'
 import { api, currentUser } from '../api.js'
+import { prefs, savePrefs } from '../prefs.js'
+
+const THEMES = ['auto', 'light', 'dark']
+const ACCENTS = ['indigo', 'teal', 'crimson', 'forest', 'violet']
 
 const version = ref('')
 const keys = ref([])
@@ -11,6 +15,11 @@ const keyError = ref('')
 const users = ref([])
 const newUser = ref({})
 const userError = ref('')
+
+const serverSettings = ref(null)
+const serverInfo = ref(null)
+const jobs = ref([])
+const serverSaved = ref(false)
 
 const copied = ref('')
 
@@ -27,8 +36,35 @@ onMounted(async () => {
   const [health, keyList] = await Promise.all([api('/api/health'), api('/api/keys')])
   version.value = health.version
   keys.value = keyList
-  if (currentUser.value?.is_admin) users.value = await api('/api/users')
+  if (currentUser.value?.is_admin) {
+    ;[users.value, serverSettings.value, serverInfo.value, jobs.value] = await Promise.all([
+      api('/api/users'),
+      api('/api/server-settings'),
+      api('/api/server-info'),
+      api('/api/jobs'),
+    ])
+  }
 })
+
+async function saveServerSettings() {
+  serverSettings.value = await api('/api/server-settings', {
+    method: 'PUT',
+    body: serverSettings.value,
+  })
+  serverSaved.value = true
+  setTimeout(() => (serverSaved.value = false), 1600)
+}
+
+function formatBytes(bytes) {
+  if (bytes >= 1 << 30) return `${(bytes / (1 << 30)).toFixed(1)} GB`
+  if (bytes >= 1 << 20) return `${(bytes / (1 << 20)).toFixed(1)} MB`
+  return `${Math.max(1, Math.round(bytes / 1024))} KB`
+}
+
+function jobLine(job) {
+  const when = new Date(job.started_at).toLocaleString()
+  return `${job.kind} · library ${job.library_id} · ${when}`
+}
 
 async function createKey() {
   keyError.value = ''
@@ -95,6 +131,112 @@ async function resetPassword(user) {
   <div class="settings">
     <h1 class="display page-title">Settings</h1>
     <p class="muted small">ResearchShelf v{{ version }}</p>
+
+    <section class="card block">
+      <h2 class="block-title">Appearance</h2>
+      <div class="pref-row">
+        <label>Theme</label>
+        <div class="chips">
+          <button
+            v-for="t in THEMES" :key="t" class="chip"
+            :class="{ active: prefs.theme === t }" @click="savePrefs({ theme: t })"
+          >{{ t }}</button>
+        </div>
+      </div>
+      <div class="pref-row">
+        <label>Accent</label>
+        <div class="swatches">
+          <button
+            v-for="a in ACCENTS" :key="a" class="swatch" :class="[`swatch-${a}`, { active: prefs.accent === a }]"
+            :aria-label="`Accent ${a}`" :title="a" @click="savePrefs({ accent: a })"
+          ></button>
+        </div>
+      </div>
+      <div class="pref-row">
+        <label>Density</label>
+        <div class="chips">
+          <button
+            v-for="d in ['comfortable', 'compact']" :key="d" class="chip"
+            :class="{ active: prefs.density === d }" @click="savePrefs({ density: d })"
+          >{{ d }}</button>
+        </div>
+      </div>
+      <div class="pref-row">
+        <label>Libraries open as</label>
+        <div class="chips">
+          <button
+            v-for="v in ['list', 'graph']" :key="v" class="chip"
+            :class="{ active: prefs.default_library_view === v }"
+            @click="savePrefs({ default_library_view: v })"
+          >{{ v }}</button>
+        </div>
+      </div>
+      <p class="muted small">Saved to your account — follows you to any device.</p>
+    </section>
+
+    <section v-if="currentUser?.is_admin && serverSettings" class="card block">
+      <h2 class="block-title">Server</h2>
+      <form class="server-form" @submit.prevent="saveServerSettings">
+        <div>
+          <label for="srv-name">Server name</label>
+          <input id="srv-name" v-model="serverSettings.server_name" placeholder="ResearchShelf" />
+          <p class="muted small hint">Shown in the header and on the sign-in page.</p>
+        </div>
+        <label class="toggle-row">
+          <input
+            type="checkbox" :checked="serverSettings.registration_open === '1'"
+            @change="serverSettings.registration_open = $event.target.checked ? '1' : '0'"
+          />
+          Open registration — anyone who can reach this server may create an account
+        </label>
+        <label class="toggle-row">
+          <input
+            type="checkbox" :checked="serverSettings.crossref_enabled !== '0'"
+            @change="serverSettings.crossref_enabled = $event.target.checked ? '' : '0'"
+          />
+          Crossref metadata enrichment (external calls to api.crossref.org during scans/uploads)
+        </label>
+        <label class="toggle-row">
+          <input
+            type="checkbox" :checked="serverSettings.discovery_enabled !== '0'"
+            @change="serverSettings.discovery_enabled = $event.target.checked ? '1' : '0'"
+          />
+          Project inbox discovery (external calls to arXiv when projects refresh)
+        </label>
+        <button class="btn btn-primary server-save">
+          {{ serverSaved ? 'Saved ✓' : 'Save server settings' }}
+        </button>
+      </form>
+
+      <div v-if="serverInfo" class="server-info">
+        <div class="info-grid">
+          <span class="muted small">Data directory</span><code class="mono small">{{ serverInfo.data_dir }}</code>
+          <span class="muted small">Database</span><span class="small">{{ formatBytes(serverInfo.database_bytes) }}</span>
+          <span class="muted small">Contents</span>
+          <span class="small">{{ serverInfo.libraries }} libraries · {{ serverInfo.papers }} papers ·
+            {{ serverInfo.annotations }} highlights · {{ serverInfo.users }} users</span>
+          <span class="muted small">Runtime</span><span class="small">{{ serverInfo.platform }}</span>
+        </div>
+      </div>
+    </section>
+
+    <section v-if="currentUser?.is_admin" class="card block">
+      <h2 class="block-title">Recent jobs</h2>
+      <ul v-if="jobs.length" class="row-list">
+        <li v-for="j in jobs" :key="j.id">
+          <span class="job-cell">
+            <span class="small">{{ jobLine(j) }}</span>
+            <span v-if="j.error" class="error-text small">{{ j.error }}</span>
+          </span>
+          <span class="badge" :class="{ read: j.status === 'done', reading: j.status === 'running' }">
+            {{ j.status }}
+          </span>
+        </li>
+      </ul>
+      <p v-else class="muted small">
+        No scans or imports since the server started. Jobs appear here as they run.
+      </p>
+    </section>
 
     <section class="card block">
       <h2 class="block-title">API keys</h2>
@@ -215,4 +357,47 @@ async function resetPassword(user) {
 .inline-form.wrap { flex-wrap: wrap; }
 .inline-form input { flex: 1; min-width: 150px; }
 .inline-form .btn { flex: none; }
+
+.pref-row { display: flex; align-items: center; gap: 16px; margin-bottom: 12px; flex-wrap: wrap; }
+.pref-row > label { min-width: 120px; margin: 0; }
+.chips { display: flex; gap: 8px; flex-wrap: wrap; }
+
+.swatches { display: flex; gap: 10px; }
+.swatch {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  border: 2px solid var(--surface);
+  box-shadow: 0 0 0 1px var(--border-strong);
+}
+.swatch.active { box-shadow: 0 0 0 2px var(--accent); transform: scale(1.12); }
+.swatch-indigo { background: #3b5bdb; }
+.swatch-teal { background: #0f766e; }
+.swatch-crimson { background: #be123c; }
+.swatch-forest { background: #15803d; }
+.swatch-violet { background: #7c3aed; }
+
+.server-form { display: flex; flex-direction: column; gap: 12px; margin-bottom: 16px; }
+.toggle-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  font-size: 13.5px;
+  font-weight: 450;
+  color: var(--text);
+}
+.toggle-row input { width: auto; margin-top: 2px; }
+.server-save { align-self: flex-start; }
+.hint { margin-top: 4px; }
+
+.server-info { border-top: 1px solid var(--border); padding-top: 14px; }
+.info-grid {
+  display: grid;
+  grid-template-columns: 130px 1fr;
+  gap: 6px 12px;
+  align-items: baseline;
+}
+.info-grid code { overflow-wrap: anywhere; }
+
+.job-cell { display: flex; flex-direction: column; min-width: 0; }
 </style>

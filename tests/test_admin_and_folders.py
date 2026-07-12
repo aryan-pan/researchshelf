@@ -1,8 +1,7 @@
 from pathlib import Path
 
-from fastapi.testclient import TestClient
-
 from conftest import auth
+from fastapi.testclient import TestClient
 
 
 def test_library_default_managed_folder(client: TestClient, admin_token: str):

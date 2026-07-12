@@ -1,11 +1,11 @@
 from pathlib import Path
 
-from fastapi.testclient import TestClient
-
 from conftest import auth
-from researchshelf import citations
+from fastapi.testclient import TestClient
 from test_projects import make_project
 from test_workflow import seed_library
+
+from researchshelf import citations
 
 
 def seed_with_ids(client: TestClient, token: str, folder: Path) -> dict:

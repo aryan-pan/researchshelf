@@ -127,12 +127,19 @@ cd web && npm install && npm run build
 cd web && npm run dev
 ```
 
-**Administration** — all from the UI at `/settings`
+**Administration & customization** — all from the UI at `/settings`
 - The first account is the root admin; manage users (create, promote,
   password reset) without touching the server
 - **API keys** for agents and integrations: named, shown once, revocable,
   with ready-to-copy snippets for the Zotero connector relay and LLM agent
   access
+- **Make it yours**: theme (auto/light/dark), five accent colors, compact
+  density, default library view — saved to your account, applied everywhere
+- **Server settings**: rename the server (full rebrand of header and
+  sign-in), open or close self-registration, and toggle external calls
+  (Crossref, arXiv) on or off
+- **Transparency**: server info (data directory, database size, contents)
+  and a live history of background jobs, right in settings
 
 ## Capturing papers with the Zotero browser extension
 

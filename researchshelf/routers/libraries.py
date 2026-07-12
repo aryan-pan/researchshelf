@@ -9,7 +9,9 @@ from fastapi.responses import PlainTextResponse
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
+from .. import fts
 from ..bibtex import library_to_bibtex
+from ..citations import build_graph, refresh_papers
 from ..config import Settings
 from ..deps import (
     get_current_user,
@@ -17,29 +19,30 @@ from ..deps import (
     get_library_with_role,
     get_settings_dep,
 )
+from ..ingest import ingest_pdf
 from ..models import (
+    Collection,
+    CollectionPaper,
     Library,
     LibraryMember,
     Note,
     Paper,
+    PaperTag,
     ReadingState,
     ReadingStatus,
     Role,
+    Tag,
     User,
 )
-from .. import fts
-from ..citations import build_graph, refresh_papers
-from ..ingest import ingest_pdf
-from ..models import Collection, CollectionPaper, PaperTag, Tag
 from ..scanner import scan_library
 from ..schemas import (
     ActivityEvent,
     CitationRefreshReport,
     CollectionOut,
     GraphOut,
+    JobOut,
     LibraryCreate,
     LibraryDetailOut,
-    JobOut,
     LibraryOut,
     LibraryPatch,
     LibraryStats,
@@ -48,13 +51,12 @@ from ..schemas import (
     PaperListItem,
     PaperOut,
     ReadingBreakdown,
-    ScanReport,
     TagOut,
-    YearCount,
     UploadReport,
-    ZoteroImportReport,
+    YearCount,
     ZoteroImportRequest,
 )
+from ..server_settings import effective_settings
 from ..zotero import import_zotero
 
 router = APIRouter(prefix="/api/libraries", tags=["libraries"])
@@ -132,9 +134,7 @@ def _resolve_folder(
                 422, f"{FOLDER_MISSING}{folder}"
             )
     except OSError as exc:
-        raise HTTPException(
-            422, f"Cannot use {folder}: {exc}"
-        )
+        raise HTTPException(422, f"Cannot use {folder}: {exc}") from exc
     return str(folder)
 
 
@@ -240,7 +240,7 @@ def scan(
 
     def work(job_db: Session) -> dict:
         job_library = job_db.get(Library, library_id)
-        return scan_library(job_db, job_library, settings)
+        return scan_library(job_db, job_library, effective_settings(job_db, settings))
 
     return request.app.state.jobs.start("scan", library_id, work)
 
@@ -267,6 +267,7 @@ def upload_papers(
     """Upload PDFs directly: each file is stored in the library's uploads
     folder and indexed through the same pipeline as a scan."""
     library = get_library_with_role(db, user, library_id, Role.editor)
+    settings = effective_settings(db, settings)
     report = UploadReport()
     for upload in files:
         name = upload.filename or "upload.pdf"
@@ -369,9 +370,9 @@ def zotero_import_archive(
                 target.parent.mkdir(parents=True, exist_ok=True)
                 with zf.open(member) as src, target.open("wb") as dst:
                     shutil.copyfileobj(src, dst)
-    except zipfile.BadZipFile:
+    except zipfile.BadZipFile as exc:
         shutil.rmtree(workdir, ignore_errors=True)
-        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Not a valid zip archive")
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Not a valid zip archive") from exc
 
     sqlite_file = next(extracted.rglob("zotero.sqlite"), None)
     if sqlite_file is None:

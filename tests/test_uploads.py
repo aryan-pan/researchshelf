@@ -2,10 +2,10 @@ import io
 import zipfile
 from pathlib import Path
 
+from conftest import auth, make_pdf, wait_job
+from conftest import scan as run_scan
 from fastapi.testclient import TestClient
 from pypdf import PdfWriter
-
-from conftest import auth, make_pdf, scan as run_scan, wait_job
 from test_api import create_library, create_member
 from test_zotero_import import build_zotero_dir
 

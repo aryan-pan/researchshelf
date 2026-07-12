@@ -32,6 +32,7 @@ from ..schemas import (
     SuggestionOut,
     SuggestionStatusIn,
 )
+from ..server_settings import discovery_enabled
 
 router = APIRouter(prefix="/api/projects", tags=["projects"])
 
@@ -339,8 +340,10 @@ def refresh_project(
     user: User = Depends(get_current_user),
 ):
     """Run built-in discovery (arXiv keyword search) and file new results into
-    the project inbox."""
+    the project inbox. A no-op when the admin has disabled discovery."""
     project = _get_project(db, user, project_id)
+    if not discovery_enabled(db):
+        return SuggestionBatchResult(added=0, duplicates=0)
     results = discovery.fetch_arxiv(_keywords(project))
     outcome = _insert_suggestions(
         db, project, [SuggestionIn(**item) for item in results]

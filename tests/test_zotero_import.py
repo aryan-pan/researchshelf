@@ -1,9 +1,8 @@
 import sqlite3
 from pathlib import Path
 
-from fastapi.testclient import TestClient
-
 from conftest import auth, make_pdf, scan, wait_job
+from fastapi.testclient import TestClient
 from test_api import create_library
 
 SCHEMA = """
