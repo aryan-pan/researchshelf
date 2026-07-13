@@ -112,11 +112,12 @@ def test_citation_refresh_uses_fetcher(
     report = client.post(
         f"/api/libraries/{library_id}/citations/refresh", headers=auth(admin_token)
     ).json()
-    assert report == {"papers_updated": 3, "references_added": 1, "failed": 0}
+    # Empty results count as failed lookups (retried next run — the lists
+    # may fill in later, or GROBID may cover them when configured).
+    assert report == {"papers_updated": 1, "references_added": 1, "failed": 2}
 
-    # Papers with stored references are skipped on the next run; the two with
-    # empty results are retried (their lists may fill in later).
+    # The paper with stored references is skipped on the next run.
     report = client.post(
         f"/api/libraries/{library_id}/citations/refresh", headers=auth(admin_token)
     ).json()
-    assert report == {"papers_updated": 2, "references_added": 0, "failed": 0}
+    assert report == {"papers_updated": 0, "references_added": 0, "failed": 2}

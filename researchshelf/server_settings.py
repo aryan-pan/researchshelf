@@ -15,6 +15,10 @@ DEFAULTS = {
     "crossref_enabled": "",  # ""/unset → follow env; "0"/"1" override
     "discovery_enabled": "1",  # arXiv/OpenAlex project-inbox discovery
     "contact_email": "",  # sent to Unpaywall/OpenAlex polite pools
+    "grobid_url": "",  # e.g. http://localhost:8070 — offline reference extraction
+    "elsevier_api_key": "",  # publisher metadata fallbacks for the resolver
+    "springer_api_key": "",
+    "ieee_api_key": "",
 }
 
 

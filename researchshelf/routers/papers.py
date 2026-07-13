@@ -10,6 +10,7 @@ from ..citations import replace_references
 from ..deps import get_current_user, get_db, get_library_with_role
 from ..ingest import (
     ATTACHMENTS_DIR,
+    attach_pdf,
     safe_filename,
     set_paper_tags,
     sha256_bytes,
@@ -85,11 +86,35 @@ def get_paper_file(
     user: User = Depends(get_current_user),
 ):
     paper = _get_paper(db, user, paper_id, Role.viewer)
+    if not paper.file_path:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "This entry has no PDF yet")
     root = Path(paper.library.folder_path).resolve()
     file_path = (root / paper.file_path).resolve()
     if not file_path.is_relative_to(root) or not file_path.is_file():
         raise HTTPException(status.HTTP_404_NOT_FOUND, "File missing from library folder")
     return FileResponse(file_path, media_type="application/pdf", filename=file_path.name)
+
+
+@router.post("/{paper_id}/file", response_model=PaperOut)
+def attach_paper_file(
+    paper_id: int,
+    file: UploadFile = File(...),
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """Attach the PDF to a metadata-only entry."""
+    paper = _get_paper(db, user, paper_id, Role.editor)
+    if paper.file_path:
+        raise HTTPException(409, "This paper already has a PDF.")
+    content = file.file.read()
+    if not content.startswith(b"%PDF"):
+        raise HTTPException(422, "Not a valid PDF file.")
+    filename = file.filename or f"{paper.title[:80]}.pdf"
+    if attach_pdf(db, paper, content, filename) is None:
+        raise HTTPException(409, "This PDF is already another paper in the library.")
+    db.commit()
+    db.refresh(paper)
+    return paper
 
 
 attachments_router = APIRouter(prefix="/api/attachments", tags=["papers"])

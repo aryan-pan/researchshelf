@@ -50,6 +50,7 @@ const fetchQuery = ref('')
 const fetchBusy = ref(false)
 const fetchError = ref('')
 const fetchedPaper = ref(null)
+const fetchOfferFileless = ref(false)
 let jobTimer = null
 
 onBeforeUnmount(() => clearInterval(jobTimer))
@@ -247,17 +248,19 @@ function openFetch() {
   fetchQuery.value = ''
   fetchError.value = ''
   fetchedPaper.value = null
+  fetchOfferFileless.value = false
   showFetch.value = true
 }
 
-async function fetchPaper() {
+async function fetchPaper(allowFileless = false) {
   fetchBusy.value = true
   fetchError.value = ''
   fetchedPaper.value = null
+  fetchOfferFileless.value = false
   try {
     fetchedPaper.value = await api(`/api/libraries/${props.id}/resolve`, {
       method: 'POST',
-      body: { query: fetchQuery.value },
+      body: { query: fetchQuery.value, allow_fileless: allowFileless },
     })
     fetchQuery.value = ''
     library.value = await api(`/api/libraries/${props.id}`)
@@ -265,6 +268,8 @@ async function fetchPaper() {
     await Promise.all([loadPapers(), loadInsights()])
   } catch (e) {
     fetchError.value = e.message
+    // No OA PDF exists — offer to keep the metadata and attach the PDF later.
+    fetchOfferFileless.value = e.status === 404 && e.message.includes('open-access')
   } finally {
     fetchBusy.value = false
   }
@@ -312,6 +317,8 @@ async function addMember() {
 function eventLine(event) {
   if (event.type === 'added') return `added to the library`
   if (event.type === 'reading') return `${event.user_name} started reading`
+  if (event.type === 'highlighted') return `${event.user_name} highlighted a passage`
+  if (event.type === 'commented') return `${event.user_name} commented`
   return `${event.user_name} finished reading`
 }
 
@@ -479,7 +486,7 @@ function timeAgo(iso) {
     </Modal>
 
     <Modal v-if="showFetch" title="Fetch a paper" @close="showFetch = false">
-      <form class="import-form" @submit.prevent="fetchPaper">
+      <form class="import-form" @submit.prevent="fetchPaper()">
         <p class="muted small">
           Paste a DOI, an arXiv id, or a link containing one. ResearchShelf
           fetches the metadata and downloads the PDF from arXiv or the paper's
@@ -494,12 +501,19 @@ function timeAgo(iso) {
         </div>
         <p v-if="fetchError" class="error-text">{{ fetchError }}</p>
         <p v-if="fetchedPaper" class="small import-result">
-          Added <router-link :to="`/papers/${fetchedPaper.id}`">{{ fetchedPaper.title }}</router-link>.
+          Added <router-link :to="`/papers/${fetchedPaper.id}`">{{ fetchedPaper.title }}</router-link><template
+            v-if="fetchedPaper.file_path === ''"> without a PDF — attach one from its paper page</template>.
           Fetch another, or close this dialog.
         </p>
-        <button class="btn btn-primary" :disabled="fetchBusy || fetchQuery.length < 3">
-          {{ fetchBusy ? 'Fetching…' : 'Fetch paper' }}
-        </button>
+        <div class="fetch-actions">
+          <button class="btn btn-primary" :disabled="fetchBusy || fetchQuery.length < 3">
+            {{ fetchBusy ? 'Fetching…' : 'Fetch paper' }}
+          </button>
+          <button
+            v-if="fetchOfferFileless" type="button" class="btn" :disabled="fetchBusy"
+            @click="fetchPaper(true)"
+          >Add without PDF</button>
+        </div>
       </form>
     </Modal>
 
@@ -637,6 +651,7 @@ function timeAgo(iso) {
 .activity-paper { color: var(--text); font-weight: 550; }
 
 .import-form { display: flex; flex-direction: column; gap: 14px; }
+.fetch-actions { display: flex; gap: 8px; flex-wrap: wrap; }
 .import-form .hint { margin-top: 4px; }
 .import-result { color: var(--read); }
 

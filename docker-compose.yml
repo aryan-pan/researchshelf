@@ -10,3 +10,12 @@ services:
     environment:
       - RESEARCHSHELF_DATA_DIR=/data
     restart: unless-stopped
+
+  # Optional reference extraction: `docker compose --profile grobid up`,
+  # then set the GROBID URL to http://grobid:8070 in Settings → Server.
+  grobid:
+    image: lfoppiano/grobid:0.8.1
+    profiles: ["grobid"]
+    ports:
+      - "8070:8070"
+    restart: unless-stopped

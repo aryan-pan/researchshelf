@@ -214,6 +214,33 @@ async function resetPassword(user) {
             Gets your server into their faster "polite" pools; never shown to users.
           </p>
         </div>
+        <div>
+          <label for="srv-grobid">GROBID URL</label>
+          <input
+            id="srv-grobid" v-model="serverSettings.grobid_url" class="mono"
+            placeholder="http://localhost:8070"
+          />
+          <p class="muted small hint">
+            Optional reference-extraction sidecar: “Fetch citations” parses
+            reference lists straight out of the PDFs — offline, and covering
+            papers Semantic Scholar doesn't know. Run it with
+            <span class="mono">docker compose --profile grobid up</span>.
+          </p>
+        </div>
+        <div>
+          <label>Publisher metadata API keys</label>
+          <div class="key-grid">
+            <input v-model="serverSettings.elsevier_api_key" class="mono" placeholder="Elsevier API key" aria-label="Elsevier API key" />
+            <input v-model="serverSettings.springer_api_key" class="mono" placeholder="Springer Nature API key" aria-label="Springer API key" />
+            <input v-model="serverSettings.ieee_api_key" class="mono" placeholder="IEEE Xplore API key" aria-label="IEEE API key" />
+          </div>
+          <p class="muted small hint">
+            Optional metadata/abstract fallbacks for “Fetch paper” when
+            Crossref comes up short. Publisher APIs never serve subscription
+            PDFs — for those, use the browser connector with your
+            institutional access.
+          </p>
+        </div>
         <button class="btn btn-primary server-save">
           {{ serverSaved ? 'Saved ✓' : 'Save server settings' }}
         </button>
@@ -389,6 +416,7 @@ async function resetPassword(user) {
 .swatch-violet { background: #7c3aed; }
 
 .server-form { display: flex; flex-direction: column; gap: 12px; margin-bottom: 16px; }
+.key-grid { display: flex; flex-direction: column; gap: 8px; }
 .toggle-row {
   display: flex;
   align-items: flex-start;

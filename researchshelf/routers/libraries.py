@@ -19,7 +19,7 @@ from ..deps import (
     get_library_with_role,
     get_settings_dep,
 )
-from ..ingest import ingest_pdf
+from ..ingest import create_fileless, ingest_pdf, set_paper_tags
 from ..models import (
     Annotation,
     AnnotationComment,
@@ -51,6 +51,7 @@ from ..schemas import (
     LibraryStats,
     MemberUpsert,
     NameCount,
+    PaperCreate,
     PaperListItem,
     PaperOut,
     ReadingBreakdown,
@@ -60,7 +61,7 @@ from ..schemas import (
     YearCount,
     ZoteroImportRequest,
 )
-from ..server_settings import effective_settings, get_setting
+from ..server_settings import all_settings, effective_settings, get_setting
 from ..zotero import import_zotero
 
 router = APIRouter(prefix="/api/libraries", tags=["libraries"])
@@ -296,8 +297,10 @@ def resolve_paper(
     user: User = Depends(get_current_user),
     settings: Settings = Depends(get_settings_dep),
 ):
-    """Add a paper by DOI/arXiv id/URL: metadata from Crossref/arXiv, PDF
-    from legal open-access sources (arXiv, Unpaywall)."""
+    """Add a paper by DOI/arXiv id/URL: metadata from Crossref/arXiv (and
+    any keyed publisher APIs), PDF from legal open-access sources (arXiv,
+    Unpaywall). With allow_fileless, paywalled papers are kept as
+    metadata-only entries."""
     library = get_library_with_role(db, user, library_id, Role.editor)
     try:
         return resolve_and_add(
@@ -305,10 +308,32 @@ def resolve_paper(
             library,
             req.query,
             effective_settings(db, settings),
-            get_setting(db, "contact_email"),
+            all_settings(db),
+            allow_fileless=req.allow_fileless,
         )
     except ResolveError as exc:
         raise HTTPException(exc.status_code, str(exc)) from exc
+
+
+@router.post("/{library_id}/papers", response_model=PaperOut, status_code=201)
+def create_paper(
+    library_id: int,
+    req: PaperCreate,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """Create a metadata-only entry (no PDF yet). Used by the connector for
+    captures without a file and open to agents; attach the PDF later via
+    POST /api/papers/{id}/file."""
+    library = get_library_with_role(db, user, library_id, Role.editor)
+    paper = create_fileless(db, library, req.model_dump(), source="manual")
+    if paper is None:
+        raise HTTPException(409, "A paper with this DOI/arXiv id is already in the library.")
+    if req.tags:
+        set_paper_tags(db, paper, req.tags)
+    db.commit()
+    db.refresh(paper)
+    return paper
 
 
 @router.get("/{library_id}/collections", response_model=list[CollectionOut])
@@ -574,8 +599,8 @@ def activity(
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    """Team pulse: recently added papers and members' reading milestones.
-    Notes stay private and never appear here."""
+    """Team pulse: papers added, members' reading milestones, and shared
+    highlights/comments. Notes stay private and never appear here."""
     library = get_library_with_role(db, user, library_id, Role.viewer)
     events = [
         ActivityEvent(type="added", paper_id=p.id, paper_title=p.title, at=p.added_at)
@@ -606,6 +631,43 @@ def activity(
             at=state.updated_at,
         )
         for state, user_name, paper in reading
+    ]
+    highlights = db.execute(
+        select(Annotation, User.name, Paper)
+        .join(Paper, Annotation.paper_id == Paper.id)
+        .join(User, Annotation.user_id == User.id)
+        .where(Paper.library_id == library.id)
+        .order_by(Annotation.created_at.desc())
+        .limit(limit)
+    )
+    events += [
+        ActivityEvent(
+            type="highlighted",
+            paper_id=paper.id,
+            paper_title=paper.title,
+            user_name=user_name,
+            at=annotation.created_at,
+        )
+        for annotation, user_name, paper in highlights
+    ]
+    comments = db.execute(
+        select(AnnotationComment, User.name, Paper)
+        .join(Annotation, AnnotationComment.annotation_id == Annotation.id)
+        .join(Paper, Annotation.paper_id == Paper.id)
+        .join(User, AnnotationComment.user_id == User.id)
+        .where(Paper.library_id == library.id)
+        .order_by(AnnotationComment.created_at.desc())
+        .limit(limit)
+    )
+    events += [
+        ActivityEvent(
+            type="commented",
+            paper_id=paper.id,
+            paper_title=paper.title,
+            user_name=user_name,
+            at=comment.created_at,
+        )
+        for comment, user_name, paper in comments
     ]
     events.sort(key=lambda e: e.at, reverse=True)
     return events[:limit]
@@ -682,11 +744,11 @@ def refresh_citations(
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    """Fetch reference lists from Semantic Scholar for papers that have a
-    DOI/arXiv id but no stored references yet."""
+    """Fetch reference lists for papers with none stored yet — Semantic
+    Scholar by DOI/arXiv id, then GROBID parsing the PDFs when configured."""
     library = get_library_with_role(db, user, library_id, Role.editor)
     papers = db.scalars(select(Paper).where(Paper.library_id == library.id)).all()
-    return refresh_papers(db, papers)
+    return refresh_papers(db, papers, grobid_url=get_setting(db, "grobid_url"))
 
 
 @router.get("/{library_id}/export.bib", response_class=PlainTextResponse)
