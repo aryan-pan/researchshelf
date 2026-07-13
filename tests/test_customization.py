@@ -62,6 +62,21 @@ def test_server_settings_and_open_registration(client: TestClient, admin_token: 
     assert resp.json()["is_admin"] is False
 
 
+def test_partial_settings_update_keeps_other_keys(client: TestClient, admin_token: str):
+    client.put(
+        "/api/server-settings",
+        json={"server_name": "Atkinson Lab"},
+        headers=auth(admin_token),
+    )
+    settings = client.put(
+        "/api/server-settings",
+        json={"contact_email": "pi@lab.edu"},
+        headers=auth(admin_token),
+    ).json()
+    assert settings["server_name"] == "Atkinson Lab"
+    assert settings["contact_email"] == "pi@lab.edu"
+
+
 def test_server_settings_require_admin(client: TestClient, admin_token: str):
     client.post(
         "/api/users",

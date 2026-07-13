@@ -41,8 +41,9 @@ Zotero-adjacent, but built around four things Zotero can't do well:
 
 ## Multi-user model
 
-- **Users**: the first registered user becomes admin; after that, only admins
-  create accounts (a self-hosted server should not have open registration).
+- **Users**: the first registered user becomes admin; after that, admins
+  create accounts (self-registration is off by default, toggleable in
+  server settings).
 - **Libraries**: each library maps to one folder on disk and has members.
 - **Roles** per library:
   - `viewer` — read papers, search, export, keep private reading state/notes.
@@ -67,10 +68,11 @@ A project carries:
 Suggestions arrive from two sources:
 
 - **Built-in discovery**: `POST /api/projects/{id}/refresh` searches arXiv
-  for the keywords (no API key needed). The web UI triggers this
+  and OpenAlex for the keywords (no API keys needed; OpenAlex covers
+  journals and conferences beyond preprints). The web UI triggers this
   automatically when a project is opened and its last refresh is stale, so
-  the inbox refills as you work. Additional built-in sources (OpenAlex,
-  Crossref alerts) follow the same insert path.
+  the inbox refills as you work. Additional built-in sources (Crossref
+  alerts) follow the same insert path.
 - **Agents**: any process holding a user token can post suggestions.
 
 Deduplication is by DOI / arXiv id against both existing suggestions and
@@ -115,6 +117,17 @@ thread; clicking a thread in the panel jumps to the passage. Tables:
 `annotations` (paper, author, page, rects, quote, color) and
 `annotation_comments` (threaded replies).
 
+While a reader is open, annotations sync live: the client polls every five
+seconds (only while the tab is visible), compares a fingerprint of ids,
+colors, and comment ids, and redraws only on change — reply drafts and
+scroll position are untouched. Polling over SSE/WebSockets is a deliberate
+minimalism choice at lab scale; the endpoint shape doesn't preclude a push
+channel later.
+
+Highlights also flow into the per-library notes export: each paper's
+section carries the user's quotes as blockquotes with page numbers,
+followed by the thread comments, next to their Markdown notes.
+
 ```
 GET/POST /api/papers/{id}/annotations
 POST /api/annotations/{id}/comments
@@ -122,8 +135,8 @@ DELETE /api/annotations/{id}
 DELETE /api/annotations/{id}/comments/{cid}
 ```
 
-Roadmap: private-until-shared toggle, Markdown export of highlights into
-the notes document, and annotation events in the team activity feed.
+Roadmap: private-until-shared toggle and annotation events in the team
+activity feed.
 
 ## Capture via the Zotero connector
 
@@ -274,11 +287,22 @@ folder scan ──► hash/dedup ──► local extract ──► enrichment �
 Current: recursive PDF scan, sha256 dedup, title/author from PDF metadata,
 DOI + arXiv id regex over the first pages, optional Crossref lookup by DOI
 (title/authors/year/venue/abstract); failures degrade gracefully to local
-extraction. Scan is synchronous.
+extraction. Scans and Zotero imports run as background jobs.
+
+**Fetch by identifier** (`POST /api/libraries/{id}/resolve`) is the reverse
+direction: paste a DOI, arXiv id, or a URL containing one; metadata comes
+from arXiv or Crossref, and the PDF is downloaded from a legal open-access
+source only — arXiv directly, otherwise Unpaywall's best OA location (the
+admin's contact email is sent along, as those services ask). Paywalled
+papers resolve their metadata but return a clear message pointing at the
+browser connector (which uses your institutional access in the browser) or
+direct upload. Publisher metadata APIs (Elsevier, IEEE, Springer — API-key
+based) are roadmap; ResearchGate has no public API and credential scraping
+violates its terms, so it is out of scope by design.
 
 Next: GROBID sidecar for robust header + reference extraction (references
 feed the citation graph), OCR fallback (ocrmypdf) for scanned papers,
-background job queue, watch-folder auto-import.
+watch-folder auto-import.
 
 ## API surface
 
@@ -300,6 +324,7 @@ GET  /api/libraries/{id}/collections         collections (Zotero import fills th
 GET  /api/libraries/{id}/tags                tags with counts
 GET  /api/libraries/{id}/stats               insights: years, venues, authors, reading
 POST /api/libraries/{id}/upload              editor: upload PDFs as new papers
+POST /api/libraries/{id}/resolve             editor: add by DOI/arXiv id (OA PDF fetch)
 GET  /api/libraries/{id}/graph               citation graph across the library
 POST /api/libraries/{id}/citations/refresh   editor: fetch references from S2
 POST /api/libraries/{id}/import/zotero       editor: import a Zotero data dir path
@@ -330,7 +355,7 @@ POST /api/projects/{id}/citations/refresh    fetch references from S2
 GET  /api/projects/{id}/suggestions?status_filter=
 POST /api/projects/{id}/suggestions          agents: propose papers (idempotent)
 POST /api/projects/{id}/suggestions/{sid}/status
-POST /api/projects/{id}/refresh              built-in arXiv discovery
+POST /api/projects/{id}/refresh              built-in arXiv + OpenAlex discovery
 ```
 
 ## Web UI
@@ -346,26 +371,29 @@ zoom, and reading-progress sync (resume on any device).
 
 **Done**: library core (auth, team libraries/roles, scan + Crossref
 enrichment, search, streaming, reading states, BibTeX), researcher workflow
-(triage filters, continue-reading, notes + review export, citekey copy,
-activity feed, tags, insights), projects (workspaces, arXiv inbox, agent
-brief/suggestions), responsive web UI with PDF reader, Zotero import (data
-directory or uploaded zip, with collections and tags), Zotero-connector
-capture relay, full-text search with snippets, citation graphs and per-paper
-connections, direct PDF upload with drag-and-drop, per-paper attachments.
+(triage filters, continue-reading, notes + review export with highlights,
+citekey copy, activity feed, tags, insights), projects (workspaces,
+arXiv + OpenAlex inbox, agent brief/suggestions), responsive web UI with
+PDF reader, group highlights & comment threads with live sync, Zotero
+import (data directory or uploaded zip, with collections and tags),
+Zotero-connector capture relay, add-by-identifier with open-access PDF
+fetch (arXiv/Unpaywall), full-text search with snippets, citation graphs
+and per-paper connections, direct PDF upload with drag-and-drop, per-paper
+attachments, background jobs, admin console (users, API keys, server
+settings, theming).
 
 **Next — capture & reading depth**
 Fileless (metadata-only) entries so connector captures without PDFs are
-kept; watch folders; highlight export into the notes document and annotation
-events in the activity feed; GROBID sidecar (feeding `paper_references` for
-offline citation graphs); OCR fallback for scanned PDFs feeding the FTS
-index.
+kept; watch folders; annotation events in the activity feed; GROBID sidecar
+(feeding `paper_references` for offline citation graphs); OCR fallback for
+scanned PDFs feeding the FTS index.
 
 **Then — research intelligence**
-More discovery sources (OpenAlex author/keyword alerts, Crossref); an MCP
-server exposing the project/agent endpoints; external cited-by counts on
-graph nodes; retraction watch and preprint→published detection; optional
-embeddings for semantic search and RAG chat over the corpus with page-level
-citations.
+More discovery sources (OpenAlex author alerts, Crossref) and publisher
+metadata via API keys (Elsevier, IEEE, Springer); an MCP server exposing
+the project/agent endpoints; external cited-by counts on graph nodes;
+retraction watch and preprint→published detection; optional embeddings for
+semantic search and RAG chat over the corpus with page-level citations.
 
 **Later — collaboration**
 Shared projects; reading groups with shared annotation threads;

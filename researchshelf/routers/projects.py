@@ -32,7 +32,7 @@ from ..schemas import (
     SuggestionOut,
     SuggestionStatusIn,
 )
-from ..server_settings import discovery_enabled
+from ..server_settings import discovery_enabled, get_setting
 
 router = APIRouter(prefix="/api/projects", tags=["projects"])
 
@@ -344,7 +344,9 @@ def refresh_project(
     project = _get_project(db, user, project_id)
     if not discovery_enabled(db):
         return SuggestionBatchResult(added=0, duplicates=0)
-    results = discovery.fetch_arxiv(_keywords(project))
+    keywords = _keywords(project)
+    email = get_setting(db, "contact_email")
+    results = discovery.fetch_arxiv(keywords) + discovery.fetch_openalex(keywords, email)
     outcome = _insert_suggestions(
         db, project, [SuggestionIn(**item) for item in results]
     )

@@ -45,6 +45,11 @@ const jobBanner = ref('')
 const showEdit = ref(false)
 const editForm = ref({})
 const editError = ref('')
+const showFetch = ref(false)
+const fetchQuery = ref('')
+const fetchBusy = ref(false)
+const fetchError = ref('')
+const fetchedPaper = ref(null)
 let jobTimer = null
 
 onBeforeUnmount(() => clearInterval(jobTimer))
@@ -238,6 +243,33 @@ async function fetchCitations() {
   }
 }
 
+function openFetch() {
+  fetchQuery.value = ''
+  fetchError.value = ''
+  fetchedPaper.value = null
+  showFetch.value = true
+}
+
+async function fetchPaper() {
+  fetchBusy.value = true
+  fetchError.value = ''
+  fetchedPaper.value = null
+  try {
+    fetchedPaper.value = await api(`/api/libraries/${props.id}/resolve`, {
+      method: 'POST',
+      body: { query: fetchQuery.value },
+    })
+    fetchQuery.value = ''
+    library.value = await api(`/api/libraries/${props.id}`)
+    graph.value = null
+    await Promise.all([loadPapers(), loadInsights()])
+  } catch (e) {
+    fetchError.value = e.message
+  } finally {
+    fetchBusy.value = false
+  }
+}
+
 async function importZotero() {
   importBusy.value = true
   importError.value = ''
@@ -310,6 +342,7 @@ function timeAgo(iso) {
         <button v-if="canEdit" class="btn" :disabled="scanning" @click="scan">
           {{ scanning ? 'Scanning…' : '⟳ Scan folder' }}
         </button>
+        <button v-if="canEdit" class="btn" @click="openFetch">＋ Fetch paper</button>
         <button v-if="canEdit" class="btn" @click="showImport = true">Import Zotero</button>
         <button class="btn" @click="downloadText(`/api/libraries/${id}/export.bib`, `${library.name}.bib`)">
           ↓ BibTeX
@@ -442,6 +475,31 @@ function timeAgo(iso) {
         </div>
         <p v-if="editError" class="error-text">{{ editError }}</p>
         <button class="btn btn-primary">Save</button>
+      </form>
+    </Modal>
+
+    <Modal v-if="showFetch" title="Fetch a paper" @close="showFetch = false">
+      <form class="import-form" @submit.prevent="fetchPaper">
+        <p class="muted small">
+          Paste a DOI, an arXiv id, or a link containing one. ResearchShelf
+          fetches the metadata and downloads the PDF from arXiv or the paper's
+          open-access location.
+        </p>
+        <div>
+          <label for="fetch-query">DOI, arXiv id, or link</label>
+          <input
+            id="fetch-query" v-model="fetchQuery" required class="mono"
+            placeholder="10.1038/nature14539 or arXiv:1706.03762"
+          />
+        </div>
+        <p v-if="fetchError" class="error-text">{{ fetchError }}</p>
+        <p v-if="fetchedPaper" class="small import-result">
+          Added <router-link :to="`/papers/${fetchedPaper.id}`">{{ fetchedPaper.title }}</router-link>.
+          Fetch another, or close this dialog.
+        </p>
+        <button class="btn btn-primary" :disabled="fetchBusy || fetchQuery.length < 3">
+          {{ fetchBusy ? 'Fetching…' : 'Fetch paper' }}
+        </button>
       </form>
     </Modal>
 

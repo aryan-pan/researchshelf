@@ -21,6 +21,8 @@ from ..deps import (
 )
 from ..ingest import ingest_pdf
 from ..models import (
+    Annotation,
+    AnnotationComment,
     Collection,
     CollectionPaper,
     Library,
@@ -34,6 +36,7 @@ from ..models import (
     Tag,
     User,
 )
+from ..resolver import ResolveError, resolve_and_add
 from ..scanner import scan_library
 from ..schemas import (
     ActivityEvent,
@@ -51,12 +54,13 @@ from ..schemas import (
     PaperListItem,
     PaperOut,
     ReadingBreakdown,
+    ResolveRequest,
     TagOut,
     UploadReport,
     YearCount,
     ZoteroImportRequest,
 )
-from ..server_settings import effective_settings
+from ..server_settings import effective_settings, get_setting
 from ..zotero import import_zotero
 
 router = APIRouter(prefix="/api/libraries", tags=["libraries"])
@@ -282,6 +286,29 @@ def upload_papers(
             report.added.append(PaperOut.model_validate(paper))
     db.commit()
     return report
+
+
+@router.post("/{library_id}/resolve", response_model=PaperOut, status_code=201)
+def resolve_paper(
+    library_id: int,
+    req: ResolveRequest,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+    settings: Settings = Depends(get_settings_dep),
+):
+    """Add a paper by DOI/arXiv id/URL: metadata from Crossref/arXiv, PDF
+    from legal open-access sources (arXiv, Unpaywall)."""
+    library = get_library_with_role(db, user, library_id, Role.editor)
+    try:
+        return resolve_and_add(
+            db,
+            library,
+            req.query,
+            effective_settings(db, settings),
+            get_setting(db, "contact_email"),
+        )
+    except ResolveError as exc:
+        raise HTTPException(exc.status_code, str(exc)) from exc
 
 
 @router.get("/{library_id}/collections", response_model=list[CollectionOut])
@@ -590,21 +617,51 @@ def export_notes(
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    """The requesting user's notes across the library, assembled into a single
-    literature-review Markdown document."""
+    """The requesting user's notes and highlights across the library,
+    assembled into a single literature-review Markdown document."""
     library = get_library_with_role(db, user, library_id, Role.viewer)
-    rows = db.execute(
-        select(Note, Paper)
-        .join(Paper, Note.paper_id == Paper.id)
-        .where(Paper.library_id == library.id, Note.user_id == user.id, Note.content_md != "")
+    notes = dict(
+        db.execute(
+            select(Note.paper_id, Note.content_md).where(
+                Note.user_id == user.id, Note.content_md != ""
+            )
+        ).all()
+    )
+    highlights: dict[int, list[Annotation]] = {}
+    for annotation in db.scalars(
+        select(Annotation)
+        .join(Paper, Annotation.paper_id == Paper.id)
+        .where(Paper.library_id == library.id, Annotation.user_id == user.id)
+        .order_by(Annotation.page, Annotation.id)
+    ):
+        highlights.setdefault(annotation.paper_id, []).append(annotation)
+
+    papers = db.scalars(
+        select(Paper)
+        .where(Paper.library_id == library.id)
         .order_by(Paper.year.desc().nulls_last(), Paper.title)
     ).all()
     sections = [f"# Notes — {library.name}\n"]
-    for note, paper in rows:
+    for paper in papers:
+        note_md = notes.get(paper.id, "").strip()
+        marks = highlights.get(paper.id, [])
+        if not note_md and not marks:
+            continue
         authors = ", ".join(paper.authors)
         heading = f"## {paper.title}" + (f" ({paper.year})" if paper.year else "")
         meta = " — ".join(part for part in (authors, paper.venue, paper.doi) if part)
-        sections.append(f"{heading}\n\n{meta}\n\n{note.content_md.strip()}\n")
+        sections.append(f"{heading}\n\n{meta}\n")
+        if note_md:
+            sections.append(f"{note_md}\n")
+        for mark in marks:
+            if mark.quote.strip():
+                sections.append(f"> {mark.quote.strip()} (p.{mark.page})\n")
+            for comment in db.scalars(
+                select(AnnotationComment)
+                .where(AnnotationComment.annotation_id == mark.id)
+                .order_by(AnnotationComment.created_at)
+            ):
+                sections.append(f"- **{comment.user.name}:** {comment.content}\n")
     return PlainTextResponse("\n".join(sections), media_type="text/markdown")
 
 
