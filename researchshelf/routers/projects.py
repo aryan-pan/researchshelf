@@ -382,7 +382,9 @@ def refresh_project_citations(
     user: User = Depends(get_current_user),
 ):
     project = _get_project(db, user, project_id)
-    return refresh_papers(db, _project_papers(db, project))
+    return refresh_papers(
+        db, _project_papers(db, project), grobid_url=get_setting(db, "grobid_url")
+    )
 
 
 @router.get("/{project_id}/brief", response_class=PlainTextResponse)

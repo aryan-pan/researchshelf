@@ -120,6 +120,35 @@ def test_capture_flow_saves_paper_with_metadata(relay_setup):
     )
 
 
+def test_capture_without_pdf_becomes_fileless_entry(relay_setup):
+    relay, server, headers, library_id = relay_setup
+    item = {
+        **ITEM,
+        "id": "item-2",
+        "title": "Abstract-Only Capture",
+        "DOI": "10.5555/abstract-only",
+        "attachments": [],  # the page offered no PDF
+    }
+    relay.post("/connector/saveItems", json={"items": [item], "sessionID": "s2"})
+    progress = relay.post("/connector/sessionProgress", json={"sessionID": "s2"}).json()
+    assert progress["done"] is True
+
+    papers = server.get(f"/api/libraries/{library_id}/papers", headers=headers).json()
+    assert len(papers) == 1
+    paper = papers[0]
+    assert paper["title"] == "Abstract-Only Capture"
+    assert paper["doi"] == "10.5555/abstract-only"
+    assert paper["file_path"] == ""
+    assert paper["tags"] == ["attention"]
+
+    # Polling again must not duplicate the entry.
+    relay.post("/connector/sessionProgress", json={"sessionID": "s2"})
+    assert (
+        len(server.get(f"/api/libraries/{library_id}/papers", headers=headers).json())
+        == 1
+    )
+
+
 def test_standalone_pdf_capture(relay_setup):
     relay, server, headers, library_id = relay_setup
     resp = relay.post(

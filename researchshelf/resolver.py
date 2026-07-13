@@ -1,9 +1,12 @@
 """Add papers by identifier: DOI, arXiv id, or a URL containing either.
 
-Metadata comes from Crossref/arXiv; the PDF comes from legal open-access
-sources only — arXiv directly, otherwise Unpaywall's best OA location.
-Paywalled papers resolve their metadata but report that no OA PDF exists
-(the browser connector covers capture where the user has entitlements).
+Metadata comes from Crossref/arXiv, falling back to any publisher APIs the
+admin has keyed (Elsevier, Springer, IEEE). The PDF comes from legal
+open-access sources only — arXiv directly, otherwise Unpaywall's best OA
+location. Paywalled papers resolve their metadata but report that no OA PDF
+exists; the caller may keep them as fileless entries and attach the PDF
+later (the browser connector covers capture where the user has
+entitlements).
 """
 
 import re
@@ -11,9 +14,10 @@ import re
 import httpx
 from sqlalchemy.orm import Session
 
+from . import publishers
 from .config import Settings
 from .discovery import ARXIV_API, parse_arxiv_atom
-from .ingest import ingest_pdf
+from .ingest import create_fileless, find_by_identifier, ingest_pdf
 from .metadata import crossref_work
 from .models import Library, Paper
 
@@ -109,35 +113,58 @@ def resolve_and_add(
     library: Library,
     query: str,
     settings: Settings,
-    contact_email: str,
+    server_conf: dict[str, str],
+    allow_fileless: bool = False,
 ) -> Paper:
     doi, arxiv_id = parse_identifier(query)
     if not doi and not arxiv_id:
         raise ResolveError("Enter a DOI, an arXiv id, or a link containing one.", 422)
+    if find_by_identifier(db, library.id, doi, arxiv_id):
+        raise ResolveError("This paper is already in the library.", 409)
 
     meta = None
     if arxiv_id:
         meta = _arxiv_metadata(arxiv_id, settings.crossref_timeout)
     if meta is None and doi:
         meta = _crossref_metadata(doi, settings.crossref_timeout)
+    from_publisher = False
+    if meta is None and doi:
+        meta = publishers.fetch_metadata(doi, server_conf, settings.crossref_timeout)
+        from_publisher = meta is not None
     if meta is None:
         raise ResolveError("No metadata found for that identifier.")
+    if doi and not from_publisher and not meta.get("abstract"):
+        publisher_meta = publishers.fetch_metadata(
+            doi, server_conf, settings.crossref_timeout
+        )
+        if publisher_meta and publisher_meta.get("abstract"):
+            meta["abstract"] = publisher_meta["abstract"]
 
     pdf_url = None
     if arxiv_id or meta.get("arxiv_id"):
         pdf_url = f"https://arxiv.org/pdf/{arxiv_id or meta['arxiv_id']}"
     elif doi:
+        contact_email = server_conf.get("contact_email", "")
         pdf_url = _unpaywall_pdf_url(doi, contact_email, settings.crossref_timeout)
-    if not pdf_url:
-        raise ResolveError(
-            "No open-access PDF found for this paper. If you have access "
-            "through your institution, capture it with the browser connector "
-            "or upload the PDF directly."
-        )
 
-    content = _download_pdf(pdf_url)
+    content = _download_pdf(pdf_url) if pdf_url else None
     if content is None:
-        raise ResolveError(f"Could not download a valid PDF from {pdf_url}.", 502)
+        if not allow_fileless:
+            if pdf_url:
+                raise ResolveError(f"Could not download a valid PDF from {pdf_url}.", 502)
+            raise ResolveError(
+                "No open-access PDF found for this paper. If you have access "
+                "through your institution, capture it with the browser "
+                "connector or upload the PDF directly — or add it without a "
+                "PDF and attach one later."
+            )
+        meta.update({"doi": doi or meta.get("doi"), "arxiv_id": arxiv_id or meta.get("arxiv_id")})
+        paper = create_fileless(db, library, meta, source="resolver")
+        if paper is None:
+            raise ResolveError("This paper is already in the library.", 409)
+        db.commit()
+        db.refresh(paper)
+        return paper
 
     title_slug = re.sub(r"[^\w\- ]", "", meta.get("title") or "paper")[:80].strip() or "paper"
     paper = ingest_pdf(db, library, content, f"{title_slug}.pdf", settings)

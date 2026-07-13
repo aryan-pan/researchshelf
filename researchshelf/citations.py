@@ -1,18 +1,21 @@
 """Reference fetching and citation graph resolution.
 
 References come from the Semantic Scholar Graph API (keyed by DOI or arXiv
-id, no API key required) or are supplied directly via the API (agents, or a
-future GROBID pass). Edges are computed by matching stored reference
+id, no API key required), from a GROBID sidecar parsing the PDFs themselves
+(offline, and covers papers S2 doesn't know), or are supplied directly via
+the API by agents. Edges are computed by matching stored reference
 identifiers against papers in scope.
 """
 
 import logging
 import time
+from pathlib import Path
 
 import httpx
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from . import grobid
 from .models import Paper, PaperReference, ReadingState
 
 logger = logging.getLogger(__name__)
@@ -83,9 +86,12 @@ def replace_references(
     return added
 
 
-def refresh_papers(db: Session, papers: list[Paper], pause: float = 0.15) -> dict:
-    """Fetch references for papers that have identifiers but no stored
-    references yet. Individual failures are counted, not fatal."""
+def refresh_papers(
+    db: Session, papers: list[Paper], pause: float = 0.15, grobid_url: str = ""
+) -> dict:
+    """Fetch references for papers with none stored yet: Semantic Scholar
+    for papers with an identifier, then GROBID (when configured) parses the
+    PDF itself. Individual failures are counted, not fatal."""
     updated = added_total = failed = 0
     existing = set(
         db.scalars(
@@ -95,16 +101,27 @@ def refresh_papers(db: Session, papers: list[Paper], pause: float = 0.15) -> dic
         ).all()
     )
     for paper in papers:
-        if paper.id in existing or not (paper.doi or paper.arxiv_id):
+        if paper.id in existing:
             continue
-        references = fetch_references_s2(paper.doi, paper.arxiv_id)
-        if references is None:
+        references, source, attempted = None, "", False
+        if paper.doi or paper.arxiv_id:
+            attempted = True
+            references = fetch_references_s2(paper.doi, paper.arxiv_id)
+            source = "semanticscholar"
+            if pause:
+                time.sleep(pause)
+        if not references and grobid_url and paper.file_path:
+            pdf = Path(paper.library.folder_path) / paper.file_path
+            if pdf.is_file():
+                attempted = True
+                grobid_refs = grobid.extract_references(pdf, grobid_url)
+                if grobid_refs:
+                    references, source = grobid_refs, "grobid"
+        if references:
+            added_total += replace_references(db, paper, references, source=source)
+            updated += 1
+        elif attempted:
             failed += 1
-            continue
-        added_total += replace_references(db, paper, references, source="semanticscholar")
-        updated += 1
-        if pause:
-            time.sleep(pause)
     db.commit()
     return {"papers_updated": updated, "references_added": added_total, "failed": failed}
 

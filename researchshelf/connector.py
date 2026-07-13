@@ -9,8 +9,9 @@ over its normal REST API. Run it on the machine where the browser runs:
     researchshelf-connector --server http://your-server:8340 \
         --token <bearer token> --library <library id>
 
-Captures without a PDF attachment are skipped (papers need a file); snapshot
-HTML is acknowledged but not stored.
+Captures without a PDF attachment become metadata-only entries (attach the
+PDF later from the paper page); snapshot HTML is acknowledged but not
+stored.
 """
 
 import argparse
@@ -160,6 +161,22 @@ def build_app(
     async def session_progress(request: Request) -> JSONResponse:
         body = await request.json()
         state = session(body.get("sessionID", ""))
+        # Items that declare no PDF attachment (abstract-only pages,
+        # paywalled captures) become metadata-only entries rather than
+        # being dropped. Items expecting a PDF are left for saveAttachment
+        # — sessionProgress is polled while attachments are still in
+        # flight, so guessing earlier would create duplicates.
+        done = state.setdefault("fileless_done", set())
+        for key, item in state["items"].items():
+            if key in state["papers"] or key in done or _expects_pdf(item):
+                continue
+            done.add(key)
+            paper_id = await _create_fileless(client, library_id, item)
+            if paper_id is not None:
+                state["papers"][key] = paper_id
+                tags = _item_tags(item) + state["tags"]
+                if tags:
+                    await _put_tags(client, paper_id, tags)
         items = [
             {
                 "id": key,
@@ -209,6 +226,49 @@ async def _upload_pdf(
     resp.raise_for_status()
     report = resp.json()
     return report["added"][0] if report["added"] else None
+
+
+def _expects_pdf(item: dict) -> bool:
+    return any(
+        "pdf" in (att.get("mimeType") or "").lower()
+        for att in item.get("attachments", [])
+    )
+
+
+async def _create_fileless(
+    client: httpx.AsyncClient, library_id: int, item: dict
+) -> int | None:
+    """Create a metadata-only entry from a translator item. Returns the
+    paper id, or None (duplicate or failure)."""
+    if not item.get("title"):
+        return None
+    authors = [
+        " ".join(p for p in (c.get("firstName"), c.get("lastName")) if p)
+        for c in item.get("creators", [])
+    ]
+    year_match = YEAR_RE.search(item.get("date") or "")
+    arxiv_match = ARXIV_URL_RE.search(item.get("url") or "")
+    try:
+        resp = await client.post(
+            f"/api/libraries/{library_id}/papers",
+            json={
+                "title": item["title"],
+                "authors": [a for a in authors if a],
+                "year": int(year_match.group()) if year_match else None,
+                "venue": item.get("publicationTitle")
+                or item.get("proceedingsTitle")
+                or item.get("conferenceName"),
+                "doi": item.get("DOI") or None,
+                "arxiv_id": arxiv_match.group(1) if arxiv_match else None,
+                "abstract": item.get("abstractNote") or None,
+            },
+        )
+        if resp.status_code == 409:
+            return None
+        resp.raise_for_status()
+        return resp.json()["id"]
+    except Exception:
+        return None
 
 
 def _item_tags(item: dict) -> list[str]:

@@ -236,7 +236,7 @@ class ContinueReadingItem(BaseModel):
 
 
 class ActivityEvent(BaseModel):
-    type: str  # "added" | "reading" | "read"
+    type: str  # "added" | "reading" | "read" | "highlighted" | "commented"
     paper_id: int
     paper_title: str
     user_name: str | None = None
@@ -272,10 +272,28 @@ class ServerSettingsModel(BaseModel):
     crossref_enabled: str = ""
     discovery_enabled: str = "1"
     contact_email: str = ""
+    grobid_url: str = ""
+    elsevier_api_key: str = ""
+    springer_api_key: str = ""
+    ieee_api_key: str = ""
 
 
 class ResolveRequest(BaseModel):
     query: str = Field(min_length=3)
+    allow_fileless: bool = False  # keep the entry even when no OA PDF exists
+
+
+class PaperCreate(BaseModel):
+    """A metadata-only entry — no PDF yet; attach one later."""
+
+    title: str = Field(min_length=1)
+    authors: list[str] = []
+    year: int | None = None
+    venue: str | None = None
+    doi: str | None = None
+    arxiv_id: str | None = None
+    abstract: str | None = None
+    tags: list[str] = []
 
 
 class ServerInfo(BaseModel):

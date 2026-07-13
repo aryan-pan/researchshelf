@@ -138,3 +138,27 @@ def test_non_members_cannot_see_annotations(
         headers=auth(outsider),
     )
     assert resp.status_code == 404
+
+
+def test_annotations_appear_in_activity_feed(
+    client: TestClient, admin_token: str, library_dir: Path
+):
+    paper = seed_paper(client, admin_token, library_dir)
+    annotation = client.post(
+        f"/api/papers/{paper['id']}/annotations",
+        json={"page": 1, "rects": [[0, 0, 1, 0.1]], "quote": "key passage"},
+        headers=auth(admin_token),
+    ).json()
+    client.post(
+        f"/api/annotations/{annotation['id']}/comments",
+        json={"content": "worth discussing"},
+        headers=auth(admin_token),
+    )
+    events = client.get(
+        f"/api/libraries/{paper['library_id']}/activity", headers=auth(admin_token)
+    ).json()
+    kinds = {e["type"] for e in events}
+    assert {"added", "highlighted", "commented"} <= kinds
+    highlight = next(e for e in events if e["type"] == "highlighted")
+    assert highlight["user_name"] == "Admin"
+    assert highlight["paper_title"] == "Shared Paper"

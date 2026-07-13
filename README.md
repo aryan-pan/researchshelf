@@ -28,9 +28,11 @@ primitive — not an add-on.
 - **Upload PDFs from the browser** (button or drag-and-drop) — they land in
   the library folder and run through the same metadata pipeline as a scan
 - **Fetch by identifier**: paste a DOI, arXiv id, or link and ResearchShelf
-  pulls the metadata (arXiv/Crossref) and downloads the PDF from arXiv or the
-  paper's open-access location (via Unpaywall). Paywalled papers get a clear
-  pointer to the connector or direct upload instead
+  pulls the metadata (arXiv/Crossref, with optional Elsevier/Springer/IEEE
+  API-key fallbacks) and downloads the PDF from arXiv or the paper's
+  open-access location (via Unpaywall). Paywalled papers can be kept as
+  **metadata-only entries** — cite them, tag them, note them — and the PDF
+  attached later with one click
 - **Attachments on entries**, Zotero-style: supplements, slides, data, code
   archives — any file type, per paper
 - **Zotero import**: point it at your Zotero data directory, or upload a zip
@@ -44,9 +46,12 @@ primitive — not an add-on.
   your reading progress at a glance
 - Search plus triage-first filters (Inbox / Reading / Read)
 - **Citation graph** of the whole library: references fetched from Semantic
-  Scholar (or supplied by agents), edges resolved by DOI/arXiv match, nodes
-  colored by your reading status and sized by in-library citations
-- Team activity feed: papers added, who started or finished what
+  Scholar, extracted from the PDFs themselves by an optional **GROBID**
+  sidecar (offline, covers papers S2 doesn't know), or supplied by agents;
+  edges resolved by DOI/arXiv match, nodes colored by your reading status
+  and sized by in-library citations
+- Team activity feed: papers added, who started or finished what, and new
+  highlights and comments
 
 ![Library with insights, tags, and full-text search](docs/screenshots/library-insights.png)
 
@@ -147,6 +152,10 @@ cd web && npm run dev
   (Crossref, arXiv, OpenAlex) on or off, and set a contact email — sent with
   OpenAlex/Unpaywall requests to get your server into their faster
   "polite" pools
+- **Integrations**: point at a GROBID instance for offline reference
+  extraction (`docker compose --profile grobid up`), and add publisher API
+  keys (Elsevier, Springer Nature, IEEE Xplore) as metadata fallbacks for
+  fetch-by-DOI
 - **Transparency**: server info (data directory, database size, contents)
   and a live history of background jobs, right in settings
 
@@ -165,16 +174,18 @@ researchshelf-connector --server http://your-server:8340 \
 Click the Zotero button on a publisher or arXiv page: the PDF plus the
 translator's clean metadata (title, authors, venue, DOI, tags) land in your
 library. Quit Zotero itself first — both listen on the same port. Captures
-without a PDF are currently skipped.
+without a PDF become metadata-only entries you can attach the file to later.
 
 **A note on publisher access.** ResearchShelf only downloads PDFs from
 legal open-access sources (arXiv and Unpaywall's indexed OA locations).
 For paywalled papers your institutional access already covers, the
 connector is the supported route: your browser is logged in, the publisher
 serves you the PDF, and the connector files it — no credentials ever touch
-the server. Publisher APIs (Elsevier, IEEE, Springer) offer metadata via
-API keys and are on the roadmap; ResearchGate has no public API, and
-account-credential scraping is against its terms, so it isn't supported.
+the server. Publisher APIs (Elsevier, IEEE, Springer) are supported as
+metadata/abstract sources via API keys in server settings — they never
+serve subscription PDFs, by the publishers' design. ResearchGate has no
+public API, and account-credential scraping is against its terms, so it
+isn't supported.
 
 ## Letting an agent work a project
 
