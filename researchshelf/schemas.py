@@ -271,6 +271,11 @@ class ServerSettingsModel(BaseModel):
     registration_open: str = "0"
     crossref_enabled: str = ""
     discovery_enabled: str = "1"
+    contact_email: str = ""
+
+
+class ResolveRequest(BaseModel):
+    query: str = Field(min_length=3)
 
 
 class ServerInfo(BaseModel):

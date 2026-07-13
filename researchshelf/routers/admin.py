@@ -42,7 +42,7 @@ def put_server_settings(
     db: Session = Depends(get_db),
     _admin: User = Depends(require_admin),
 ):
-    return server_settings.update_settings(db, req.model_dump())
+    return server_settings.update_settings(db, req.model_dump(exclude_unset=True))
 
 
 @router.get("/server-info", response_model=ServerInfo)

@@ -1,6 +1,6 @@
 [project]
 name = "researchshelf"
-version = "0.3.0"
+version = "0.4.0"
 description = "Self-hosted, server-first library for research papers — shared team libraries, scanning, enrichment, and BibTeX export."
 requires-python = ">=3.11"
 dependencies = [

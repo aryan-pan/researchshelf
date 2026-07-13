@@ -13,7 +13,8 @@ DEFAULTS = {
     "server_name": "",  # empty → "ResearchShelf"
     "registration_open": "0",  # "1" → anyone can self-register (as non-admin)
     "crossref_enabled": "",  # ""/unset → follow env; "0"/"1" override
-    "discovery_enabled": "1",  # arXiv project-inbox discovery
+    "discovery_enabled": "1",  # arXiv/OpenAlex project-inbox discovery
+    "contact_email": "",  # sent to Unpaywall/OpenAlex polite pools
 }
 
 

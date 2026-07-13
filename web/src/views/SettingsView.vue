@@ -201,8 +201,19 @@ async function resetPassword(user) {
             type="checkbox" :checked="serverSettings.discovery_enabled !== '0'"
             @change="serverSettings.discovery_enabled = $event.target.checked ? '1' : '0'"
           />
-          Project inbox discovery (external calls to arXiv when projects refresh)
+          Project inbox discovery (external calls to arXiv and OpenAlex when projects refresh)
         </label>
+        <div>
+          <label for="srv-email">Contact email</label>
+          <input
+            id="srv-email" v-model="serverSettings.contact_email" type="email"
+            placeholder="you@lab.edu"
+          />
+          <p class="muted small hint">
+            Sent with OpenAlex and Unpaywall requests, as those services ask.
+            Gets your server into their faster "polite" pools; never shown to users.
+          </p>
+        </div>
         <button class="btn btn-primary server-save">
           {{ serverSaved ? 'Saved ✓' : 'Save server settings' }}
         </button>
