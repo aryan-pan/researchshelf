@@ -171,6 +171,10 @@ researchshelf-connector --server http://your-server:8340 \
   --token $TOKEN --library 1
 ```
 
+`--token` takes a ResearchShelf API key (create one in Settings → API
+keys); the browser extension itself needs no configuration — it finds the
+relay on your machine automatically.
+
 Click the Zotero button on a publisher or arXiv page: the PDF plus the
 translator's clean metadata (title, authors, venue, DOI, tags) land in your
 library. Quit Zotero itself first — both listen on the same port. Captures
