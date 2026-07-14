@@ -31,6 +31,9 @@ const connectorCommand = computed(
 const briefCurl = computed(
   () => `curl -s ${origin}/api/projects/1/brief -H "authorization: Bearer ${tokenForSnippets.value}"`
 )
+const mcpCommand = computed(
+  () => `claude mcp add researchshelf -- researchshelf-mcp --server ${origin} --token ${tokenForSnippets.value}`
+)
 
 onMounted(async () => {
   const [health, keyList] = await Promise.all([api('/api/health'), api('/api/keys')])
@@ -311,6 +314,17 @@ async function resetPassword(user) {
         Create an API key above, then use it in these — the snippets fill it
         in automatically while the fresh key is visible.
       </p>
+      <label>Connect Claude (MCP — search, project briefs, suggestions, notes as native tools)</label>
+      <div class="token-row">
+        <code class="mono snippet-code">{{ mcpCommand }}</code>
+        <button class="btn" @click="copy(mcpCommand, 'mcp')">
+          {{ copied === 'mcp' ? 'Copied ✓' : 'Copy' }}
+        </button>
+      </div>
+      <p class="muted small hint">
+        Needs <span class="mono">pip install "researchshelf[mcp]"</span> on the machine where
+        Claude runs; works with any MCP-capable tool, not just Claude.
+      </p>
       <label>Capture from the browser (Zotero connector relay, run where your browser is)</label>
       <div class="token-row">
         <code class="mono snippet-code">{{ connectorCommand }}</code>
@@ -318,7 +332,7 @@ async function resetPassword(user) {
           {{ copied === 'conn' ? 'Copied ✓' : 'Copy' }}
         </button>
       </div>
-      <label>Give an LLM a project's context (papers, notes, and how to suggest back)</label>
+      <label>Give an LLM a project's context without MCP (plain REST)</label>
       <div class="token-row">
         <code class="mono snippet-code">{{ briefCurl }}</code>
         <button class="btn" @click="copy(briefCurl, 'brief')">

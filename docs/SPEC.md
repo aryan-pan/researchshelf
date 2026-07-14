@@ -96,11 +96,20 @@ tool-using LLM:
 4. the researcher triages them in the project inbox.
 
 Agents can also supply reference lists (`PUT /api/papers/{id}/references`),
-which feed the citation graphs — the same ingestion path a future GROBID
-pass will use.
+which feed the citation graphs — the same ingestion path the GROBID pass
+uses.
 
-An MCP server wrapping these endpoints is on the roadmap; the REST contract
-is deliberately simple enough to use without one.
+`researchshelf-mcp` (the `mcp` extra) wraps this contract as an **MCP
+server** — a thin stdio client over the REST API, the same shape as the
+connector relay: it runs where the agent runs, authenticates with an API
+key, and touches no database. Tools: `list_libraries`, `search_papers`
+(metadata + full text with snippets), `get_paper`,
+`get_paper_references`/`set_paper_references`, `read_note`/`write_note`,
+`list_projects`, `get_project_brief`, `suggest_papers`,
+`add_paper_by_identifier`, and `create_paper_entry`. API error messages
+(like the resolver's no-OA-PDF guidance) are surfaced as tool errors, since
+agents act on the text they see. The REST contract stays simple enough to
+use without it.
 
 ## Shared highlights & comments
 
@@ -136,8 +145,8 @@ DELETE /api/annotations/{id}
 DELETE /api/annotations/{id}/comments/{cid}
 ```
 
-Roadmap: private-until-shared toggle and annotation events in the team
-activity feed.
+Highlights and comments also surface in the team activity feed. Roadmap:
+private-until-shared toggle.
 
 ## Capture via the Zotero connector
 
@@ -399,18 +408,18 @@ fallbacks (Elsevier/Springer/IEEE), fileless entries with attach-PDF-later,
 GROBID reference extraction, full-text search with snippets, citation
 graphs and per-paper connections, direct PDF upload with drag-and-drop,
 per-paper attachments, background jobs, admin console (users, API keys,
-server settings, integrations, theming).
+server settings, integrations, theming), MCP server for agents
+(`researchshelf-mcp`).
 
 **Next — capture & reading depth**
 Watch folders; OCR fallback for scanned PDFs feeding the FTS index;
 citation refresh as a background job for large libraries.
 
 **Then — research intelligence**
-More discovery sources (OpenAlex author alerts, Crossref); an MCP server
-exposing the project/agent endpoints; external cited-by counts on graph
-nodes; retraction watch and preprint→published detection; optional
-embeddings for semantic search and RAG chat over the corpus with
-page-level citations.
+More discovery sources (OpenAlex author alerts, Crossref); external
+cited-by counts on graph nodes; retraction watch and preprint→published
+detection; optional embeddings for semantic search and RAG chat over the
+corpus with page-level citations.
 
 **Later — collaboration**
 Shared projects; reading groups with shared annotation threads;

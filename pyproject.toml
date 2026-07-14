@@ -1,6 +1,6 @@
 [project]
 name = "researchshelf"
-version = "0.5.0"
+version = "0.6.0"
 description = "Self-hosted, server-first library for research papers — shared team libraries, scanning, enrichment, and BibTeX export."
 requires-python = ">=3.11"
 dependencies = [
@@ -14,13 +14,18 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+mcp = [
+    "mcp>=1.2",
+]
 dev = [
     "pytest>=8.0",
+    "mcp>=1.2",
 ]
 
 [project.scripts]
 researchshelf = "researchshelf.main:run"
 researchshelf-connector = "researchshelf.connector:run"
+researchshelf-mcp = "researchshelf.mcp_server:run"
 
 [build-system]
 requires = ["hatchling"]

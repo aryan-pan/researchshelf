@@ -189,7 +189,24 @@ isn't supported.
 
 ## Letting an agent work a project
 
-Any LLM tool that can make HTTP calls can run a literature-scouting loop:
+The **MCP server** turns your library into native tools for Claude (or any
+MCP-capable agent): searching papers (including full text), reading project
+briefs, posting suggestions into project inboxes, adding papers by DOI, and
+reading/writing your notes. Install it where the agent runs and point it at
+your server with an API key from Settings:
+
+```sh
+pip install "researchshelf[mcp]"
+claude mcp add researchshelf -- researchshelf-mcp \
+  --server http://your-server:8340 --token $API_KEY
+```
+
+Then ask Claude things like *"read project 1's brief and suggest five recent
+papers it's missing"* — suggestions land in the project inbox for you to
+accept or dismiss, deduplicated by DOI/arXiv id. Every action is scoped to
+what the API key's user can already see and do.
+
+Prefer plain HTTP? The same loop works with two curl calls:
 
 ```sh
 TOKEN=...   # from POST /api/auth/login
