@@ -226,22 +226,34 @@ async function resetPassword(user) {
           <p class="muted small hint">
             Optional reference-extraction sidecar: “Fetch citations” parses
             reference lists straight out of the PDFs — offline, and covering
-            papers Semantic Scholar doesn't know. Run it with
-            <span class="mono">docker compose --profile grobid up</span>.
+            papers Semantic Scholar doesn't know. Run
+            <a href="https://github.com/kermitt2/grobid" target="_blank" rel="noopener">GROBID</a>
+            with <span class="mono">docker compose --profile grobid up</span>.
           </p>
         </div>
         <div>
           <label>Publisher metadata API keys</label>
           <div class="key-grid">
-            <input v-model="serverSettings.elsevier_api_key" class="mono" placeholder="Elsevier API key" aria-label="Elsevier API key" />
-            <input v-model="serverSettings.springer_api_key" class="mono" placeholder="Springer Nature API key" aria-label="Springer API key" />
-            <input v-model="serverSettings.ieee_api_key" class="mono" placeholder="IEEE Xplore API key" aria-label="IEEE API key" />
+            <div class="key-row">
+              <input v-model="serverSettings.elsevier_api_key" class="mono" placeholder="Elsevier API key" aria-label="Elsevier API key" />
+              <a class="small key-link" href="https://dev.elsevier.com/" target="_blank" rel="noopener">Get a key ↗</a>
+            </div>
+            <div class="key-row">
+              <input v-model="serverSettings.springer_api_key" class="mono" placeholder="Springer Nature API key" aria-label="Springer API key" />
+              <a class="small key-link" href="https://dev.springernature.com/" target="_blank" rel="noopener">Get a key ↗</a>
+            </div>
+            <div class="key-row">
+              <input v-model="serverSettings.ieee_api_key" class="mono" placeholder="IEEE Xplore API key" aria-label="IEEE API key" />
+              <a class="small key-link" href="https://developer.ieee.org/" target="_blank" rel="noopener">Get a key ↗</a>
+            </div>
           </div>
           <p class="muted small hint">
             Optional metadata/abstract fallbacks for “Fetch paper” when
-            Crossref comes up short. Publisher APIs never serve subscription
-            PDFs — for those, use the browser connector with your
-            institutional access.
+            Crossref comes up short — free registrations on each publisher's
+            developer portal. Publisher APIs never serve subscription PDFs —
+            for those, use the browser connector with your institutional
+            access. Not to be confused with the API keys below, which are
+            ResearchShelf's own keys for connecting agents to this server.
           </p>
         </div>
         <button class="btn btn-primary server-save">
@@ -332,6 +344,15 @@ async function resetPassword(user) {
           {{ copied === 'conn' ? 'Copied ✓' : 'Copy' }}
         </button>
       </div>
+      <p class="muted small hint">
+        The API key goes in this command (<span class="mono">--token</span>) —
+        there is nothing to enter in the
+        <a href="https://www.zotero.org/download/connectors" target="_blank" rel="noopener">Zotero extension</a>
+        itself; it finds the relay on your machine automatically. Quit the
+        Zotero desktop app first (both use port 23119), set
+        <span class="mono">--library</span> to the target library's id, then
+        click the Zotero button on any paper page.
+      </p>
       <label>Give an LLM a project's context without MCP (plain REST)</label>
       <div class="token-row">
         <code class="mono snippet-code">{{ briefCurl }}</code>
@@ -431,6 +452,8 @@ async function resetPassword(user) {
 
 .server-form { display: flex; flex-direction: column; gap: 12px; margin-bottom: 16px; }
 .key-grid { display: flex; flex-direction: column; gap: 8px; }
+.key-row { display: flex; align-items: center; gap: 10px; }
+.key-link { flex: none; white-space: nowrap; }
 .toggle-row {
   display: flex;
   align-items: flex-start;
