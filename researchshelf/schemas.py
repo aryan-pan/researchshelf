@@ -1,4 +1,5 @@
 from datetime import datetime
+from typing import Literal
 
 from pydantic import BaseModel, EmailStr, Field
 
@@ -32,7 +33,25 @@ class UserOut(BaseModel):
 
 class LibraryCreate(BaseModel):
     name: str = Field(min_length=1)
-    folder_path: str = Field(min_length=1)
+    folder_path: str | None = None
+    create_folder: bool = False
+
+
+class LibraryPatch(BaseModel):
+    name: str | None = None
+    folder_path: str | None = None
+    create_folder: bool = False
+
+
+class JobOut(BaseModel):
+    id: str
+    kind: str
+    library_id: int
+    status: str
+    report: dict | None = None
+    error: str | None = None
+    started_at: str
+    finished_at: str | None = None
 
 
 class MemberOut(BaseModel):
@@ -217,7 +236,7 @@ class ContinueReadingItem(BaseModel):
 
 
 class ActivityEvent(BaseModel):
-    type: str  # "added" | "reading" | "read"
+    type: str  # "added" | "reading" | "read" | "highlighted" | "commented"
     paper_id: int
     paper_title: str
     user_name: str | None = None
@@ -236,6 +255,77 @@ class NoteOut(NoteIn):
 
 class AuthStatus(BaseModel):
     setup_required: bool
+    server_name: str = "ResearchShelf"
+    registration_open: bool = False
+
+
+class Prefs(BaseModel):
+    theme: Literal["auto", "light", "dark"] = "auto"
+    accent: Literal["indigo", "teal", "crimson", "forest", "violet"] = "indigo"
+    density: Literal["comfortable", "compact"] = "comfortable"
+    default_library_view: Literal["list", "graph"] = "list"
+
+
+class ServerSettingsModel(BaseModel):
+    server_name: str = ""
+    registration_open: str = "0"
+    crossref_enabled: str = ""
+    discovery_enabled: str = "1"
+    contact_email: str = ""
+    grobid_url: str = ""
+    elsevier_api_key: str = ""
+    springer_api_key: str = ""
+    ieee_api_key: str = ""
+
+
+class ResolveRequest(BaseModel):
+    query: str = Field(min_length=3)
+    allow_fileless: bool = False  # keep the entry even when no OA PDF exists
+
+
+class PaperCreate(BaseModel):
+    """A metadata-only entry — no PDF yet; attach one later."""
+
+    title: str = Field(min_length=1)
+    authors: list[str] = []
+    year: int | None = None
+    venue: str | None = None
+    doi: str | None = None
+    arxiv_id: str | None = None
+    abstract: str | None = None
+    tags: list[str] = []
+
+
+class ServerInfo(BaseModel):
+    version: str
+    data_dir: str
+    database_bytes: int
+    users: int
+    libraries: int
+    papers: int
+    annotations: int
+    platform: str
+
+
+class UserPatch(BaseModel):
+    is_admin: bool | None = None
+    password: str | None = Field(default=None, min_length=8)
+
+
+class ApiKeyCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=100)
+
+
+class ApiKeyOut(BaseModel):
+    id: int
+    name: str
+    created_at: datetime
+
+    model_config = {"from_attributes": True}
+
+
+class ApiKeyCreated(ApiKeyOut):
+    token: str
 
 
 class ReferenceIn(BaseModel):

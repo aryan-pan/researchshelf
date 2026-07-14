@@ -6,7 +6,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from .config import Settings
-from .models import ROLE_ORDER, AuthToken, Library, LibraryMember, Role, User
+from .models import ROLE_ORDER, ApiKey, AuthToken, Library, LibraryMember, Role, User
 from .security import hash_token
 
 bearer = HTTPBearer(auto_error=False)
@@ -30,8 +30,13 @@ def get_current_user(
 ) -> User:
     if credentials is None:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Not authenticated")
-    token = db.get(AuthToken, hash_token(credentials.credentials))
+    token_hash = hash_token(credentials.credentials)
+    token = db.get(AuthToken, token_hash)
     if token is None:
+        # API keys (agents/integrations) are long-lived and never expire.
+        api_key = db.scalar(select(ApiKey).where(ApiKey.token_hash == token_hash))
+        if api_key is not None:
+            return api_key.user
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid token")
     expires = token.expires_at
     if expires.tzinfo is None:

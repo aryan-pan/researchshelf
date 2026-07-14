@@ -1,10 +1,12 @@
-"""Shared ingestion for PDFs that arrive as uploaded bytes."""
+"""Shared ingestion for PDFs that arrive as uploaded bytes, and for
+metadata-only (fileless) entries that may get their PDF attached later."""
 
 import hashlib
 import re
+import uuid
 from pathlib import Path
 
-from sqlalchemy import select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from . import fts
@@ -56,6 +58,72 @@ def set_paper_tags(db: Session, paper: Paper, names: list[str]) -> None:
             db.add(tag)
             db.flush()
         db.add(PaperTag(paper_id=paper.id, tag_id=tag.id))
+
+
+def find_by_identifier(
+    db: Session, library_id: int, doi: str | None, arxiv_id: str | None
+) -> Paper | None:
+    conditions = []
+    if doi:
+        conditions.append(func.lower(Paper.doi) == doi.lower())
+    if arxiv_id:
+        conditions.append(Paper.arxiv_id == arxiv_id)
+    if not conditions:
+        return None
+    return db.scalar(
+        select(Paper).where(Paper.library_id == library_id, or_(*conditions))
+    )
+
+
+def create_fileless(
+    db: Session, library: Library, meta: dict, source: str
+) -> Paper | None:
+    """Create a metadata-only entry (no PDF yet — attach one later). Returns
+    None when a paper with the same DOI/arXiv id already exists."""
+    if find_by_identifier(db, library.id, meta.get("doi"), meta.get("arxiv_id")):
+        return None
+    paper = Paper(
+        library_id=library.id,
+        title=meta.get("title") or "Untitled",
+        year=meta.get("year"),
+        venue=meta.get("venue"),
+        doi=meta.get("doi"),
+        arxiv_id=meta.get("arxiv_id"),
+        abstract=meta.get("abstract"),
+        file_path="",
+        file_sha256=f"fileless:{uuid.uuid4().hex}",  # placeholder, satisfies dedup key
+        file_size=0,
+        metadata_source=source,
+    )
+    paper.authors = meta.get("authors") or []
+    db.add(paper)
+    db.flush()
+    return paper
+
+
+def attach_pdf(
+    db: Session, paper: Paper, content: bytes, filename: str | None
+) -> Paper | None:
+    """Give a fileless entry its PDF. Returns None when the same content is
+    already a paper in the library."""
+    file_hash = sha256_bytes(content)
+    exists = db.scalar(
+        select(Paper.id).where(
+            Paper.library_id == paper.library_id, Paper.file_sha256 == file_hash
+        )
+    )
+    if exists:
+        return None
+    library_root = Path(paper.library.folder_path).resolve()
+    dest_root = library_root / UPLOADS_DIR
+    dest_root.mkdir(parents=True, exist_ok=True)
+    dest = unique_destination(dest_root, safe_filename(filename))
+    dest.write_bytes(content)
+    paper.file_path = dest.relative_to(library_root).as_posix()
+    paper.file_sha256 = file_hash
+    paper.file_size = dest.stat().st_size
+    fts.index_pdf(db, paper.id, dest)
+    return paper
 
 
 def ingest_pdf(

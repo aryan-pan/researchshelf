@@ -339,10 +339,8 @@ async function addPaper(paper) {
   font-size: 12px;
 }
 .chip.active .count { background: transparent; }
-.chip .count.highlight { background: var(--accent); color: #fff; }
-@media (prefers-color-scheme: dark) {
-  .count.highlight { color: #101223; }
-}
+.chip .count.highlight { background: var(--accent); color: var(--on-accent); }
+
 
 .toolbar-line { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 14px; }
 .inbox-search { max-width: 280px; }

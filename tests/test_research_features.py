@@ -1,8 +1,7 @@
 from pathlib import Path
 
+from conftest import auth, make_text_pdf, scan
 from fastapi.testclient import TestClient
-
-from conftest import auth, make_text_pdf
 from test_api import create_library
 from test_citations import seed_with_ids
 from test_workflow import seed_library
@@ -23,7 +22,7 @@ def test_fulltext_search_with_snippet(
         "This paper studies convex optimization and proximal operators.",
     )
     library_id = create_library(client, admin_token, library_dir)
-    client.post(f"/api/libraries/{library_id}/scan", headers=auth(admin_token))
+    scan(client, admin_token, library_id)
 
     # "SRAM" appears only in the PDF body, never in metadata.
     hits = client.get(
@@ -147,7 +146,7 @@ def test_paper_links(client: TestClient, admin_token: str, library_dir: Path):
 def test_library_stats(client: TestClient, admin_token: str, library_dir: Path):
     papers = seed_library(client, admin_token, library_dir, ["Alpha", "Beta", "Gamma"])
     library_id = papers[0]["library_id"]
-    for paper, year, venue in zip(papers, (2020, 2020, 2022), ("NeurIPS", "NeurIPS", "ICLR")):
+    for paper, year, venue in zip(papers, (2020, 2020, 2022), ("NeurIPS", "NeurIPS", "ICLR"), strict=True):
         client.patch(
             f"/api/papers/{paper['id']}",
             json={"year": year, "venue": venue},

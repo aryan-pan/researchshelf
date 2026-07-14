@@ -30,6 +30,7 @@ let observer = null
 let baseAspect = 1.4
 const rendered = new Map()
 let saveTimer = null
+let syncTimer = null
 let lastSavedPage = 0
 let readingStatus = 'reading'
 
@@ -63,6 +64,7 @@ onMounted(async () => {
       lastSavedPage = startPage
     }
     document.addEventListener('pointerup', onPointerUp)
+    syncTimer = setInterval(syncAnnotations, 5000)
   } catch (e) {
     error.value = e.message || 'Could not load PDF'
   }
@@ -72,6 +74,7 @@ onBeforeUnmount(() => {
   observer?.disconnect()
   document.removeEventListener('pointerup', onPointerUp)
   clearTimeout(saveTimer)
+  clearInterval(syncTimer)
   if (currentPage.value !== lastSavedPage) saveProgress()
   pdf?.destroy()
 })
@@ -184,6 +187,29 @@ function redrawAllHighlights() {
     const layer = holder.querySelector('.hl-layer')
     if (layer) drawHighlights(Number(holder.dataset.page), layer)
   })
+}
+
+/* ---------- live sync: teammates' highlights and replies appear as they
+   happen. Reply drafts live in replyText keyed by id, so swapping the
+   annotation list never loses what someone is typing. ---------- */
+
+function annotationsFingerprint(list) {
+  return list
+    .map((a) => `${a.id}:${a.color}:${a.comments.map((c) => c.id).join(',')}`)
+    .sort()
+    .join('|')
+}
+
+async function syncAnnotations() {
+  if (document.visibilityState !== 'visible') return
+  try {
+    const fresh = await api(`/api/papers/${props.id}/annotations`)
+    if (annotationsFingerprint(fresh) === annotationsFingerprint(annotations.value)) return
+    annotations.value = fresh
+    redrawAllHighlights()
+  } catch {
+    /* transient network failure — next tick retries */
+  }
 }
 
 /* ---------- selection → highlight ---------- */

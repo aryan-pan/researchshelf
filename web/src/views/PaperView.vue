@@ -21,6 +21,9 @@ const attachmentError = ref('')
 const tags = ref([])
 const newTag = ref('')
 const links = ref(null)
+const pdfInput = ref(null)
+const pdfBusy = ref(false)
+const pdfError = ref('')
 
 let noteTimer = null
 let savedNote = ''
@@ -74,6 +77,22 @@ async function removeTag(name) {
     method: 'PUT',
     body: { tags: tags.value.filter((t) => t !== name) },
   })
+}
+
+async function attachPdf(file) {
+  if (!file) return
+  pdfBusy.value = true
+  pdfError.value = ''
+  try {
+    const form = new FormData()
+    form.append('file', file)
+    paper.value = await apiForm(`/api/papers/${props.id}/file`, form)
+  } catch (e) {
+    pdfError.value = e.message
+  } finally {
+    pdfBusy.value = false
+    if (pdfInput.value) pdfInput.value.value = ''
+  }
 }
 
 async function addAttachments(fileList) {
@@ -210,9 +229,19 @@ async function saveEdit() {
     </form>
 
     <div class="action-bar">
-      <router-link :to="`/papers/${id}/read`" class="btn btn-primary">
+      <router-link v-if="paper.file_path" :to="`/papers/${id}/read`" class="btn btn-primary">
         ▸ {{ readingState.page > 0 ? `Continue on page ${readingState.page}` : 'Read PDF' }}
       </router-link>
+      <template v-else>
+        <button v-if="canEdit" class="btn btn-primary" :disabled="pdfBusy" @click="pdfInput?.click()">
+          {{ pdfBusy ? 'Uploading…' : '⤒ Attach PDF' }}
+        </button>
+        <input
+          ref="pdfInput" type="file" accept=".pdf,application/pdf" class="hidden-input"
+          @change="attachPdf($event.target.files[0])"
+        />
+        <span class="badge">no PDF yet</span>
+      </template>
       <div class="chips" role="tablist" aria-label="Reading status">
         <button
           v-for="s in statuses" :key="s.value" class="chip"
@@ -222,6 +251,7 @@ async function saveEdit() {
       </div>
       <button v-if="canEdit && !editing" class="btn btn-ghost" @click="startEdit">Edit details</button>
     </div>
+    <p v-if="pdfError" class="error-text small pdf-error">{{ pdfError }}</p>
 
     <div class="tags-line">
       <span v-for="t in tags" :key="t" class="badge accent tag-badge">
@@ -343,6 +373,7 @@ async function saveEdit() {
   gap: 12px;
   margin: 18px 0 22px;
 }
+.pdf-error { margin: -14px 0 16px; }
 .chips { display: flex; gap: 8px; }
 
 .tags-line {

@@ -5,16 +5,23 @@ import { api, loadCurrentUser, setToken } from '../api.js'
 
 const router = useRouter()
 const setupRequired = ref(false)
+const registrationOpen = ref(false)
+const serverName = ref('ResearchShelf')
+const registering = ref(false)
 const email = ref('')
 const name = ref('')
 const password = ref('')
 const error = ref('')
 const busy = ref(false)
 
+const needsName = () => setupRequired.value || registering.value
+
 onMounted(async () => {
   try {
     const status = await api('/api/auth/status')
     setupRequired.value = status.setup_required
+    registrationOpen.value = status.registration_open
+    serverName.value = status.server_name
   } catch {}
 })
 
@@ -22,7 +29,7 @@ async function submit() {
   error.value = ''
   busy.value = true
   try {
-    if (setupRequired.value) {
+    if (needsName()) {
       await api('/api/auth/register', {
         method: 'POST',
         body: { email: email.value, name: name.value, password: password.value },
@@ -46,12 +53,15 @@ async function submit() {
 <template>
   <div class="login-page">
     <form class="card login-card" @submit.prevent="submit">
-      <h1 class="display brand-line"><span class="brand-mark">Re</span>searchShelf</h1>
+      <h1 class="display brand-line">
+        <span class="brand-mark">{{ serverName.slice(0, 2) }}</span>{{ serverName.slice(2) }}
+      </h1>
       <p class="muted small tagline">
-        {{ setupRequired ? 'Welcome! Create the admin account to set up this server.' : 'Your papers, on your server.' }}
+        {{ setupRequired ? 'Welcome! Create the admin account to set up this server.'
+           : registering ? 'Create your account.' : 'Your papers, on your server.' }}
       </p>
 
-      <div v-if="setupRequired" class="field">
+      <div v-if="needsName()" class="field">
         <label for="name">Your name</label>
         <input id="name" v-model="name" required autocomplete="name" />
       </div>
@@ -63,14 +73,20 @@ async function submit() {
         <label for="password">Password</label>
         <input
           id="password" v-model="password" type="password" required
-          :autocomplete="setupRequired ? 'new-password' : 'current-password'"
-          :minlength="setupRequired ? 8 : undefined"
+          :autocomplete="needsName() ? 'new-password' : 'current-password'"
+          :minlength="needsName() ? 8 : undefined"
         />
       </div>
 
       <p v-if="error" class="error-text">{{ error }}</p>
       <button class="btn btn-primary submit" :disabled="busy">
-        {{ setupRequired ? 'Create account' : 'Sign in' }}
+        {{ needsName() ? 'Create account' : 'Sign in' }}
+      </button>
+      <button
+        v-if="registrationOpen && !setupRequired" type="button"
+        class="btn btn-ghost small" @click="registering = !registering; error = ''"
+      >
+        {{ registering ? 'Back to sign in' : 'New here? Create an account' }}
       </button>
     </form>
   </div>
@@ -96,14 +112,12 @@ async function submit() {
 .brand-mark {
   display: inline-block;
   background: var(--accent);
-  color: #fff;
+  color: var(--on-accent);
   border-radius: 8px;
   padding: 1px 7px 3px;
   margin-right: 2px;
 }
-@media (prefers-color-scheme: dark) {
-  .brand-mark { color: #101223; }
-}
+
 .tagline { text-align: center; margin-top: -8px; }
 .submit { margin-top: 6px; }
 </style>

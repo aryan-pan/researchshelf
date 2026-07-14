@@ -58,21 +58,28 @@ def extract_local(pdf_path: Path) -> ExtractedMetadata:
     return meta
 
 
+def crossref_work(doi: str, timeout: float) -> dict | None:
+    """Fetch a Crossref work record; None on any failure."""
+    try:
+        resp = httpx.get(
+            f"https://api.crossref.org/works/{doi}",
+            timeout=timeout,
+            headers={"User-Agent": "researchshelf (https://github.com/aryan-pan/researchshelf)"},
+        )
+        resp.raise_for_status()
+        return resp.json()["message"]
+    except Exception as exc:
+        logger.info("crossref lookup failed for %s: %s", doi, exc)
+        return None
+
+
 def enrich_from_crossref(meta: ExtractedMetadata, settings: Settings) -> ExtractedMetadata:
     """Fill in title/authors/year/venue from Crossref when we found a DOI.
     Failures are non-fatal — the scan keeps whatever we extracted locally."""
     if not settings.crossref_enabled or not meta.doi:
         return meta
-    try:
-        resp = httpx.get(
-            f"https://api.crossref.org/works/{meta.doi}",
-            timeout=settings.crossref_timeout,
-            headers={"User-Agent": "researchshelf/0.1 (https://github.com/aryan-pan/researchshelf)"},
-        )
-        resp.raise_for_status()
-        work = resp.json()["message"]
-    except Exception as exc:
-        logger.info("crossref lookup failed for %s: %s", meta.doi, exc)
+    work = crossref_work(meta.doi, settings.crossref_timeout)
+    if work is None:
         return meta
 
     titles = work.get("title") or []

@@ -1,13 +1,21 @@
 <script setup>
-import { computed, onMounted } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
-import { currentUser, loadCurrentUser, logout, token } from './api.js'
+import { api, currentUser, loadCurrentUser, logout, token } from './api.js'
+import { loadPrefs } from './prefs.js'
 
 const route = useRoute()
 const bare = computed(() => route.meta.bare)
+const serverName = ref('ResearchShelf')
 
-onMounted(() => {
-  if (token.value) loadCurrentUser()
+onMounted(async () => {
+  if (token.value) {
+    loadCurrentUser()
+    loadPrefs()
+  }
+  try {
+    serverName.value = (await api('/api/auth/status')).server_name
+  } catch {}
 })
 </script>
 
@@ -18,10 +26,11 @@ onMounted(() => {
   <div v-else class="shell">
     <header class="topbar">
       <router-link to="/" class="brand display">
-        <span class="brand-mark">Re</span>searchShelf
+        <span class="brand-mark">{{ serverName.slice(0, 2) }}</span>{{ serverName.slice(2) }}
       </router-link>
       <div class="topbar-right" v-if="currentUser">
         <span class="muted small user-name">{{ currentUser.name }}</span>
+        <router-link to="/settings" class="btn btn-ghost btn-icon" title="Settings" aria-label="Settings">⚙</router-link>
         <button class="btn btn-ghost" @click="logout" title="Sign out">Sign out</button>
       </div>
     </header>
@@ -64,14 +73,12 @@ onMounted(() => {
 .brand-mark {
   display: inline-block;
   background: var(--accent);
-  color: #fff;
+  color: var(--on-accent);
   border-radius: 7px;
   padding: 1px 6px 2px;
   margin-right: 2px;
 }
-@media (prefers-color-scheme: dark) {
-  .brand-mark { color: #101223; }
-}
+
 
 .topbar-right { display: flex; align-items: center; gap: 8px; }
 @media (max-width: 520px) {

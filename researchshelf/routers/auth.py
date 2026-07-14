@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from .. import server_settings
 from ..config import Settings
 from ..deps import get_current_user, get_db, get_settings_dep, require_admin
 from ..models import AuthToken, User
@@ -30,19 +31,26 @@ def _create_user(db: Session, req: RegisterRequest, is_admin: bool) -> User:
 
 @router.get("/auth/status", response_model=AuthStatus)
 def auth_status(db: Session = Depends(get_db)):
-    return AuthStatus(setup_required=not db.scalar(select(func.count(User.id))))
+    return AuthStatus(
+        setup_required=not db.scalar(select(func.count(User.id))),
+        server_name=server_settings.server_name(db),
+        registration_open=server_settings.registration_open(db),
+    )
 
 
 @router.post("/auth/register", response_model=UserOut, status_code=201)
 def register(req: RegisterRequest, db: Session = Depends(get_db)):
-    """Bootstrap only: the first user becomes admin. After that, accounts
-    are created by an admin via POST /api/users."""
-    if db.scalar(select(func.count(User.id))):
-        raise HTTPException(
-            status.HTTP_403_FORBIDDEN,
-            "Registration is closed; ask an admin to create your account",
-        )
-    return _create_user(db, req, is_admin=True)
+    """The first user becomes admin. After that, self-registration works only
+    while an admin has opened it in server settings; otherwise accounts are
+    created by an admin via POST /api/users."""
+    if not db.scalar(select(func.count(User.id))):
+        return _create_user(db, req, is_admin=True)
+    if server_settings.registration_open(db):
+        return _create_user(db, req, is_admin=False)
+    raise HTTPException(
+        status.HTTP_403_FORBIDDEN,
+        "Registration is closed; ask an admin to create your account",
+    )
 
 
 @router.post("/users", response_model=UserOut, status_code=201)
