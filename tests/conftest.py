@@ -6,8 +6,19 @@ import pytest
 from fastapi.testclient import TestClient
 from pypdf import PdfReader, PdfWriter
 
+from researchshelf import citations, discovery
 from researchshelf.config import Settings
 from researchshelf.main import create_app
+
+
+@pytest.fixture(autouse=True)
+def no_external_lookups(monkeypatch):
+    """Tests must never reach arXiv/OpenAlex/Semantic Scholar — CI runners
+    have open egress and real results would leak into refresh counts.
+    Individual tests monkeypatch these again with canned data."""
+    monkeypatch.setattr(discovery, "fetch_arxiv", lambda *a, **kw: [])
+    monkeypatch.setattr(discovery, "fetch_openalex", lambda *a, **kw: [])
+    monkeypatch.setattr(citations, "fetch_references_s2", lambda *a, **kw: None)
 
 
 def make_text_pdf(path: Path, title: str, body: str) -> None:
@@ -96,3 +107,24 @@ def admin_token(client: TestClient) -> str:
 
 def auth(token: str) -> dict:
     return {"Authorization": f"Bearer {token}"}
+
+
+def wait_job(client: TestClient, token: str, job: dict, timeout: float = 30.0) -> dict:
+    """Poll a background job until it finishes; return its report."""
+    import time
+
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        current = client.get(f"/api/jobs/{job['id']}", headers=auth(token)).json()
+        if current["status"] == "done":
+            return current["report"]
+        if current["status"] == "failed":
+            raise AssertionError(f"job failed: {current['error']}")
+        time.sleep(0.05)
+    raise TimeoutError(f"job {job['id']} did not finish")
+
+
+def scan(client: TestClient, token: str, library_id: int) -> dict:
+    resp = client.post(f"/api/libraries/{library_id}/scan", headers=auth(token))
+    assert resp.status_code == 202, resp.text
+    return wait_job(client, token, resp.json())

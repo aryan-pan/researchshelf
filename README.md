@@ -17,12 +17,22 @@ primitive — not an add-on.
 ## Features
 
 **Library**
-- Team libraries mapped to folders on disk, with `viewer`/`editor`/`owner`
-  roles per member; the filesystem stays the source of truth
+- Team libraries with `viewer`/`editor`/`owner` roles per member; the
+  filesystem stays the source of truth. Folders are managed for you inside
+  the data directory, or point at any folder on the server (with a
+  create-it-if-missing prompt); both editable later
+- Scans and imports run as **background jobs** — navigate away, come back,
+  the progress banner picks up where it was
 - Folder scanning: sha256 dedup, title/author from PDF metadata, DOI + arXiv
   id detection, optional Crossref enrichment
 - **Upload PDFs from the browser** (button or drag-and-drop) — they land in
   the library folder and run through the same metadata pipeline as a scan
+- **Fetch by identifier**: paste a DOI, arXiv id, or link and ResearchShelf
+  pulls the metadata (arXiv/Crossref, with optional Elsevier/Springer/IEEE
+  API-key fallbacks) and downloads the PDF from arXiv or the paper's
+  open-access location (via Unpaywall). Paywalled papers can be kept as
+  **metadata-only entries** — cite them, tag them, note them — and the PDF
+  attached later with one click
 - **Attachments on entries**, Zotero-style: supplements, slides, data, code
   archives — any file type, per paper
 - **Zotero import**: point it at your Zotero data directory, or upload a zip
@@ -36,9 +46,12 @@ primitive — not an add-on.
   your reading progress at a glance
 - Search plus triage-first filters (Inbox / Reading / Read)
 - **Citation graph** of the whole library: references fetched from Semantic
-  Scholar (or supplied by agents), edges resolved by DOI/arXiv match, nodes
-  colored by your reading status and sized by in-library citations
-- Team activity feed: papers added, who started or finished what
+  Scholar, extracted from the PDFs themselves by an optional **GROBID**
+  sidecar (offline, covers papers S2 doesn't know), or supplied by agents;
+  edges resolved by DOI/arXiv match, nodes colored by your reading status
+  and sized by in-library citations
+- Team activity feed: papers added, who started or finished what, and new
+  highlights and comments
 
 ![Library with insights, tags, and full-text search](docs/screenshots/library-insights.png)
 
@@ -48,9 +61,11 @@ primitive — not an add-on.
 - **Group highlights & comments, Google-Docs style**: select text to
   highlight it (four colors) or start a comment thread; everyone in the
   library sees them, replies in-line, and clicks a thread to jump to the
-  passage
+  passage. Threads update **live** while the reader is open — a teammate's
+  highlight or reply appears within seconds, no reload
 - Per-paper private Markdown notes that export as one literature-review
-  document per library
+  document per library — your highlights (with page numbers and thread
+  comments) are woven in next to each paper's notes
 - **Connections panel** on every paper: what it cites and what cites it,
   within your library
 - One-click `\cite{key}` and BibTeX copy per paper; always-current
@@ -59,9 +74,10 @@ primitive — not an add-on.
 **Projects — workspaces with a discovery inbox**
 - A project holds a written brief, keywords, and papers pulled from any of
   your libraries
-- Its inbox fills with newly published arXiv matches for the keywords
-  (refreshed automatically when you open the project) — accept or dismiss
-  like email
+- Its inbox fills with newly published matches for the keywords from **two
+  sources — arXiv and OpenAlex** (which covers journals and conferences
+  beyond preprints), refreshed automatically when you open the project —
+  accept or dismiss like email
 - A per-project **citation graph** shows how the collected papers relate to
   each other
 - Agent-ready: `GET /api/projects/{id}/brief` renders the whole project as
@@ -123,6 +139,26 @@ cd web && npm install && npm run build
 cd web && npm run dev
 ```
 
+**Administration & customization** — all from the UI at `/settings`
+- The first account is the root admin; manage users (create, promote,
+  password reset) without touching the server
+- **API keys** for agents and integrations: named, shown once, revocable,
+  with ready-to-copy snippets for the Zotero connector relay and LLM agent
+  access
+- **Make it yours**: theme (auto/light/dark), five accent colors, compact
+  density, default library view — saved to your account, applied everywhere
+- **Server settings**: rename the server (full rebrand of header and
+  sign-in), open or close self-registration, toggle external calls
+  (Crossref, arXiv, OpenAlex) on or off, and set a contact email — sent with
+  OpenAlex/Unpaywall requests to get your server into their faster
+  "polite" pools
+- **Integrations**: point at a GROBID instance for offline reference
+  extraction (`docker compose --profile grobid up`), and add publisher API
+  keys (Elsevier, Springer Nature, IEEE Xplore) as metadata fallbacks for
+  fetch-by-DOI
+- **Transparency**: server info (data directory, database size, contents)
+  and a live history of background jobs, right in settings
+
 ## Capturing papers with the Zotero browser extension
 
 The official [Zotero Connector](https://www.zotero.org/download/connectors)
@@ -138,11 +174,39 @@ researchshelf-connector --server http://your-server:8340 \
 Click the Zotero button on a publisher or arXiv page: the PDF plus the
 translator's clean metadata (title, authors, venue, DOI, tags) land in your
 library. Quit Zotero itself first — both listen on the same port. Captures
-without a PDF are currently skipped.
+without a PDF become metadata-only entries you can attach the file to later.
+
+**A note on publisher access.** ResearchShelf only downloads PDFs from
+legal open-access sources (arXiv and Unpaywall's indexed OA locations).
+For paywalled papers your institutional access already covers, the
+connector is the supported route: your browser is logged in, the publisher
+serves you the PDF, and the connector files it — no credentials ever touch
+the server. Publisher APIs (Elsevier, IEEE, Springer) are supported as
+metadata/abstract sources via API keys in server settings — they never
+serve subscription PDFs, by the publishers' design. ResearchGate has no
+public API, and account-credential scraping is against its terms, so it
+isn't supported.
 
 ## Letting an agent work a project
 
-Any LLM tool that can make HTTP calls can run a literature-scouting loop:
+The **MCP server** turns your library into native tools for Claude (or any
+MCP-capable agent): searching papers (including full text), reading project
+briefs, posting suggestions into project inboxes, adding papers by DOI, and
+reading/writing your notes. Install it where the agent runs and point it at
+your server with an API key from Settings:
+
+```sh
+pip install "researchshelf[mcp]"
+claude mcp add researchshelf -- researchshelf-mcp \
+  --server http://your-server:8340 --token $API_KEY
+```
+
+Then ask Claude things like *"read project 1's brief and suggest five recent
+papers it's missing"* — suggestions land in the project inbox for you to
+accept or dismiss, deduplicated by DOI/arXiv id. Every action is scoped to
+what the API key's user can already see and do.
+
+Prefer plain HTTP? The same loop works with two curl calls:
 
 ```sh
 TOKEN=...   # from POST /api/auth/login

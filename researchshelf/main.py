@@ -3,13 +3,14 @@ from pathlib import Path
 from fastapi import FastAPI
 from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, event
 from sqlalchemy.orm import sessionmaker
 
 from . import __version__, fts
 from .config import Settings, get_settings
+from .jobs import JobManager
 from .models import Base
-from .routers import annotations, auth, libraries, me, papers, projects
+from .routers import admin, annotations, auth, libraries, me, papers, projects
 
 STATIC_DIR = (Path(__file__).parent / "static").resolve()
 
@@ -27,12 +28,25 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     settings.data_dir.mkdir(parents=True, exist_ok=True)
 
     engine = create_engine(settings.database_url, connect_args={"check_same_thread": False})
+
+    @event.listens_for(engine, "connect")
+    def _sqlite_pragmas(dbapi_conn, _record):
+        # WAL lets reads proceed while a long import writes; busy_timeout
+        # makes concurrent writers wait instead of failing with
+        # "database is locked".
+        cursor = dbapi_conn.cursor()
+        cursor.execute("PRAGMA journal_mode=WAL")
+        cursor.execute("PRAGMA busy_timeout=10000")
+        cursor.execute("PRAGMA synchronous=NORMAL")
+        cursor.close()
+
     Base.metadata.create_all(engine)
     fts.ensure_fts(engine)
 
     app = FastAPI(title="ResearchShelf", version=__version__)
     app.state.settings = settings
     app.state.sessionmaker = sessionmaker(bind=engine, expire_on_commit=False)
+    app.state.jobs = JobManager(app.state.sessionmaker)
 
     app.include_router(auth.router)
     app.include_router(libraries.router)
@@ -41,6 +55,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(papers.attachments_router)
     app.include_router(annotations.paper_router)
     app.include_router(annotations.router)
+    app.include_router(admin.router)
     app.include_router(projects.router)
 
     @app.get("/api/health", tags=["meta"])

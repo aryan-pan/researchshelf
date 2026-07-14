@@ -1,14 +1,17 @@
+import re
 import shutil
 import tempfile
 import zipfile
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
+from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile, status
 from fastapi.responses import PlainTextResponse
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
+from .. import fts
 from ..bibtex import library_to_bibtex
+from ..citations import build_graph, refresh_papers
 from ..config import Settings
 from ..deps import (
     get_current_user,
@@ -16,42 +19,49 @@ from ..deps import (
     get_library_with_role,
     get_settings_dep,
 )
+from ..ingest import create_fileless, ingest_pdf, set_paper_tags
 from ..models import (
+    Annotation,
+    AnnotationComment,
+    Collection,
+    CollectionPaper,
     Library,
     LibraryMember,
     Note,
     Paper,
+    PaperTag,
     ReadingState,
     ReadingStatus,
     Role,
+    Tag,
     User,
 )
-from .. import fts
-from ..citations import build_graph, refresh_papers
-from ..ingest import ingest_pdf
-from ..models import Collection, CollectionPaper, PaperTag, Tag
+from ..resolver import ResolveError, resolve_and_add
 from ..scanner import scan_library
 from ..schemas import (
     ActivityEvent,
     CitationRefreshReport,
     CollectionOut,
     GraphOut,
+    JobOut,
     LibraryCreate,
     LibraryDetailOut,
     LibraryOut,
+    LibraryPatch,
     LibraryStats,
     MemberUpsert,
     NameCount,
+    PaperCreate,
     PaperListItem,
     PaperOut,
     ReadingBreakdown,
-    ScanReport,
+    ResolveRequest,
     TagOut,
-    YearCount,
     UploadReport,
-    ZoteroImportReport,
+    YearCount,
     ZoteroImportRequest,
 )
+from ..server_settings import all_settings, effective_settings, get_setting
 from ..zotero import import_zotero
 
 router = APIRouter(prefix="/api/libraries", tags=["libraries"])
@@ -94,13 +104,54 @@ def list_libraries(db: Session = Depends(get_db), user: User = Depends(get_curre
     ]
 
 
+FOLDER_MISSING = "FOLDER_MISSING: "
+
+
+def _resolve_folder(
+    settings: Settings, name: str, folder_path: str | None, create_folder: bool
+) -> str:
+    """Normalize the library folder. No path given → a managed folder under
+    the server's data directory. A missing path → 422 the UI turns into a
+    'create it?' prompt, unless create_folder is set."""
+    if not folder_path or not folder_path.strip():
+        slug = re.sub(r"[^\w\- ]", "", name).strip().replace(" ", "-").lower() or "library"
+        base = (settings.data_dir / "libraries").resolve()
+        folder = base / slug
+        counter = 2
+        while folder.exists():
+            folder = base / f"{slug}-{counter}"
+            counter += 1
+        folder.mkdir(parents=True)
+        return str(folder)
+
+    folder = Path(folder_path).expanduser()
+    try:
+        folder = folder.resolve()
+        if folder.exists():
+            if not folder.is_dir():
+                raise HTTPException(
+                    422, f"{folder} is not a directory"
+                )
+        elif create_folder:
+            folder.mkdir(parents=True)
+        else:
+            raise HTTPException(
+                422, f"{FOLDER_MISSING}{folder}"
+            )
+    except OSError as exc:
+        raise HTTPException(422, f"Cannot use {folder}: {exc}") from exc
+    return str(folder)
+
+
 @router.post("", response_model=LibraryOut, status_code=201)
 def create_library(
     req: LibraryCreate,
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
+    settings: Settings = Depends(get_settings_dep),
 ):
-    library = Library(name=req.name, folder_path=req.folder_path, created_by=user.id)
+    folder = _resolve_folder(settings, req.name, req.folder_path, req.create_folder)
+    library = Library(name=req.name, folder_path=folder, created_by=user.id)
     library.members.append(LibraryMember(user_id=user.id, role=Role.owner))
     db.add(library)
     db.commit()
@@ -110,6 +161,32 @@ def create_library(
         name=library.name,
         folder_path=library.folder_path,
         my_role=Role.owner,
+    )
+
+
+@router.patch("/{library_id}", response_model=LibraryOut)
+def patch_library(
+    library_id: int,
+    req: LibraryPatch,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+    settings: Settings = Depends(get_settings_dep),
+):
+    library = get_library_with_role(db, user, library_id, Role.owner)
+    if req.name is not None and req.name.strip():
+        library.name = req.name.strip()
+    if req.folder_path is not None and req.folder_path.strip():
+        library.folder_path = _resolve_folder(
+            settings, library.name, req.folder_path, req.create_folder
+        )
+    db.commit()
+    db.refresh(library)
+    return LibraryOut(
+        id=library.id,
+        name=library.name,
+        folder_path=library.folder_path,
+        paper_count=_paper_count(db, library.id),
+        my_role=_my_role(db, user, library.id),
     )
 
 
@@ -154,18 +231,34 @@ def upsert_member(
     db.commit()
 
 
-@router.post("/{library_id}/scan", response_model=ScanReport)
+@router.post("/{library_id}/scan", response_model=JobOut, status_code=202)
 def scan(
     library_id: int,
+    request: Request,
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
     settings: Settings = Depends(get_settings_dep),
 ):
+    """Start a folder scan as a background job; poll GET /api/jobs/{id}."""
     library = get_library_with_role(db, user, library_id, Role.editor)
-    try:
-        return scan_library(db, library, settings)
-    except FileNotFoundError as exc:
-        raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc))
+    library_id = library.id
+
+    def work(job_db: Session) -> dict:
+        job_library = job_db.get(Library, library_id)
+        return scan_library(job_db, job_library, effective_settings(job_db, settings))
+
+    return request.app.state.jobs.start("scan", library_id, work)
+
+
+@router.get("/{library_id}/jobs", response_model=list[JobOut])
+def library_jobs(
+    library_id: int,
+    request: Request,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    library = get_library_with_role(db, user, library_id, Role.viewer)
+    return request.app.state.jobs.for_library(library.id)
 
 
 @router.post("/{library_id}/upload", response_model=UploadReport)
@@ -179,6 +272,7 @@ def upload_papers(
     """Upload PDFs directly: each file is stored in the library's uploads
     folder and indexed through the same pipeline as a scan."""
     library = get_library_with_role(db, user, library_id, Role.editor)
+    settings = effective_settings(db, settings)
     report = UploadReport()
     for upload in files:
         name = upload.filename or "upload.pdf"
@@ -193,6 +287,53 @@ def upload_papers(
             report.added.append(PaperOut.model_validate(paper))
     db.commit()
     return report
+
+
+@router.post("/{library_id}/resolve", response_model=PaperOut, status_code=201)
+def resolve_paper(
+    library_id: int,
+    req: ResolveRequest,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+    settings: Settings = Depends(get_settings_dep),
+):
+    """Add a paper by DOI/arXiv id/URL: metadata from Crossref/arXiv (and
+    any keyed publisher APIs), PDF from legal open-access sources (arXiv,
+    Unpaywall). With allow_fileless, paywalled papers are kept as
+    metadata-only entries."""
+    library = get_library_with_role(db, user, library_id, Role.editor)
+    try:
+        return resolve_and_add(
+            db,
+            library,
+            req.query,
+            effective_settings(db, settings),
+            all_settings(db),
+            allow_fileless=req.allow_fileless,
+        )
+    except ResolveError as exc:
+        raise HTTPException(exc.status_code, str(exc)) from exc
+
+
+@router.post("/{library_id}/papers", response_model=PaperOut, status_code=201)
+def create_paper(
+    library_id: int,
+    req: PaperCreate,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """Create a metadata-only entry (no PDF yet). Used by the connector for
+    captures without a file and open to agents; attach the PDF later via
+    POST /api/papers/{id}/file."""
+    library = get_library_with_role(db, user, library_id, Role.editor)
+    paper = create_fileless(db, library, req.model_dump(), source="manual")
+    if paper is None:
+        raise HTTPException(409, "A paper with this DOI/arXiv id is already in the library.")
+    if req.tags:
+        set_paper_tags(db, paper, req.tags)
+    db.commit()
+    db.refresh(paper)
+    return paper
 
 
 @router.get("/{library_id}/collections", response_model=list[CollectionOut])
@@ -222,64 +363,88 @@ def list_collections(
     ]
 
 
-@router.post("/{library_id}/import/zotero", response_model=ZoteroImportReport)
+@router.post("/{library_id}/import/zotero", response_model=JobOut, status_code=202)
 def zotero_import(
     library_id: int,
     req: ZoteroImportRequest,
+    request: Request,
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    """Import a Zotero library from its data directory on the server
-    (the folder containing zotero.sqlite and storage/). Items with PDF
-    attachments become papers; their child notes become the importing
-    user's notes; collections are preserved."""
+    """Import a Zotero library from its data directory on the server (the
+    folder containing zotero.sqlite and storage/), as a background job.
+    Items with PDF attachments become papers; their child notes become the
+    importing user's notes; collections and tags are preserved."""
     library = get_library_with_role(db, user, library_id, Role.editor)
-    try:
-        return import_zotero(db, library, Path(req.zotero_dir), user.id)
-    except FileNotFoundError as exc:
-        raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc))
+    zotero_dir = Path(req.zotero_dir).expanduser()
+    if not (zotero_dir / "zotero.sqlite").is_file():
+        raise HTTPException(
+            status.HTTP_400_BAD_REQUEST, f"no zotero.sqlite in {zotero_dir}"
+        )
+    library_id, user_id = library.id, user.id
+
+    def work(job_db: Session) -> dict:
+        job_library = job_db.get(Library, library_id)
+        return import_zotero(job_db, job_library, zotero_dir, user_id)
+
+    return request.app.state.jobs.start("zotero-import", library_id, work)
 
 
-@router.post("/{library_id}/import/zotero-archive", response_model=ZoteroImportReport)
+@router.post(
+    "/{library_id}/import/zotero-archive", response_model=JobOut, status_code=202
+)
 def zotero_import_archive(
     library_id: int,
+    request: Request,
     archive: UploadFile = File(...),
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    """Import from an uploaded zip of the Zotero data directory — for when
-    the Zotero folder isn't on the server's filesystem."""
+    """Import from an uploaded zip of the Zotero data directory (background
+    job) — for when the Zotero folder isn't on the server's filesystem."""
     library = get_library_with_role(db, user, library_id, Role.editor)
-    with tempfile.TemporaryDirectory() as tmp:
-        base = Path(tmp).resolve()
-        zip_path = base / "zotero-archive.zip"
-        with zip_path.open("wb") as out:
-            shutil.copyfileobj(archive.file, out)
-        extracted = base / "extracted"
-        try:
-            with zipfile.ZipFile(zip_path) as zf:
-                for member in zf.infolist():
-                    if member.is_dir():
-                        continue
-                    target = extracted / member.filename
-                    if not target.resolve().is_relative_to(extracted.resolve()):
-                        raise HTTPException(
-                            status.HTTP_400_BAD_REQUEST, "Archive contains unsafe paths"
-                        )
-                    target.parent.mkdir(parents=True, exist_ok=True)
-                    with zf.open(member) as src, target.open("wb") as dst:
-                        shutil.copyfileobj(src, dst)
-        except zipfile.BadZipFile:
-            raise HTTPException(status.HTTP_400_BAD_REQUEST, "Not a valid zip archive")
+    workdir = Path(tempfile.mkdtemp(prefix="researchshelf-zotero-"))
+    zip_path = workdir / "zotero-archive.zip"
+    with zip_path.open("wb") as out:
+        shutil.copyfileobj(archive.file, out)
 
-        sqlite_file = next(extracted.rglob("zotero.sqlite"), None)
-        if sqlite_file is None:
-            raise HTTPException(
-                status.HTTP_400_BAD_REQUEST,
-                "No zotero.sqlite found in the archive — zip your whole Zotero "
-                "data folder including storage/",
-            )
-        return import_zotero(db, library, sqlite_file.parent, user.id)
+    extracted = workdir / "extracted"
+    try:
+        with zipfile.ZipFile(zip_path) as zf:
+            for member in zf.infolist():
+                if member.is_dir():
+                    continue
+                target = extracted / member.filename
+                if not target.resolve().is_relative_to(extracted.resolve()):
+                    raise HTTPException(
+                        status.HTTP_400_BAD_REQUEST, "Archive contains unsafe paths"
+                    )
+                target.parent.mkdir(parents=True, exist_ok=True)
+                with zf.open(member) as src, target.open("wb") as dst:
+                    shutil.copyfileobj(src, dst)
+    except zipfile.BadZipFile as exc:
+        shutil.rmtree(workdir, ignore_errors=True)
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Not a valid zip archive") from exc
+
+    sqlite_file = next(extracted.rglob("zotero.sqlite"), None)
+    if sqlite_file is None:
+        shutil.rmtree(workdir, ignore_errors=True)
+        raise HTTPException(
+            status.HTTP_400_BAD_REQUEST,
+            "No zotero.sqlite found in the archive — zip your whole Zotero "
+            "data folder including storage/",
+        )
+
+    library_id, user_id, zotero_dir = library.id, user.id, sqlite_file.parent
+
+    def work(job_db: Session) -> dict:
+        try:
+            job_library = job_db.get(Library, library_id)
+            return import_zotero(job_db, job_library, zotero_dir, user_id)
+        finally:
+            shutil.rmtree(workdir, ignore_errors=True)
+
+    return request.app.state.jobs.start("zotero-import", library_id, work)
 
 
 @router.get("/{library_id}/papers", response_model=list[PaperListItem])
@@ -434,8 +599,8 @@ def activity(
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    """Team pulse: recently added papers and members' reading milestones.
-    Notes stay private and never appear here."""
+    """Team pulse: papers added, members' reading milestones, and shared
+    highlights/comments. Notes stay private and never appear here."""
     library = get_library_with_role(db, user, library_id, Role.viewer)
     events = [
         ActivityEvent(type="added", paper_id=p.id, paper_title=p.title, at=p.added_at)
@@ -467,6 +632,43 @@ def activity(
         )
         for state, user_name, paper in reading
     ]
+    highlights = db.execute(
+        select(Annotation, User.name, Paper)
+        .join(Paper, Annotation.paper_id == Paper.id)
+        .join(User, Annotation.user_id == User.id)
+        .where(Paper.library_id == library.id)
+        .order_by(Annotation.created_at.desc())
+        .limit(limit)
+    )
+    events += [
+        ActivityEvent(
+            type="highlighted",
+            paper_id=paper.id,
+            paper_title=paper.title,
+            user_name=user_name,
+            at=annotation.created_at,
+        )
+        for annotation, user_name, paper in highlights
+    ]
+    comments = db.execute(
+        select(AnnotationComment, User.name, Paper)
+        .join(Annotation, AnnotationComment.annotation_id == Annotation.id)
+        .join(Paper, Annotation.paper_id == Paper.id)
+        .join(User, AnnotationComment.user_id == User.id)
+        .where(Paper.library_id == library.id)
+        .order_by(AnnotationComment.created_at.desc())
+        .limit(limit)
+    )
+    events += [
+        ActivityEvent(
+            type="commented",
+            paper_id=paper.id,
+            paper_title=paper.title,
+            user_name=user_name,
+            at=comment.created_at,
+        )
+        for comment, user_name, paper in comments
+    ]
     events.sort(key=lambda e: e.at, reverse=True)
     return events[:limit]
 
@@ -477,21 +679,51 @@ def export_notes(
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    """The requesting user's notes across the library, assembled into a single
-    literature-review Markdown document."""
+    """The requesting user's notes and highlights across the library,
+    assembled into a single literature-review Markdown document."""
     library = get_library_with_role(db, user, library_id, Role.viewer)
-    rows = db.execute(
-        select(Note, Paper)
-        .join(Paper, Note.paper_id == Paper.id)
-        .where(Paper.library_id == library.id, Note.user_id == user.id, Note.content_md != "")
+    notes = dict(
+        db.execute(
+            select(Note.paper_id, Note.content_md).where(
+                Note.user_id == user.id, Note.content_md != ""
+            )
+        ).all()
+    )
+    highlights: dict[int, list[Annotation]] = {}
+    for annotation in db.scalars(
+        select(Annotation)
+        .join(Paper, Annotation.paper_id == Paper.id)
+        .where(Paper.library_id == library.id, Annotation.user_id == user.id)
+        .order_by(Annotation.page, Annotation.id)
+    ):
+        highlights.setdefault(annotation.paper_id, []).append(annotation)
+
+    papers = db.scalars(
+        select(Paper)
+        .where(Paper.library_id == library.id)
         .order_by(Paper.year.desc().nulls_last(), Paper.title)
     ).all()
     sections = [f"# Notes — {library.name}\n"]
-    for note, paper in rows:
+    for paper in papers:
+        note_md = notes.get(paper.id, "").strip()
+        marks = highlights.get(paper.id, [])
+        if not note_md and not marks:
+            continue
         authors = ", ".join(paper.authors)
         heading = f"## {paper.title}" + (f" ({paper.year})" if paper.year else "")
         meta = " — ".join(part for part in (authors, paper.venue, paper.doi) if part)
-        sections.append(f"{heading}\n\n{meta}\n\n{note.content_md.strip()}\n")
+        sections.append(f"{heading}\n\n{meta}\n")
+        if note_md:
+            sections.append(f"{note_md}\n")
+        for mark in marks:
+            if mark.quote.strip():
+                sections.append(f"> {mark.quote.strip()} (p.{mark.page})\n")
+            for comment in db.scalars(
+                select(AnnotationComment)
+                .where(AnnotationComment.annotation_id == mark.id)
+                .order_by(AnnotationComment.created_at)
+            ):
+                sections.append(f"- **{comment.user.name}:** {comment.content}\n")
     return PlainTextResponse("\n".join(sections), media_type="text/markdown")
 
 
@@ -512,11 +744,11 @@ def refresh_citations(
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    """Fetch reference lists from Semantic Scholar for papers that have a
-    DOI/arXiv id but no stored references yet."""
+    """Fetch reference lists for papers with none stored yet — Semantic
+    Scholar by DOI/arXiv id, then GROBID parsing the PDFs when configured."""
     library = get_library_with_role(db, user, library_id, Role.editor)
     papers = db.scalars(select(Paper).where(Paper.library_id == library.id)).all()
-    return refresh_papers(db, papers)
+    return refresh_papers(db, papers, grobid_url=get_setting(db, "grobid_url"))
 
 
 @router.get("/{library_id}/export.bib", response_class=PlainTextResponse)

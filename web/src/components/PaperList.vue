@@ -30,6 +30,7 @@ function authorsLine(paper) {
           <span v-if="paper.snippet" class="snippet small">…{{ paper.snippet }}…</span>
         </span>
         <span class="paper-side">
+          <span v-if="paper.file_path === ''" class="badge" title="Metadata-only — attach the PDF from the paper page">no PDF</span>
           <span v-if="paper.has_note" class="badge accent" title="You have notes">✎</span>
           <span v-if="paper.reading_status === 'reading'" class="badge reading">p.{{ paper.reading_page }}</span>
           <button

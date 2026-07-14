@@ -1,6 +1,6 @@
 [project]
 name = "researchshelf"
-version = "0.2.0"
+version = "0.6.0"
 description = "Self-hosted, server-first library for research papers — shared team libraries, scanning, enrichment, and BibTeX export."
 requires-python = ">=3.11"
 dependencies = [
@@ -14,13 +14,18 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+mcp = [
+    "mcp>=1.2",
+]
 dev = [
     "pytest>=8.0",
+    "mcp>=1.2",
 ]
 
 [project.scripts]
 researchshelf = "researchshelf.main:run"
 researchshelf-connector = "researchshelf.connector:run"
+researchshelf-mcp = "researchshelf.mcp_server:run"
 
 [build-system]
 requires = ["hatchling"]
@@ -35,3 +40,11 @@ artifacts = ["researchshelf/static/**"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "W", "B", "SIM"]
+ignore = ["E501", "B008", "SIM108", "SIM117"]

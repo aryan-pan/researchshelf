@@ -114,6 +114,11 @@ def import_zotero(
             if collection:
                 db.add(CollectionPaper(collection_id=collection.id, paper_id=paper.id))
 
+        # Commit in batches so progress survives interruption and write
+        # locks stay short during large imports.
+        if imported % 20 == 0:
+            db.commit()
+
     db.commit()
     return {
         "imported": imported,

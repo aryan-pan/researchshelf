@@ -1,12 +1,46 @@
+import json
+
 from fastapi import APIRouter, Depends
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..deps import get_current_user, get_db
-from ..models import Library, LibraryMember, Paper, ReadingState, ReadingStatus, User
-from ..schemas import ContinueReadingItem
+from ..models import (
+    Library,
+    LibraryMember,
+    Paper,
+    ReadingState,
+    ReadingStatus,
+    User,
+    UserPref,
+)
+from ..schemas import ContinueReadingItem, Prefs
 
 router = APIRouter(prefix="/api/me", tags=["me"])
+
+
+@router.get("/prefs", response_model=Prefs)
+def get_prefs(db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    row = db.get(UserPref, user.id)
+    try:
+        return Prefs(**json.loads(row.prefs_json)) if row else Prefs()
+    except Exception:
+        return Prefs()
+
+
+@router.put("/prefs", response_model=Prefs)
+def put_prefs(
+    prefs: Prefs,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    row = db.get(UserPref, user.id)
+    if row is None:
+        row = UserPref(user_id=user.id)
+        db.add(row)
+    row.prefs_json = prefs.model_dump_json()
+    db.commit()
+    return prefs
 
 
 @router.get("/reading", response_model=list[ContinueReadingItem])
