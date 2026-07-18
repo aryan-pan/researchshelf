@@ -196,6 +196,26 @@ def get_audio_file(
     return FileResponse(file_path, media_type=media_type)
 
 
+@router.get("/{paper_id}/audio/transcript", response_class=PlainTextResponse)
+def get_audio_transcript(
+    paper_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+    settings: Settings = Depends(get_settings_dep),
+):
+    """The exact text that was narrated. The reader maps a clicked passage
+    to its offset here, then seeks the audio proportionally."""
+    _get_paper(db, user, paper_id, Role.viewer)
+    audio = db.scalar(select(PaperAudio).where(PaperAudio.paper_id == paper_id))
+    path = (settings.data_dir / audio.file_path).with_suffix(".txt") if audio else None
+    if path is None or not path.is_file():
+        raise HTTPException(
+            status.HTTP_404_NOT_FOUND,
+            "No transcript for this narration (regenerate to get one)",
+        )
+    return PlainTextResponse(path.read_text(encoding="utf-8"))
+
+
 @router.delete("/{paper_id}/audio", status_code=204)
 def delete_audio(
     paper_id: int,
@@ -206,7 +226,9 @@ def delete_audio(
     _get_paper(db, user, paper_id, Role.editor)
     audio = db.scalar(select(PaperAudio).where(PaperAudio.paper_id == paper_id))
     if audio is not None:
-        (settings.data_dir / audio.file_path).unlink(missing_ok=True)
+        file_path = settings.data_dir / audio.file_path
+        file_path.unlink(missing_ok=True)
+        file_path.with_suffix(".txt").unlink(missing_ok=True)
         db.delete(audio)
         db.commit()
 

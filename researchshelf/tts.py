@@ -170,6 +170,9 @@ def generate_paper_audio(db, paper, conf: dict[str, str], data_dir: Path) -> dic
     dest = data_dir / rel_path
     dest.parent.mkdir(parents=True, exist_ok=True)
     dest.write_bytes(content)
+    # The exact narrated text, as a sidecar: the reader uses it to map a
+    # clicked passage to its position in the audio.
+    dest.with_suffix(".txt").write_text(text, encoding="utf-8")
 
     audio = db.scalar(select(PaperAudio).where(PaperAudio.paper_id == paper.id))
     if audio is None:
