@@ -78,6 +78,13 @@ def test_tts_job_produces_streamable_audio(
     assert info["media_type"] == "audio/mpeg"
     assert info["file_size"] == report["chunks"] * len(b"FAKEMP3|")
 
+    # The narrated text is available for the reader's click-to-jump mapping.
+    transcript = client.get(
+        f"/api/papers/{paper['id']}/audio/transcript", headers=auth(admin_token)
+    )
+    assert transcript.status_code == 200
+    assert "spoken body of the paper" in transcript.text
+
     # <audio> can't send headers: the token rides as a query parameter.
     resp = client.get(f"/api/papers/{paper['id']}/audio/file?token={admin_token}")
     assert resp.status_code == 200
@@ -109,6 +116,12 @@ def test_tts_job_produces_streamable_audio(
     )
     assert (
         client.get(f"/api/papers/{paper['id']}/audio/file?token={admin_token}").status_code
+        == 404
+    )
+    assert (
+        client.get(
+            f"/api/papers/{paper['id']}/audio/transcript", headers=auth(admin_token)
+        ).status_code
         == 404
     )
 

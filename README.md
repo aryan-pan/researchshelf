@@ -60,9 +60,11 @@ primitive — not an add-on.
   sync — start on the desktop, continue on your phone from the same page
 - **Listen to papers like audiobooks**: one click narrates a paper with
   text-to-speech (bibliography skipped) and embeds a player on its page —
-  playback speed control, and it picks up where you left off. Voices are
-  the good kind: Kokoro running locally on your server (open weights,
-  nothing leaves your machine), or OpenAI / ElevenLabs via API key
+  playback speed control, and it picks up where you left off. In the
+  reader, **click any sentence to listen from that point** (or select text
+  → "🎧 From here"). Voices are the good kind: Kokoro running locally on
+  your server (open weights, nothing leaves your machine), or OpenAI /
+  ElevenLabs via API key
 - **Group highlights & comments, Google-Docs style**: select text to
   highlight it (four colors) or start a comment thread; everyone in the
   library sees them, replies in-line, and clicks a thread to jump to the

@@ -173,6 +173,16 @@ accepts the token as a query parameter — `<audio>` cannot send an
 Authorization header, and seeking depends on the element issuing its own
 range requests.
 
+The reader has a listen bar with **click-to-jump**: click any sentence in
+the PDF (or select text → "🎧 From here") and narration resumes from that
+passage. The generation job saves its exact transcript as a sidecar
+(`GET .../audio/transcript`); the client normalizes the clicked text and
+the transcript to bare alphanumerics — pdf.js and pypdf disagree on
+spacing and ligatures — locates the passage, and seeks to that fraction of
+the audio's duration. Speech pace is near-constant across a document, so
+proportional mapping lands within a couple of seconds without any
+per-chunk timing metadata.
+
 ## Capture via the Zotero connector
 
 `researchshelf-connector` is a small relay that implements the Zotero
@@ -390,6 +400,7 @@ POST   /api/papers/{id}/file                 editor: attach the PDF to a fileles
 POST   /api/papers/{id}/audio                editor: narrate with TTS (202 job)
 GET    /api/papers/{id}/audio                narration info, or null
 GET    /api/papers/{id}/audio/file           stream narration (?token= for <audio>)
+GET    /api/papers/{id}/audio/transcript     narrated text (click-to-jump mapping)
 DELETE /api/papers/{id}/audio                editor: remove narration
 GET    /api/papers/{id}/export.bib
 GET/PUT /api/papers/{id}/note                private Markdown note
