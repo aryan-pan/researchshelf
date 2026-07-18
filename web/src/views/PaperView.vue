@@ -1,6 +1,6 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
-import { api, apiForm, currentUser, downloadBlob } from '../api.js'
+import { api, apiForm, currentUser, downloadBlob, token } from '../api.js'
 
 const props = defineProps({ id: String })
 
@@ -24,6 +24,18 @@ const links = ref(null)
 const pdfInput = ref(null)
 const pdfBusy = ref(false)
 const pdfError = ref('')
+const audio = ref(null)
+const audioBusy = ref(false)
+const audioError = ref('')
+const audioPlayer = ref(null)
+const playbackRate = ref(1)
+let audioJobTimer = null
+let audioPosTimer = 0
+
+const RATES = [1, 1.25, 1.5, 2]
+const audioSrc = computed(() =>
+  audio.value ? `/api/papers/${props.id}/audio/file?token=${encodeURIComponent(token.value)}` : ''
+)
 
 let noteTimer = null
 let savedNote = ''
@@ -44,7 +56,7 @@ const statuses = [
 
 onMounted(async () => {
   paper.value = await api(`/api/papers/${props.id}`)
-  const [lib, state, noteData, bib, files, paperTags, paperLinks] = await Promise.all([
+  const [lib, state, noteData, bib, files, paperTags, paperLinks, paperAudio] = await Promise.all([
     api(`/api/libraries/${paper.value.library_id}`),
     api(`/api/papers/${props.id}/reading-state`),
     api(`/api/papers/${props.id}/note`),
@@ -52,6 +64,7 @@ onMounted(async () => {
     api(`/api/papers/${props.id}/attachments`),
     api(`/api/papers/${props.id}/tags`),
     api(`/api/papers/${props.id}/links`),
+    api(`/api/papers/${props.id}/audio`),
   ])
   library.value = lib
   readingState.value = state || { status: 'unread', page: 0 }
@@ -60,6 +73,7 @@ onMounted(async () => {
   attachments.value = files
   tags.value = paperTags
   links.value = paperLinks
+  audio.value = paperAudio
 })
 
 async function addTag() {
@@ -125,8 +139,70 @@ function formatSize(bytes) {
 
 onBeforeUnmount(() => {
   clearTimeout(noteTimer)
+  clearInterval(audioJobTimer)
+  saveAudioPosition()
   if (note.value !== savedNote) saveNote()
 })
+
+/* ---------- listen (text-to-speech narration) ---------- */
+
+async function generateAudio() {
+  audioBusy.value = true
+  audioError.value = ''
+  try {
+    const job = await api(`/api/papers/${props.id}/audio`, { method: 'POST' })
+    audioJobTimer = setInterval(async () => {
+      try {
+        const current = await api(`/api/jobs/${job.id}`)
+        if (current.status === 'running') return
+        clearInterval(audioJobTimer)
+        audioBusy.value = false
+        if (current.status === 'failed') audioError.value = current.error
+        else audio.value = await api(`/api/papers/${props.id}/audio`)
+      } catch {
+        clearInterval(audioJobTimer)
+        audioBusy.value = false
+      }
+    }, 1500)
+  } catch (e) {
+    audioError.value = e.message
+    audioBusy.value = false
+  }
+}
+
+async function removeAudio() {
+  await api(`/api/papers/${props.id}/audio`, { method: 'DELETE' })
+  audio.value = null
+}
+
+function setRate(rate) {
+  playbackRate.value = rate
+  if (audioPlayer.value) audioPlayer.value.playbackRate = rate
+}
+
+function onAudioLoaded() {
+  const saved = Number(localStorage.getItem(`rs-audio-pos-${props.id}`) || 0)
+  const el = audioPlayer.value
+  if (el && saved > 5 && saved < el.duration - 5) el.currentTime = saved
+  if (el) el.playbackRate = playbackRate.value
+}
+
+function onAudioTime() {
+  const now = Date.now()
+  if (now - audioPosTimer > 5000) {
+    audioPosTimer = now
+    saveAudioPosition()
+  }
+}
+
+function saveAudioPosition() {
+  const el = audioPlayer.value
+  if (el && el.currentTime > 5 && el.currentTime < el.duration - 5) {
+    localStorage.setItem(`rs-audio-pos-${props.id}`, String(el.currentTime))
+  } else if (el && el.duration && el.currentTime >= el.duration - 5) {
+    localStorage.removeItem(`rs-audio-pos-${props.id}`)
+  }
+}
 
 async function setStatus(status) {
   readingState.value = await api(`/api/papers/${props.id}/reading-state`, {
@@ -267,6 +343,45 @@ async function saveEdit() {
     <section v-if="paper.abstract && !editing" class="card block">
       <h2 class="block-title">Abstract</h2>
       <p class="abstract">{{ paper.abstract }}</p>
+    </section>
+
+    <section v-if="paper.file_path" class="card block">
+      <div class="block-head">
+        <h2 class="block-title">Listen</h2>
+        <div v-if="audio" class="cite-actions">
+          <button
+            v-for="r in RATES" :key="r" class="chip rate-chip"
+            :class="{ active: playbackRate === r }" @click="setRate(r)"
+          >{{ r }}×</button>
+          <button v-if="canEdit" class="btn small-btn" :disabled="audioBusy" @click="generateAudio">
+            {{ audioBusy ? 'Regenerating…' : '↻' }}
+          </button>
+          <button v-if="canEdit" class="btn small-btn" @click="removeAudio">✕</button>
+        </div>
+      </div>
+      <template v-if="audio">
+        <audio
+          ref="audioPlayer" controls preload="metadata" class="audio-player"
+          :src="audioSrc" @loadedmetadata="onAudioLoaded"
+          @timeupdate="onAudioTime" @pause="saveAudioPosition"
+        />
+        <p class="muted small">
+          Narrated with {{ audio.provider }} ({{ audio.voice }}) — picks up where
+          you left off on this device.
+        </p>
+      </template>
+      <template v-else>
+        <p class="muted small listen-intro">
+          Turn this paper into an audiobook: the text (minus the bibliography)
+          is narrated by the server's text-to-speech voice.
+        </p>
+        <button v-if="canEdit" class="btn btn-primary" :disabled="audioBusy" @click="generateAudio">
+          <span v-if="audioBusy" class="job-spinner"></span>
+          {{ audioBusy ? 'Generating narration… you can leave this page' : '▶ Generate narration' }}
+        </button>
+        <p v-else class="muted small">No narration yet — an editor can generate one.</p>
+      </template>
+      <p v-if="audioError" class="error-text small listen-error">{{ audioError }}</p>
     </section>
 
     <section
@@ -426,6 +541,21 @@ async function saveEdit() {
 }
 
 .hidden-input { display: none; }
+.audio-player { width: 100%; margin-bottom: 8px; }
+.rate-chip { min-height: 28px; padding: 2px 10px; font-size: 12.5px; }
+.listen-intro { margin-bottom: 12px; }
+.listen-error { margin-top: 8px; }
+.job-spinner {
+  display: inline-block;
+  width: 11px;
+  height: 11px;
+  margin-right: 7px;
+  border: 2px solid var(--accent-soft);
+  border-top-color: var(--on-accent);
+  border-radius: 50%;
+  animation: spin 0.9s linear infinite;
+}
+@keyframes spin { to { transform: rotate(360deg); } }
 .attachment-list { list-style: none; padding: 0; display: flex; flex-direction: column; gap: 8px; }
 .attachment-list li { display: flex; align-items: center; gap: 10px; }
 .attachment-name {

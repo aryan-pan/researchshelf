@@ -1,13 +1,21 @@
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
+from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile, status
 from fastapi.responses import FileResponse, PlainTextResponse
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
+from .. import tts
 from ..bibtex import paper_to_bibtex
 from ..citations import replace_references
-from ..deps import get_current_user, get_db, get_library_with_role
+from ..config import Settings
+from ..deps import (
+    get_current_user,
+    get_db,
+    get_library_with_role,
+    get_settings_dep,
+    resolve_token,
+)
 from ..ingest import (
     ATTACHMENTS_DIR,
     attach_pdf,
@@ -19,6 +27,7 @@ from ..ingest import (
 from ..models import (
     Note,
     Paper,
+    PaperAudio,
     PaperFile,
     PaperReference,
     PaperTag,
@@ -28,8 +37,10 @@ from ..models import (
     User,
 )
 from ..schemas import (
+    JobOut,
     NoteIn,
     NoteOut,
+    PaperAudioOut,
     PaperFileOut,
     PaperLinks,
     PaperOut,
@@ -40,6 +51,7 @@ from ..schemas import (
     ReferencesPutResult,
     TagsPut,
 )
+from ..server_settings import all_settings
 
 router = APIRouter(prefix="/api/papers", tags=["papers"])
 
@@ -115,6 +127,88 @@ def attach_paper_file(
     db.commit()
     db.refresh(paper)
     return paper
+
+
+@router.post("/{paper_id}/audio", response_model=JobOut, status_code=202)
+def generate_audio(
+    paper_id: int,
+    request: Request,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+    settings: Settings = Depends(get_settings_dep),
+):
+    """Narrate the paper with the configured text-to-speech provider, as a
+    background job; poll GET /api/jobs/{id}."""
+    paper = _get_paper(db, user, paper_id, Role.editor)
+    conf = all_settings(db)
+    if not conf.get("tts_provider"):
+        raise HTTPException(
+            422,
+            "No text-to-speech provider is configured. An admin can pick one "
+            "under Settings → Server → Listening.",
+        )
+    data_dir = settings.data_dir
+
+    def work(job_db: Session) -> dict:
+        job_paper = job_db.get(Paper, paper_id)
+        return tts.generate_paper_audio(job_db, job_paper, all_settings(job_db), data_dir)
+
+    return request.app.state.jobs.start("tts", paper.library_id, work)
+
+
+@router.get("/{paper_id}/audio", response_model=PaperAudioOut | None)
+def get_audio(
+    paper_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    _get_paper(db, user, paper_id, Role.viewer)
+    audio = db.scalar(select(PaperAudio).where(PaperAudio.paper_id == paper_id))
+    if audio is None:
+        return None
+    out = PaperAudioOut.model_validate(audio)
+    out.media_type = "audio/wav" if audio.file_path.endswith(".wav") else "audio/mpeg"
+    return out
+
+
+@router.get("/{paper_id}/audio/file")
+def get_audio_file(
+    paper_id: int,
+    request: Request,
+    token: str = "",
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings_dep),
+):
+    """Stream the narration. Accepts the token as a query parameter because
+    the browser's <audio> element cannot send an Authorization header (and
+    range requests for seeking must come from the element itself)."""
+    auth_header = request.headers.get("authorization", "")
+    raw = token or auth_header.removeprefix("Bearer ").strip()
+    user = resolve_token(db, raw) if raw else None
+    if user is None:
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Not authenticated")
+    _get_paper(db, user, paper_id, Role.viewer)
+    audio = db.scalar(select(PaperAudio).where(PaperAudio.paper_id == paper_id))
+    file_path = (settings.data_dir / audio.file_path) if audio else None
+    if file_path is None or not file_path.is_file():
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "No narration for this paper yet")
+    media_type = "audio/wav" if audio.file_path.endswith(".wav") else "audio/mpeg"
+    return FileResponse(file_path, media_type=media_type)
+
+
+@router.delete("/{paper_id}/audio", status_code=204)
+def delete_audio(
+    paper_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+    settings: Settings = Depends(get_settings_dep),
+):
+    _get_paper(db, user, paper_id, Role.editor)
+    audio = db.scalar(select(PaperAudio).where(PaperAudio.paper_id == paper_id))
+    if audio is not None:
+        (settings.data_dir / audio.file_path).unlink(missing_ok=True)
+        db.delete(audio)
+        db.commit()
 
 
 attachments_router = APIRouter(prefix="/api/attachments", tags=["papers"])

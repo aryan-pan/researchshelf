@@ -276,11 +276,27 @@ class ServerSettingsModel(BaseModel):
     elsevier_api_key: str = ""
     springer_api_key: str = ""
     ieee_api_key: str = ""
+    tts_provider: str = ""
+    tts_voice: str = ""
+    openai_api_key: str = ""
+    elevenlabs_api_key: str = ""
 
 
 class ResolveRequest(BaseModel):
     query: str = Field(min_length=3)
     allow_fileless: bool = False  # keep the entry even when no OA PDF exists
+
+
+class PaperAudioOut(BaseModel):
+    paper_id: int
+    provider: str
+    voice: str
+    file_size: int
+    text_chars: int
+    generated_at: datetime
+    media_type: str = "audio/mpeg"
+
+    model_config = {"from_attributes": True}
 
 
 class PaperCreate(BaseModel):
