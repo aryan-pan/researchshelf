@@ -209,6 +209,23 @@ class PaperFile(Base):
     added_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 
+class PaperAudio(Base):
+    """Generated text-to-speech narration for a paper. The audio file is
+    derived data and lives under the server's data directory (not the
+    library folder, which holds only the user's own files)."""
+
+    __tablename__ = "paper_audio"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    paper_id: Mapped[int] = mapped_column(ForeignKey("papers.id"), unique=True, index=True)
+    file_path: Mapped[str] = mapped_column(Text)  # relative to the data directory
+    provider: Mapped[str] = mapped_column(String(32))
+    voice: Mapped[str] = mapped_column(String(64), default="")
+    file_size: Mapped[int] = mapped_column(Integer, default=0)
+    text_chars: Mapped[int] = mapped_column(Integer, default=0)
+    generated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
 class PaperReference(Base):
     """One outgoing reference from a paper, stored as raw identifiers.
     Graph edges are resolved at query time by matching DOI/arXiv id against

@@ -58,6 +58,11 @@ primitive — not an add-on.
 **Reading & notes**
 - In-browser PDF reader (pdf.js) with selectable text and reading-progress
   sync — start on the desktop, continue on your phone from the same page
+- **Listen to papers like audiobooks**: one click narrates a paper with
+  text-to-speech (bibliography skipped) and embeds a player on its page —
+  playback speed control, and it picks up where you left off. Voices are
+  the good kind: Kokoro running locally on your server (open weights,
+  nothing leaves your machine), or OpenAI / ElevenLabs via API key
 - **Group highlights & comments, Google-Docs style**: select text to
   highlight it (four colors) or start a comment thread; everyone in the
   library sees them, replies in-line, and clicks a thread to jump to the
@@ -153,9 +158,11 @@ cd web && npm run dev
   OpenAlex/Unpaywall requests to get your server into their faster
   "polite" pools
 - **Integrations**: point at a GROBID instance for offline reference
-  extraction (`docker compose --profile grobid up`), and add publisher API
+  extraction (`docker compose --profile grobid up`), add publisher API
   keys (Elsevier, Springer Nature, IEEE Xplore) as metadata fallbacks for
-  fetch-by-DOI
+  fetch-by-DOI, and pick a **text-to-speech provider** for paper narration
+  — Kokoro locally (`pip install "researchshelf[tts]"` + `espeak-ng`), or
+  OpenAI / ElevenLabs by API key
 - **Transparency**: server info (data directory, database size, contents)
   and a live history of background jobs, right in settings
 

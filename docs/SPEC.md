@@ -148,6 +148,31 @@ DELETE /api/annotations/{id}/comments/{cid}
 Highlights and comments also surface in the team activity feed. Roadmap:
 private-until-shared toggle.
 
+## Listening — text-to-speech narration
+
+Any paper with a PDF can be narrated and played like an audiobook from its
+paper page. Generation is a background job: extract the text, drop the
+bibliography (nobody wants citation strings read aloud), join
+wrap-hyphenation, split into sentence chunks, synthesize, and store one
+audio file under the data directory (`audio/paper-{id}` — derived data,
+never in the user's library folder). The `paper_audio` table tracks one
+narration per paper (provider, voice, size); regeneration replaces it.
+
+Providers, chosen for natural voices (deliberately no espeak/robotic tier):
+
+- **kokoro** — open-weights 82M model running on the server itself
+  (CPU is faster than realtime; `pip install "researchshelf[tts]"` plus the
+  `espeak-ng` system package). Nothing leaves the machine. Output is WAV.
+- **openai** / **elevenlabs** — API keys in server settings; paper text is
+  sent to the provider and billed per character. MP3 segments concatenate
+  into one stream.
+
+The player is the native `<audio>` element with speed chips (1–2×) and a
+per-device resume position. Streaming (`GET /api/papers/{id}/audio/file`)
+accepts the token as a query parameter — `<audio>` cannot send an
+Authorization header, and seeking depends on the element issuing its own
+range requests.
+
 ## Capture via the Zotero connector
 
 `researchshelf-connector` is a small relay that implements the Zotero
@@ -244,6 +269,7 @@ across both entry points.
 | `project_papers` | (project, paper) |
 | `project_suggestions` | external paper metadata + source + reason + status |
 | `paper_references` | outgoing references per paper as raw DOI/arXiv identifiers |
+| `paper_audio` | one TTS narration per paper: file path under the data dir, provider, voice |
 
 Papers are deduplicated within a library by file sha256; DOI/arXiv id are the
 cross-version identity keys used by enrichment, suggestion dedup, and
@@ -361,6 +387,10 @@ GET    /api/papers/{id}
 PATCH  /api/papers/{id}                      editor: fix metadata
 GET    /api/papers/{id}/file                 stream the PDF
 POST   /api/papers/{id}/file                 editor: attach the PDF to a fileless entry
+POST   /api/papers/{id}/audio                editor: narrate with TTS (202 job)
+GET    /api/papers/{id}/audio                narration info, or null
+GET    /api/papers/{id}/audio/file           stream narration (?token= for <audio>)
+DELETE /api/papers/{id}/audio                editor: remove narration
 GET    /api/papers/{id}/export.bib
 GET/PUT /api/papers/{id}/note                private Markdown note
 GET/PUT /api/papers/{id}/reading-state       per-user status/page
@@ -409,7 +439,8 @@ GROBID reference extraction, full-text search with snippets, citation
 graphs and per-paper connections, direct PDF upload with drag-and-drop,
 per-paper attachments, background jobs, admin console (users, API keys,
 server settings, integrations, theming), MCP server for agents
-(`researchshelf-mcp`).
+(`researchshelf-mcp`), text-to-speech narration with an embedded player
+(Kokoro local / OpenAI / ElevenLabs).
 
 **Next — capture & reading depth**
 Watch folders; OCR fallback for scanned PDFs feeding the FTS index;

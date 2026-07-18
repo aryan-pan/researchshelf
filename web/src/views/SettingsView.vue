@@ -34,6 +34,7 @@ const briefCurl = computed(
 const mcpCommand = computed(
   () => `claude mcp add researchshelf -- researchshelf-mcp --server ${origin} --token ${tokenForSnippets.value}`
 )
+const TTS_DEFAULT_VOICES = { kokoro: 'af_heart', openai: 'alloy', elevenlabs: 'Rachel' }
 
 onMounted(async () => {
   const [health, keyList] = await Promise.all([api('/api/health'), api('/api/keys')])
@@ -255,6 +256,40 @@ async function resetPassword(user) {
             access. Not to be confused with the API keys below, which are
             ResearchShelf's own keys for connecting agents to this server.
           </p>
+        </div>
+        <div>
+          <label for="srv-tts">Listening — text-to-speech narration</label>
+          <select id="srv-tts" v-model="serverSettings.tts_provider">
+            <option value="">Off</option>
+            <option value="kokoro">Kokoro — runs locally on this server, open weights</option>
+            <option value="openai">OpenAI — API key, gpt-4o-mini-tts voices</option>
+            <option value="elevenlabs">ElevenLabs — API key</option>
+          </select>
+          <p class="muted small hint">
+            Lets readers generate an audiobook-style narration on any paper
+            page. Kokoro needs
+            <span class="mono">pip install "researchshelf[tts]"</span> and the
+            <span class="mono">espeak-ng</span> package on the server — natural
+            voices, nothing leaves your machine. The API providers send paper
+            text to the provider and bill per character.
+          </p>
+        </div>
+        <div v-if="serverSettings.tts_provider" class="key-grid">
+          <div class="key-row">
+            <input
+              v-model="serverSettings.tts_voice" class="mono"
+              :placeholder="`Voice (default: ${TTS_DEFAULT_VOICES[serverSettings.tts_provider] || ''})`"
+              aria-label="TTS voice"
+            />
+          </div>
+          <div v-if="serverSettings.tts_provider === 'openai'" class="key-row">
+            <input v-model="serverSettings.openai_api_key" class="mono" placeholder="OpenAI API key" aria-label="OpenAI API key" />
+            <a class="small key-link" href="https://platform.openai.com/api-keys" target="_blank" rel="noopener">Get a key ↗</a>
+          </div>
+          <div v-if="serverSettings.tts_provider === 'elevenlabs'" class="key-row">
+            <input v-model="serverSettings.elevenlabs_api_key" class="mono" placeholder="ElevenLabs API key" aria-label="ElevenLabs API key" />
+            <a class="small key-link" href="https://elevenlabs.io/app/settings/api-keys" target="_blank" rel="noopener">Get a key ↗</a>
+          </div>
         </div>
         <button class="btn btn-primary server-save">
           {{ serverSaved ? 'Saved ✓' : 'Save server settings' }}
