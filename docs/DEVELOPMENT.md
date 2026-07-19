@@ -1,0 +1,187 @@
+# ResearchShelf — Development Design Doc
+
+The working map of this codebase: what lives where, the invariants that
+must not break, and the recipes for extending it. Written so that any
+agentic coding model (or human) can pick up mid-stream and make changes
+safely. Product architecture and rationale live in [SPEC.md](SPEC.md);
+this document is about the code.
+
+## The one-paragraph mental model
+
+One FastAPI process serves a REST API (`/api/*`) and the built Vue SPA
+(everything else). SQLite holds metadata; **the filesystem holds files**
+— user files in library folders, derived data (narrations, compiled
+manuscripts) under the data directory. Long work runs in background
+threads (`JobManager`), external services fail soft, schema changes are
+additive-only, and every UI capability goes through the public API. Two
+sidecar CLIs (`researchshelf-connector`, `researchshelf-mcp`) are thin
+HTTP clients of that same API and run on other machines.
+
+## Backend map (`researchshelf/`)
+
+| Module | Responsibility |
+|---|---|
+| `main.py` | `create_app()`: engine + WAL pragmas, `create_all`, FTS setup, router registration, SPA static mount with fallback |
+| `config.py` | `Settings` dataclass from `RESEARCHSHELF_*` env vars |
+| `models.py` | All SQLAlchemy models (SQLAlchemy 2 style, `Mapped`/`mapped_column`) |
+| `schemas.py` | All Pydantic request/response models |
+| `deps.py` | Auth dependencies: `get_current_user`, `resolve_token` (raw token → user), `require_admin`, `get_library_with_role` |
+| `security.py` | scrypt password hashing, token generation/hashing |
+| `server_settings.py` | Admin-editable settings in the DB (`DEFAULTS` dict is the schema) |
+| `jobs.py` | `JobManager`: background threads with own sessions; jobs are library-scoped or user-scoped |
+| `fts.py` | FTS5 index: `extract_text` (surrogate/NUL scrubbing!), `index_pdf` (never raises), `search` |
+| `ingest.py` | Shared ingestion: `ingest_pdf` (bytes → paper), `create_fileless`, `attach_pdf`, `set_paper_tags`, filename/sha helpers |
+| `scanner.py` | Folder scan → papers (uses metadata extraction + ingest conventions) |
+| `metadata.py` | Local PDF metadata extraction + Crossref enrichment (`crossref_work`) |
+| `resolver.py` | Add-by-identifier: parse DOI/arXiv → metadata (arXiv/Crossref/publishers) → OA PDF (arXiv/Unpaywall) or fileless |
+| `publishers.py` | Elsevier/Springer/IEEE metadata by API key (resolver fallback) |
+| `discovery.py` | Project-inbox sources: arXiv search, OpenAlex search, RSS/Atom feed parsing |
+| `citations.py` | Reference fetching (Semantic Scholar → GROBID fallback), graph building (edges resolved at query time by DOI/arXiv match) |
+| `grobid.py` | GROBID `processReferences` + TEI parsing |
+| `dedupe.py` | Duplicate grouping (union-find over DOI/arXiv/normalized title) + merge (re-points all FKs) |
+| `bibtex.py` | BibTeX generation; `_citekey` is THE citekey algorithm (deterministic given iteration order) |
+| `exports.py` | CSL-JSON and RIS export |
+| `annotated_pdf.py` | Embeds shared highlights as standard PDF annotations (pypdf; top-left fractions → bottom-up points) |
+| `tts.py` | Narration: text cleanup, sentence chunking, providers (kokoro/openai/elevenlabs), transcript sidecar |
+| `latex.py` | Manuscript compile: engine detection (tectonic/latexmk/pdflatex), generated `references.bib`, scratch-dir compile |
+| `zotero.py` | Zotero data-dir import (sqlite snapshot, storage/, notes, collections, tags) |
+| `connector.py` | Zotero browser-connector relay CLI (port 23119 protocol → REST API) |
+| `mcp_server.py` | MCP server CLI (FastMCP tools → REST API) |
+| `routers/` | `auth`, `libraries` (+`collections_router`), `papers` (+`attachments_router`), `annotations`, `projects`, `manuscripts`, `me`, `admin` |
+
+## Frontend map (`web/src/`)
+
+- `api.js` — fetch wrapper (bearer token from `localStorage.rs_token`,
+  `ApiError` with `.status`), `downloadText`/`downloadBlob`, `authorizedUrl`.
+- `prefs.js` — theme/accent/density applied by JS (`html.dark` class +
+  `data-*` attributes), cached in localStorage, synced via `/api/me/prefs`.
+- `style.css` — the entire design system: CSS custom-property tokens for
+  light + dark + five accents. **No CSS framework.** New UI must use the
+  tokens (`var(--surface)`, `--text-2`, `--accent`, …).
+- `router.js` — routes; `meta: { bare: true }` hides the app chrome
+  (login, reader, manuscript editor).
+- `views/` — one file per screen: Home, Library, Paper, Reader, Project,
+  Manuscript, Settings, Login. `components/` — Modal, PaperList,
+  CitationGraph, LibraryInsights.
+- Jobs UX pattern: POST returns `202 {id,...}` → poll `/api/jobs/{id}`
+  every ~1.5s → apply report; resume tracking on page load via
+  `/api/libraries/{id}/jobs`.
+
+## Invariants — do not break these
+
+1. **Additive-only schema migration.** `Base.metadata.create_all` runs at
+   startup and only creates *new tables*. Never alter or drop existing
+   tables/columns — user databases must upgrade in place. Need a new
+   field on an existing concept? New table, or reuse a sentinel (e.g.
+   fileless entries are `file_path=""` + `file_sha256="fileless:<uuid>"`
+   because those columns are NOT NULL/unique).
+2. **Filesystem is source of truth; derived data under `data_dir`.**
+   User files live in library folders (papers relative to the library
+   root, attachments under `attachments/paper-{id}/`). Server-generated
+   artifacts (narrations `audio/`, compiled manuscripts `manuscripts/`)
+   live under `settings.data_dir` and must be cleaned up when their row
+   is deleted.
+3. **External calls fail soft** (log + return None/[]), and **tests never
+   touch the network**: `tests/conftest.py` has an autouse fixture
+   stubbing arXiv/OpenAlex/S2 fetchers. New external fetchers must be
+   added to that fixture — CI runners have open egress and real results
+   once broke the suite (see git history of `tests/conftest.py`).
+4. **Auth shape.** Bearer tokens (expiring) and API keys (long-lived)
+   both resolve through `deps.resolve_token`. Library access always goes
+   through `get_library_with_role`; non-members get **404, not 403**.
+   Query-parameter tokens are allowed *only* for media the browser can't
+   send headers for (audio streaming) — don't add them elsewhere.
+5. **Long work is a job.** Anything slower than ~a second (scan, import,
+   TTS, LaTeX compile) returns `202 JobOut` and runs via
+   `request.app.state.jobs.start(kind, library_id, work, user_id=None)`.
+   The `work(db)` callback gets its own session and must re-fetch its
+   objects. *Expected* failures (LaTeX errors) belong in the report, not
+   as job failures.
+6. **Citekeys are deterministic.** `bibtex._citekey` with a shared
+   `used` set, iterated in a stable order (`library_id, id`). The
+   manuscript bibliography, the citekeys map, and library export must
+   keep using the same ordering or `\cite` keys shift under users.
+7. **Settings keys live in three places**: `server_settings.DEFAULTS`,
+   `schemas.ServerSettingsModel`, and the Settings UI form. Partial PUTs
+   use `exclude_unset` — never blank unsent keys.
+8. **Repo hygiene**: no implementation-journey comments, no model names
+   in artifacts, additive tests per feature file (`tests/test_<area>.py`),
+   ruff clean (`E,F,I,W,B,SIM`; line length 100).
+
+## Dev workflow
+
+```sh
+uv venv && uv pip install -e ".[dev]"     # backend + test deps (incl. mcp)
+.venv/bin/pytest -q                        # 90+ tests, ~40s
+.venv/bin/ruff check researchshelf tests   # lint (CI enforces)
+cd web && npm install && npm run build     # SPA → researchshelf/static/
+cd web && npm run dev                      # hot reload, proxies /api → :8340
+.venv/bin/researchshelf                    # serve on :8340
+```
+
+- Optional runtime deps: a LaTeX engine (tectonic/TeX Live) for
+  manuscripts; `researchshelf[tts]` + `espeak-ng` for local Kokoro TTS;
+  GROBID via `docker compose --profile grobid up`. All are detected at
+  runtime and fail with friendly messages when absent — tests that need
+  them must skip (see `tests/test_latex.py::needs_engine`).
+- Frontend changes are only visible after `npm run build` (the server
+  serves `researchshelf/static/`), or via the dev server.
+- Verify features end-to-end in a real browser (Playwright) against a
+  seeded demo server before shipping — this has caught real bugs that
+  tests missed (Vue SubmitEvent-as-argument, editor mounting before the
+  `v-if` template rendered, paint races). Known Vue pitfall: never bind
+  `@submit.prevent="fn"` when `fn` has optional params — the SubmitEvent
+  becomes the first argument. Use `@submit.prevent="fn()"`.
+
+## Testing conventions
+
+- `tests/conftest.py`: `client` (fresh app + tmp data dir,
+  `crossref_enabled=False`), `admin_token`, `auth(token)`, `make_pdf`
+  (metadata-only), `make_text_pdf` (extractable body text), `wait_job`,
+  `scan`, and the autouse network-stub fixture.
+- External services are stubbed per test by monkeypatching module-level
+  functions (`resolver._crossref_metadata`, `citations.fetch_references_s2`,
+  `discovery.fetch_feed`, `tts._openai_chunk`, …).
+- Connector and MCP tests run their sidecars in-process against the app
+  via `httpx.ASGITransport` — no sockets.
+
+## Recipes
+
+**New endpoint**: handler in the right `routers/*.py` (auth dependency +
+role check first), schemas in `schemas.py`, test in the feature's test
+file, and — if the UI needs it — the view change plus `npm run build`.
+
+**New server setting**: add to `server_settings.DEFAULTS` +
+`ServerSettingsModel` + the Settings view form (with a "get a key" link
+if it's a credential). Read with `get_setting(db, key)` or `all_settings`.
+
+**New background job**: wrap the work in a closure taking a fresh
+session, `jobs.start(kind, library_id, work)` (or `user_id=` for
+non-library work), return the job dict with `response_model=JobOut,
+status_code=202`. UI: poll and render via the existing job-banner
+pattern in LibraryView or the compile flow in ManuscriptView.
+
+**New discovery source**: fetcher + parser in `discovery.py` (fail-soft,
+returns suggestion dicts with `source` set), merge its results in
+`refresh_project`, stub it in the conftest autouse fixture, test the
+parser against canned payloads.
+
+**New MCP tool**: add to `mcp_server.py` with a docstring (that's the
+tool description), route errors through `check()` so API messages reach
+the agent, and cover it in `tests/test_mcp.py`.
+
+## Current state & where to go next
+
+- Version: see `pyproject.toml`; releases are tagged `v*` by the repo
+  owner (tag pushes are restricted), which triggers `release.yml`
+  (SPA build → wheel/sdist → GitHub release). CI (`ci.yml`) runs
+  pytest on 3 OS × Python 3.11/3.12 + a web build.
+- Feature state and roadmap: the **Roadmap** section at the bottom of
+  [SPEC.md](SPEC.md) is kept current (Done / Next / Then / Later).
+  Notable open items: watch folders, OCR for scanned PDFs, manuscript
+  multi-file projects, shared projects, retraction watch,
+  preprint→published detection, embeddings/semantic search.
+- Deliberate non-goals: Word cite-while-you-write (interoperate with
+  Zotero instead), publisher-PDF scraping (legal OA + browser connector
+  only), heavyweight realtime infra (polling over websockets at lab
+  scale).
