@@ -51,6 +51,15 @@ const fetchBusy = ref(false)
 const fetchError = ref('')
 const fetchedPaper = ref(null)
 const fetchOfferFileless = ref(false)
+const showExport = ref(false)
+const showDuplicates = ref(false)
+const duplicateGroups = ref(null)
+const mergeKeep = ref({})
+const mergeBusy = ref(false)
+const mergeError = ref('')
+const showCollections = ref(false)
+const newCollection = ref('')
+const collectionError = ref('')
 let jobTimer = null
 
 onBeforeUnmount(() => clearInterval(jobTimer))
@@ -303,6 +312,64 @@ async function importZotero() {
   }
 }
 
+async function openDuplicates() {
+  showDuplicates.value = true
+  mergeError.value = ''
+  duplicateGroups.value = null
+  duplicateGroups.value = await api(`/api/libraries/${props.id}/duplicates`)
+  for (const [i, group] of duplicateGroups.value.entries()) {
+    mergeKeep.value[i] = (group.find((p) => p.file_path) || group[0]).id
+  }
+}
+
+async function mergeGroup(index) {
+  const group = duplicateGroups.value[index]
+  const keepId = mergeKeep.value[index]
+  mergeBusy.value = true
+  mergeError.value = ''
+  try {
+    await api(`/api/libraries/${props.id}/duplicates/merge`, {
+      method: 'POST',
+      body: { keep_id: keepId, merge_ids: group.filter((p) => p.id !== keepId).map((p) => p.id) },
+    })
+    duplicateGroups.value.splice(index, 1)
+    library.value = await api(`/api/libraries/${props.id}`)
+    await Promise.all([loadPapers(), loadInsights()])
+  } catch (e) {
+    mergeError.value = e.message
+  } finally {
+    mergeBusy.value = false
+  }
+}
+
+async function createCollection() {
+  const name = newCollection.value.trim()
+  if (!name) return
+  collectionError.value = ''
+  try {
+    await api(`/api/libraries/${props.id}/collections`, { method: 'POST', body: { name } })
+    newCollection.value = ''
+    await loadCollections()
+  } catch (e) {
+    collectionError.value = e.message
+  }
+}
+
+async function renameCollection(collection) {
+  const name = window.prompt('Collection name', collection.name)
+  if (name?.trim()) {
+    await api(`/api/collections/${collection.id}`, { method: 'PATCH', body: { name: name.trim() } })
+    await loadCollections()
+  }
+}
+
+async function deleteCollection(collection) {
+  if (!window.confirm(`Delete "${collection.name}"? Papers stay in the library.`)) return
+  await api(`/api/collections/${collection.id}`, { method: 'DELETE' })
+  if (collectionFilter.value === collection.id) collectionFilter.value = ''
+  await loadCollections()
+}
+
 async function addMember() {
   memberError.value = ''
   try {
@@ -351,12 +418,8 @@ function timeAgo(iso) {
         </button>
         <button v-if="canEdit" class="btn" @click="openFetch">＋ Fetch paper</button>
         <button v-if="canEdit" class="btn" @click="showImport = true">Import Zotero</button>
-        <button class="btn" @click="downloadText(`/api/libraries/${id}/export.bib`, `${library.name}.bib`)">
-          ↓ BibTeX
-        </button>
-        <button class="btn" @click="downloadText(`/api/libraries/${id}/notes/export.md`, `${library.name}-notes.md`)">
-          ↓ My notes
-        </button>
+        <button class="btn" @click="showExport = true">↓ Export</button>
+        <button v-if="canEdit" class="btn" @click="openDuplicates">⧉ Duplicates</button>
         <button v-if="canOwn" class="btn" @click="showMembers = true">Members</button>
         <button v-if="canOwn" class="btn" @click="openEdit">Edit</button>
         <button class="btn" @click="showActivity = !showActivity">
@@ -402,6 +465,10 @@ function timeAgo(iso) {
               {{ c.parent_id ? '– ' : '' }}{{ c.name }} ({{ c.paper_count }})
             </option>
           </select>
+          <button
+            v-if="canEdit" class="btn btn-ghost btn-icon" title="Manage collections"
+            aria-label="Manage collections" @click="showCollections = true"
+          >🗂</button>
           <div class="chips view-toggle" role="tablist" aria-label="View">
             <button class="chip" :class="{ active: viewMode === 'list' }" @click="setViewMode('list')">☰ List</button>
             <button class="chip" :class="{ active: viewMode === 'graph' }" @click="setViewMode('graph')">⌬ Graph</button>
@@ -558,6 +625,72 @@ function timeAgo(iso) {
       </form>
     </Modal>
 
+    <Modal v-if="showExport" title="Export" @close="showExport = false">
+      <div class="export-list">
+        <button class="btn" @click="downloadText(`/api/libraries/${id}/export.bib`, `${library.name}.bib`)">
+          BibTeX <span class="muted small">— LaTeX, pandoc</span>
+        </button>
+        <button class="btn" @click="downloadText(`/api/libraries/${id}/export.csl.json`, `${library.name}.csl.json`)">
+          CSL-JSON <span class="muted small">— pandoc/citeproc, Zotero</span>
+        </button>
+        <button class="btn" @click="downloadText(`/api/libraries/${id}/export.ris`, `${library.name}.ris`)">
+          RIS <span class="muted small">— EndNote, most reference managers</span>
+        </button>
+        <button class="btn" @click="downloadText(`/api/libraries/${id}/notes/export.md`, `${library.name}-notes.md`)">
+          My notes & highlights <span class="muted small">— Markdown review document</span>
+        </button>
+      </div>
+    </Modal>
+
+    <Modal v-if="showDuplicates" title="Duplicates" @close="showDuplicates = false">
+      <p v-if="duplicateGroups === null" class="muted small">Scanning for duplicates…</p>
+      <p v-else-if="!duplicateGroups.length" class="muted small">
+        No duplicates found — entries sharing a DOI, arXiv id, or title would
+        show up here (the classic case: a preprint and its published version).
+      </p>
+      <div v-for="(group, i) in duplicateGroups" :key="group[0].id" class="dup-group card">
+        <label v-for="p in group" :key="p.id" class="dup-row">
+          <input type="radio" :name="`keep-${i}`" :value="p.id" v-model="mergeKeep[i]" />
+          <span class="dup-info">
+            <span class="dup-title">{{ p.title }}</span>
+            <span class="muted small">
+              {{ p.year || '—' }} · {{ p.doi || p.arxiv_id || 'no id' }}
+              · {{ p.file_path ? 'has PDF' : 'no PDF' }}
+            </span>
+          </span>
+        </label>
+        <button class="btn btn-primary merge-btn" :disabled="mergeBusy" @click="mergeGroup(i)">
+          Merge into selected
+        </button>
+        <p class="muted small">
+          Notes, highlights, tags, collections, and reading progress all move
+          to the kept entry; a distinct PDF is kept as an attachment.
+        </p>
+      </div>
+      <p v-if="mergeError" class="error-text small">{{ mergeError }}</p>
+    </Modal>
+
+    <Modal v-if="showCollections" title="Collections" @close="showCollections = false">
+      <ul v-if="collections.length" class="collection-list">
+        <li v-for="c in collections" :key="c.id">
+          <span>{{ c.parent_id ? '– ' : '' }}{{ c.name }} <span class="muted small">{{ c.paper_count }}</span></span>
+          <span class="collection-actions">
+            <button class="btn btn-ghost btn-icon" :aria-label="`Rename ${c.name}`" @click="renameCollection(c)">✎</button>
+            <button class="btn btn-ghost btn-icon" :aria-label="`Delete ${c.name}`" @click="deleteCollection(c)">✕</button>
+          </span>
+        </li>
+      </ul>
+      <p v-else class="muted small">
+        Collections organize papers within the library — like folders, except
+        a paper can be in several. Add papers from their paper pages.
+      </p>
+      <form class="member-row collection-form" @submit.prevent="createCollection">
+        <input v-model="newCollection" placeholder="New collection name" aria-label="New collection" />
+        <button class="btn btn-primary">Create</button>
+      </form>
+      <p v-if="collectionError" class="error-text small">{{ collectionError }}</p>
+    </Modal>
+
     <Modal v-if="showMembers" title="Members" @close="showMembers = false">
       <ul class="member-list">
         <li v-for="member in library.members" :key="member.user.id">
@@ -654,6 +787,21 @@ function timeAgo(iso) {
 .fetch-actions { display: flex; gap: 8px; flex-wrap: wrap; }
 .import-form .hint { margin-top: 4px; }
 .import-result { color: var(--read); }
+
+.export-list { display: flex; flex-direction: column; gap: 8px; }
+.export-list .btn { justify-content: flex-start; gap: 8px; }
+
+.dup-group { padding: 14px; margin-bottom: 12px; display: flex; flex-direction: column; gap: 10px; }
+.dup-row { display: flex; align-items: flex-start; gap: 10px; cursor: pointer; }
+.dup-row input { width: auto; margin-top: 4px; }
+.dup-info { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.dup-title { font-weight: 550; }
+.merge-btn { align-self: flex-start; }
+
+.collection-list { list-style: none; padding: 0; margin: 0 0 14px; display: flex; flex-direction: column; gap: 8px; }
+.collection-list li { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+.collection-actions { display: flex; gap: 4px; }
+.collection-form { margin-top: 4px; }
 
 .member-list { list-style: none; padding: 0; margin: 10px 0 18px; display: flex; flex-direction: column; gap: 10px; }
 .member-list li { display: flex; justify-content: space-between; align-items: center; gap: 10px; }

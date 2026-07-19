@@ -1,0 +1,109 @@
+from pathlib import Path
+
+import pytest
+from conftest import auth, wait_job
+from fastapi.testclient import TestClient
+from test_gaps import seed
+
+from researchshelf.latex import detect_engine
+
+needs_engine = pytest.mark.skipif(
+    detect_engine() is None, reason="no LaTeX engine installed"
+)
+
+
+def test_manuscript_crud_and_citekeys(
+    client: TestClient, admin_token: str, library_dir: Path
+):
+    seed(client, admin_token, library_dir)
+    manuscript = client.post(
+        "/api/manuscripts", json={"name": "Attention Survey"}, headers=auth(admin_token)
+    ).json()
+    assert "\\bibliography{references}" in manuscript["content"]
+    assert manuscript["has_pdf"] is False
+
+    keys = client.get("/api/manuscripts/citekeys", headers=auth(admin_token)).json()
+    assert "vaswani2017attention" in keys.values()
+    bib = client.get("/api/manuscripts/bibliography.bib", headers=auth(admin_token)).text
+    assert "@article{vaswani2017attention," in bib
+
+    client.patch(
+        f"/api/manuscripts/{manuscript['id']}",
+        json={"name": "Renamed", "content": "x"},
+        headers=auth(admin_token),
+    )
+    listed = client.get("/api/manuscripts", headers=auth(admin_token)).json()
+    assert [m["name"] for m in listed] == ["Renamed"]
+    client.delete(f"/api/manuscripts/{manuscript['id']}", headers=auth(admin_token))
+    assert client.get("/api/manuscripts", headers=auth(admin_token)).json() == []
+
+
+def test_compile_without_engine_is_friendly(
+    client: TestClient, admin_token: str, monkeypatch
+):
+    from researchshelf.routers import manuscripts as router_module
+
+    manuscript = client.post(
+        "/api/manuscripts", json={"name": "M"}, headers=auth(admin_token)
+    ).json()
+    monkeypatch.setattr(router_module, "detect_engine", lambda: None)
+    resp = client.post(
+        f"/api/manuscripts/{manuscript['id']}/compile", headers=auth(admin_token)
+    )
+    assert resp.status_code == 422
+    assert "tectonic" in resp.json()["detail"]
+
+
+@needs_engine
+def test_real_compile_with_citation(
+    client: TestClient, admin_token: str, library_dir: Path
+):
+    seed(client, admin_token, library_dir)
+    manuscript = client.post(
+        "/api/manuscripts", json={"name": "Cited"}, headers=auth(admin_token)
+    ).json()
+    content = manuscript["content"].replace(
+        "\\section{Introduction}",
+        "\\section{Introduction}\nTransformers~\\cite{vaswani2017attention} changed everything.",
+    )
+    client.patch(
+        f"/api/manuscripts/{manuscript['id']}", json={"content": content},
+        headers=auth(admin_token),
+    )
+    job = client.post(
+        f"/api/manuscripts/{manuscript['id']}/compile", headers=auth(admin_token)
+    )
+    assert job.status_code == 202
+    report = wait_job(client, admin_token, job.json(), timeout=120)
+    assert report["ok"] is True, report["log_tail"]
+
+    pdf = client.get(f"/api/manuscripts/{manuscript['id']}/pdf", headers=auth(admin_token))
+    assert pdf.status_code == 200
+    assert pdf.content.startswith(b"%PDF")
+    detail = client.get(
+        f"/api/manuscripts/{manuscript['id']}", headers=auth(admin_token)
+    ).json()
+    assert detail["has_pdf"] is True
+    assert detail["compiled_at"] is not None
+
+
+@needs_engine
+def test_broken_tex_reports_log_not_failure(client: TestClient, admin_token: str):
+    manuscript = client.post(
+        "/api/manuscripts", json={"name": "Broken"}, headers=auth(admin_token)
+    ).json()
+    client.patch(
+        f"/api/manuscripts/{manuscript['id']}",
+        json={"content": "\\documentclass{article}\\begin{document}\\undefinedmacro\\end{document}"},
+        headers=auth(admin_token),
+    )
+    job = client.post(
+        f"/api/manuscripts/{manuscript['id']}/compile", headers=auth(admin_token)
+    ).json()
+    report = wait_job(client, admin_token, job, timeout=120)
+    assert report["ok"] is False
+    assert "undefinedmacro" in report["log_tail"].lower()
+    log = client.get(
+        f"/api/manuscripts/{manuscript['id']}/log", headers=auth(admin_token)
+    )
+    assert log.status_code == 200

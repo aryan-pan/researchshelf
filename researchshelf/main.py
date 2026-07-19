@@ -10,7 +10,7 @@ from . import __version__, fts
 from .config import Settings, get_settings
 from .jobs import JobManager
 from .models import Base
-from .routers import admin, annotations, auth, libraries, me, papers, projects
+from .routers import admin, annotations, auth, libraries, manuscripts, me, papers, projects
 
 STATIC_DIR = (Path(__file__).parent / "static").resolve()
 
@@ -50,6 +50,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     app.include_router(auth.router)
     app.include_router(libraries.router)
+    app.include_router(libraries.collections_router)
     app.include_router(me.router)
     app.include_router(papers.router)
     app.include_router(papers.attachments_router)
@@ -57,6 +58,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(annotations.router)
     app.include_router(admin.router)
     app.include_router(projects.router)
+    app.include_router(manuscripts.router)
 
     @app.get("/api/health", tags=["meta"])
     def health() -> dict:

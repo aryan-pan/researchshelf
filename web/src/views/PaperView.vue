@@ -24,6 +24,9 @@ const links = ref(null)
 const pdfInput = ref(null)
 const pdfBusy = ref(false)
 const pdfError = ref('')
+const collections = ref([])
+const myCollections = ref([])
+const addCollectionId = ref('')
 const audio = ref(null)
 const audioBusy = ref(false)
 const audioError = ref('')
@@ -74,7 +77,31 @@ onMounted(async () => {
   tags.value = paperTags
   links.value = paperLinks
   audio.value = paperAudio
+  ;[collections.value, myCollections.value] = await Promise.all([
+    api(`/api/libraries/${paper.value.library_id}/collections`),
+    api(`/api/papers/${props.id}/collections`),
+  ])
 })
+
+const inCollections = computed(() =>
+  collections.value.filter((c) => myCollections.value.includes(c.id))
+)
+const availableCollections = computed(() =>
+  collections.value.filter((c) => !myCollections.value.includes(c.id))
+)
+
+async function addToCollection() {
+  const id = Number(addCollectionId.value)
+  if (!id) return
+  await api(`/api/collections/${id}/papers/${props.id}`, { method: 'PUT' })
+  myCollections.value = [...myCollections.value, id]
+  addCollectionId.value = ''
+}
+
+async function removeFromCollection(collection) {
+  await api(`/api/collections/${collection.id}/papers/${props.id}`, { method: 'DELETE' })
+  myCollections.value = myCollections.value.filter((id) => id !== collection.id)
+}
 
 async function addTag() {
   const name = newTag.value.trim()
@@ -340,6 +367,21 @@ async function saveEdit() {
       </form>
     </div>
 
+    <div v-if="inCollections.length || (canEdit && availableCollections.length)" class="tags-line">
+      <span v-for="c in inCollections" :key="c.id" class="badge tag-badge">
+        🗂 {{ c.name }}
+        <button v-if="canEdit" class="tag-remove" :aria-label="`Remove from ${c.name}`"
+          @click="removeFromCollection(c)">✕</button>
+      </span>
+      <select
+        v-if="canEdit && availableCollections.length" v-model="addCollectionId"
+        class="collection-add" aria-label="Add to collection" @change="addToCollection"
+      >
+        <option value="">+ collection</option>
+        <option v-for="c in availableCollections" :key="c.id" :value="c.id">{{ c.name }}</option>
+      </select>
+    </div>
+
     <section v-if="paper.abstract && !editing" class="card block">
       <h2 class="block-title">Abstract</h2>
       <p class="abstract">{{ paper.abstract }}</p>
@@ -508,6 +550,14 @@ async function saveEdit() {
 .tag-remove:hover { opacity: 1; }
 .tag-input {
   width: 90px;
+  min-height: 26px;
+  padding: 2px 10px;
+  font-size: 13px;
+  border-radius: 999px;
+  background: transparent;
+}
+.collection-add {
+  width: auto;
   min-height: 26px;
   padding: 2px 10px;
   font-size: 13px;

@@ -36,8 +36,9 @@ Zotero-adjacent, but built around four things Zotero can't do well:
   is no capability that requires a desktop.
 - **Don't fight Zotero's moats — interoperate.** Capture: implement the
   Zotero connector's local HTTP protocol so the official browser extension
-  can save into ResearchShelf. Cite-while-you-write: punt; serve
-  BibTeX/CSL-JSON and let pandoc/LaTeX/Zotero handle documents.
+  can save into ResearchShelf. Word-processor cite-while-you-write: punt;
+  serve BibTeX/CSL-JSON/RIS and let pandoc/Word+Zotero handle those
+  documents. LaTeX writing, however, is native — see Manuscripts.
 
 ## Multi-user model
 
@@ -147,6 +148,24 @@ DELETE /api/annotations/{id}/comments/{cid}
 
 Highlights and comments also surface in the team activity feed. Roadmap:
 private-until-shared toggle.
+
+## Manuscripts — writing with your shelf
+
+An Overleaf-style LaTeX editor (CodeMirror + stex highlighting) with
+compile-on-demand and a PDF preview pane. Compilation is a background job
+in a scratch directory holding exactly two files: `main.tex` and a
+`references.bib` **generated from every library the owner can access**, in
+a stable order so citekey collision suffixes never move between compiles.
+The editor's cite picker searches libraries and inserts `\cite{<citekey>}`
+using the same deterministic map (`GET /api/manuscripts/citekeys`), so
+citations resolve without any .bib management. The engine is auto-detected
+— tectonic (recommended: single self-contained binary), latexmk, or a bare
+pdflatex+bibtex loop — with shell-escape disabled and a hard timeout.
+LaTeX errors are a normal outcome delivered in the job report's log tail,
+not a job failure. Compiled PDFs and logs are derived data under the data
+directory (`manuscripts/ms-{id}.pdf|.log`); table `manuscripts` holds the
+source. Roadmap: multi-file projects, figures/uploads, collaborative
+editing.
 
 ## Listening — text-to-speech narration
 
@@ -280,6 +299,7 @@ across both entry points.
 | `project_suggestions` | external paper metadata + source + reason + status |
 | `paper_references` | outgoing references per paper as raw DOI/arXiv identifiers |
 | `paper_audio` | one TTS narration per paper: file path under the data dir, provider, voice |
+| `manuscripts` | LaTeX sources: owner, optional project, content, compile timestamp |
 
 Papers are deduplicated within a library by file sha256; DOI/arXiv id are the
 cross-version identity keys used by enrichment, suggestion dedup, and
@@ -391,6 +411,13 @@ POST /api/libraries/{id}/citations/refresh   editor: fetch references from S2
 POST /api/libraries/{id}/import/zotero       editor: import a Zotero data dir path
 POST /api/libraries/{id}/import/zotero-archive  editor: import an uploaded zip
 GET  /api/libraries/{id}/export.bib          always-current BibTeX
+GET  /api/libraries/{id}/export.csl.json     CSL-JSON (pandoc/citeproc)
+GET  /api/libraries/{id}/export.ris          RIS (EndNote et al.)
+GET  /api/libraries/{id}/duplicates          probable-duplicate groups
+POST /api/libraries/{id}/duplicates/merge    editor: merge into one entry
+POST /api/libraries/{id}/collections         editor: create collection
+PATCH/DELETE /api/collections/{id}           editor: rename / delete (children move up)
+PUT/DELETE /api/collections/{id}/papers/{pid}  editor: collection membership
 GET  /api/libraries/{id}/notes/export.md     my notes as a review document
 
 GET    /api/papers/{id}
@@ -423,6 +450,14 @@ GET  /api/projects/{id}/suggestions?status_filter=
 POST /api/projects/{id}/suggestions          agents: propose papers (idempotent)
 POST /api/projects/{id}/suggestions/{sid}/status
 POST /api/projects/{id}/refresh              built-in arXiv + OpenAlex discovery
+
+GET/POST /api/manuscripts                    my LaTeX manuscripts
+GET/PATCH/DELETE /api/manuscripts/{id}
+POST /api/manuscripts/{id}/compile           202 job; errors land in the log
+GET  /api/manuscripts/{id}/pdf               compiled PDF
+GET  /api/manuscripts/{id}/log               last compile log
+GET  /api/manuscripts/citekeys               paper id → citekey map
+GET  /api/manuscripts/bibliography.bib       the generated references.bib
 ```
 
 ## Web UI
@@ -451,7 +486,10 @@ graphs and per-paper connections, direct PDF upload with drag-and-drop,
 per-paper attachments, background jobs, admin console (users, API keys,
 server settings, integrations, theming), MCP server for agents
 (`researchshelf-mcp`), text-to-speech narration with an embedded player
-(Kokoro local / OpenAI / ElevenLabs).
+(Kokoro local / OpenAI / ElevenLabs) with click-in-text resume,
+CSL-JSON/RIS export, native collections, duplicate merge, and the
+in-browser LaTeX manuscript editor with compile/preview and
+cite-from-shelf.
 
 **Next — capture & reading depth**
 Watch folders; OCR fallback for scanned PDFs feeding the FTS index;
