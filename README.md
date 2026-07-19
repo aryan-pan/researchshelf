@@ -41,6 +41,8 @@ primitive — not an add-on.
   filterable in the library view
 - **Full-text search inside the PDFs** (SQLite FTS5) with match snippets —
   "which paper mentioned X?" is one search box away, alongside metadata search
+- **Saved searches**: keep any query + filter combination as a named chip
+  and jump back to it in one click
 - **Tags** with one-click filtering (imported from Zotero too)
 - **Collections** you can create, rename, nest, and delete — add papers
   from their pages, filter the library by them (Zotero imports arrive as
@@ -72,6 +74,9 @@ primitive — not an add-on.
   → "🎧 From here"). Voices are the good kind: Kokoro running locally on
   your server (open weights, nothing leaves your machine), or OpenAI /
   ElevenLabs via API key
+- **Download the highlighted PDF**: everyone's highlights embed as
+  standard PDF annotations (comments in the popup notes) — they open in
+  Acrobat, Zotero, or any tablet reader
 - **Group highlights & comments, Google-Docs style**: select text to
   highlight it (four colors) or start a comment thread; everyone in the
   library sees them, replies in-line, and clicks a thread to jump to the
@@ -102,6 +107,8 @@ primitive — not an add-on.
   sources — arXiv and OpenAlex** (which covers journals and conferences
   beyond preprints), refreshed automatically when you open the project —
   accept or dismiss like email
+- **Subscribe the inbox to RSS/Atom feeds** — journal alerts, conference
+  pages, lab blogs — and their new entries arrive alongside keyword matches
 - A per-project **citation graph** shows how the collected papers relate to
   each other
 - Agent-ready: `GET /api/projects/{id}/brief` renders the whole project as
@@ -203,7 +210,7 @@ relay on your machine automatically.
 
 Click the Zotero button on a publisher or arXiv page: the PDF plus the
 translator's clean metadata (title, authors, venue, DOI, tags) land in your
-library. Quit Zotero itself first — both listen on the same port. Captures
+library, and the page snapshot is kept as an attachment on the entry. Quit Zotero itself first — both listen on the same port. Captures
 without a PDF become metadata-only entries you can attach the file to later.
 
 **A note on publisher access.** ResearchShelf only downloads PDFs from

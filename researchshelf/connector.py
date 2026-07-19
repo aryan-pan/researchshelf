@@ -141,7 +141,26 @@ def build_app(
 
     @app.post("/connector/saveSnapshot")
     @app.post("/connector/saveSingleFile")
-    async def save_snapshot() -> JSONResponse:
+    async def save_snapshot(request: Request) -> JSONResponse:
+        """Page snapshots become an attachment on the captured paper — the
+        page as you saw it, next to the PDF. Best effort: a snapshot that
+        arrives before its paper exists is skipped."""
+        body = await request.json()
+        state = session(body.get("sessionID", ""))
+        html = body.get("snapshotContent") or ""
+        paper_id = None
+        for key, item in state["items"].items():
+            if item.get("url") == body.get("url") and key in state["papers"]:
+                paper_id = state["papers"][key]
+                break
+        if paper_id is None and len(state["papers"]) == 1:
+            paper_id = next(iter(state["papers"].values()))
+        if html and paper_id is not None:
+            with contextlib.suppress(Exception):
+                await client.post(
+                    f"/api/papers/{paper_id}/attachments",
+                    files={"files": ("snapshot.html", html.encode(), "text/html")},
+                )
         return JSONResponse({}, status_code=201)
 
     @app.post("/connector/updateSession")

@@ -1,11 +1,12 @@
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile, status
+from fastapi import APIRouter, Depends, File, HTTPException, Request, Response, UploadFile, status
 from fastapi.responses import FileResponse, PlainTextResponse
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from .. import tts
+from ..annotated_pdf import annotated_pdf
 from ..bibtex import paper_to_bibtex
 from ..citations import replace_references
 from ..config import Settings
@@ -128,6 +129,31 @@ def attach_paper_file(
     db.commit()
     db.refresh(paper)
     return paper
+
+
+@router.get("/{paper_id}/export.pdf")
+def export_annotated_pdf(
+    paper_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """The paper's PDF with all shared highlights embedded as standard PDF
+    annotations (comments in the popup notes) — readable in Acrobat,
+    Zotero, or any tablet reader."""
+    paper = _get_paper(db, user, paper_id, Role.viewer)
+    if not paper.file_path:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "This entry has no PDF yet")
+    root = Path(paper.library.folder_path).resolve()
+    pdf_path = (root / paper.file_path).resolve()
+    if not pdf_path.is_relative_to(root) or not pdf_path.is_file():
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "File missing from library folder")
+    content = annotated_pdf(db, paper, pdf_path)
+    filename = f"{Path(paper.file_path).stem}-annotated.pdf"
+    return Response(
+        content,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
 
 
 @router.post("/{paper_id}/audio", response_model=JobOut, status_code=202)

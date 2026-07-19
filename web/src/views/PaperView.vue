@@ -353,6 +353,11 @@ async function saveEdit() {
         >{{ s.label }}</button>
       </div>
       <button v-if="canEdit && !editing" class="btn btn-ghost" @click="startEdit">Edit details</button>
+      <button
+        v-if="paper.file_path" class="btn btn-ghost"
+        title="The PDF with everyone's highlights embedded as standard annotations"
+        @click="downloadBlob(`/api/papers/${id}/export.pdf`, `${paper.title.slice(0, 60)}-annotated.pdf`)"
+      >⇓ Highlighted PDF</button>
     </div>
     <p v-if="pdfError" class="error-text small pdf-error">{{ pdfError }}</p>
 

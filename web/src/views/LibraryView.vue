@@ -60,6 +60,7 @@ const mergeError = ref('')
 const showCollections = ref(false)
 const newCollection = ref('')
 const collectionError = ref('')
+const savedSearches = ref([])
 let jobTimer = null
 
 onBeforeUnmount(() => clearInterval(jobTimer))
@@ -83,7 +84,7 @@ watch([query, statusFilter, collectionFilter, tagFilter], loadPapers)
 
 async function load() {
   library.value = await api(`/api/libraries/${props.id}`)
-  await Promise.all([loadPapers(), loadActivity(), loadCollections(), loadInsights()])
+  await Promise.all([loadPapers(), loadActivity(), loadCollections(), loadInsights(), loadSearches()])
   if (viewMode.value === 'graph' && !graph.value) await loadGraph()
   // Resume tracking a scan/import that kept running while we were away.
   const jobs = await api(`/api/libraries/${props.id}/jobs`)
@@ -312,6 +313,45 @@ async function importZotero() {
   }
 }
 
+async function loadSearches() {
+  savedSearches.value = await api(`/api/libraries/${props.id}/searches`)
+}
+
+const hasActiveFilters = computed(() =>
+  Boolean(query.value || statusFilter.value || tagFilter.value || collectionFilter.value)
+)
+
+async function saveCurrentSearch() {
+  const name = window.prompt(
+    'Name this search',
+    query.value || tagFilter.value || 'My search'
+  )
+  if (!name?.trim()) return
+  await api(`/api/libraries/${props.id}/searches`, {
+    method: 'POST',
+    body: {
+      name: name.trim(),
+      query: query.value,
+      status: statusFilter.value,
+      tag: tagFilter.value,
+      collection_id: collectionFilter.value || null,
+    },
+  })
+  await loadSearches()
+}
+
+function applySearch(search) {
+  query.value = search.query
+  statusFilter.value = search.status
+  tagFilter.value = search.tag
+  collectionFilter.value = search.collection_id || ''
+}
+
+async function removeSearch(search) {
+  await api(`/api/libraries/${props.id}/searches/${search.id}`, { method: 'DELETE' })
+  savedSearches.value = savedSearches.value.filter((s) => s.id !== search.id)
+}
+
 async function openDuplicates() {
   showDuplicates.value = true
   mergeError.value = ''
@@ -473,6 +513,16 @@ function timeAgo(iso) {
             <button class="chip" :class="{ active: viewMode === 'list' }" @click="setViewMode('list')">☰ List</button>
             <button class="chip" :class="{ active: viewMode === 'graph' }" @click="setViewMode('graph')">⌬ Graph</button>
           </div>
+        </div>
+
+        <div v-if="(savedSearches.length || hasActiveFilters) && viewMode === 'list'" class="chips tag-row">
+          <button
+            v-for="s in savedSearches" :key="s.id" class="chip saved-chip"
+            :title="s.query || s.tag || s.status" @click="applySearch(s)"
+          >☆ {{ s.name }}
+            <span class="chip-remove" role="button" :aria-label="`Delete saved search ${s.name}`"
+              @click.stop="removeSearch(s)">✕</span></button>
+          <button v-if="hasActiveFilters" class="chip" @click="saveCurrentSearch">＋ Save this search</button>
         </div>
 
         <div v-if="libraryTags.length && viewMode === 'list'" class="chips tag-row">
@@ -770,6 +820,9 @@ function timeAgo(iso) {
 .collection-select { width: auto; max-width: 240px; }
 .tag-row { margin-bottom: 12px; }
 .tag-chip { flex: none; }
+.saved-chip { flex: none; display: inline-flex; align-items: center; gap: 6px; }
+.chip-remove { opacity: 0.55; font-size: 10px; }
+.chip-remove:hover { opacity: 1; }
 .main-col { border-radius: var(--radius); }
 .main-col.drop-active {
   outline: 2px dashed var(--accent);

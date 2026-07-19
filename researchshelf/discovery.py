@@ -1,7 +1,9 @@
-"""Built-in paper discovery for project inboxes. arXiv is the first source;
-anything else can post suggestions through the API instead."""
+"""Built-in paper discovery for project inboxes: arXiv and OpenAlex keyword
+search, plus arbitrary RSS/Atom feeds (journal alerts, lab blogs). Anything
+else can post suggestions through the API instead."""
 
 import logging
+import re
 import xml.etree.ElementTree as ET
 
 import httpx
@@ -12,6 +14,85 @@ ARXIV_API = "https://export.arxiv.org/api/query"
 OPENALEX_API = "https://api.openalex.org/works"
 ATOM = "{http://www.w3.org/2005/Atom}"
 ARXIV_NS = "{http://arxiv.org/schemas/atom}"
+
+_DOI_RE = re.compile(r"\b(10\.\d{4,9}/[^\s\"'<>?#]+)", re.IGNORECASE)
+_ARXIV_URL_RE = re.compile(r"arxiv\.org/(?:abs|pdf)/(\d{4}\.\d{4,5})", re.IGNORECASE)
+_TAG_RE = re.compile(r"<[^>]+>")
+_YEAR_RE = re.compile(r"\b(19|20)\d{2}\b")
+
+
+def fetch_feed(url: str, timeout: float = 15) -> tuple[str, list[dict]]:
+    """Fetch and parse an RSS/Atom feed. Failures return ('', [])."""
+    try:
+        resp = httpx.get(url, timeout=timeout, follow_redirects=True)
+        resp.raise_for_status()
+        return parse_feed(resp.text)
+    except Exception as exc:
+        logger.warning("feed fetch failed for %s: %s", url, exc)
+        return "", []
+
+
+def parse_feed(xml_text: str) -> tuple[str, list[dict]]:
+    """(feed title, suggestion dicts) from RSS 2.0 or Atom."""
+    root = ET.fromstring(xml_text)
+    if root.tag == f"{ATOM}feed":
+        feed_title = (root.findtext(f"{ATOM}title") or "").strip()
+        items = [
+            (
+                entry.findtext(f"{ATOM}title") or "",
+                next(
+                    (link.get("href") for link in entry.findall(f"{ATOM}link")
+                     if link.get("rel") in (None, "alternate")),
+                    None,
+                ),
+                entry.findtext(f"{ATOM}published") or entry.findtext(f"{ATOM}updated") or "",
+                entry.findtext(f"{ATOM}summary") or entry.findtext(f"{ATOM}content") or "",
+                [a.findtext(f"{ATOM}name") or "" for a in entry.findall(f"{ATOM}author")],
+            )
+            for entry in root.findall(f"{ATOM}entry")
+        ]
+    else:  # RSS 2.0
+        channel = root.find("channel")
+        if channel is None:
+            return "", []
+        feed_title = (channel.findtext("title") or "").strip()
+        dc = "{http://purl.org/dc/elements/1.1/}"
+        items = [
+            (
+                item.findtext("title") or "",
+                item.findtext("link") or item.findtext("guid"),
+                item.findtext("pubDate") or item.findtext(f"{dc}date") or "",
+                item.findtext("description") or "",
+                [c.text or "" for c in item.findall(f"{dc}creator")],
+            )
+            for item in channel.findall("item")
+        ]
+
+    suggestions = []
+    for title, link, date, summary, authors in items:
+        title = " ".join(title.split())
+        if not title:
+            continue
+        haystack = f"{link or ''} {summary}"
+        doi_match = _DOI_RE.search(haystack)
+        arxiv_match = _ARXIV_URL_RE.search(haystack)
+        year_match = _YEAR_RE.search(date)
+        abstract = " ".join(_TAG_RE.sub(" ", summary).split())[:1200] or None
+        suggestions.append(
+            {
+                "title": title,
+                "authors": [a for a in authors if a][:6],
+                "year": int(year_match.group()) if year_match else None,
+                "venue": feed_title or None,
+                "doi": doi_match.group(1).rstrip(".,;") if doi_match else None,
+                "arxiv_id": arxiv_match.group(1) if arxiv_match else None,
+                "abstract": abstract,
+                "url": link,
+                "source": "feed",
+                "reason": f"From feed: {feed_title}" if feed_title else "",
+            }
+        )
+    return feed_title, suggestions
 
 
 def fetch_openalex(

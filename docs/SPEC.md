@@ -75,6 +75,9 @@ Suggestions arrive from two sources:
   automatically when a project is opened and its last refresh is stale, so
   the inbox refills as you work. Additional built-in sources (Crossref
   alerts) follow the same insert path.
+- **Feeds**: RSS/Atom subscriptions per project (journal alert feeds,
+  conference pages, lab blogs). Entries are parsed for DOI/arXiv ids where
+  present; items without either are deduplicated by URL.
 - **Agents**: any process holding a user token can post suggestions.
 
 Deduplication is by DOI / arXiv id against both existing suggestions and
@@ -300,6 +303,8 @@ across both entry points.
 | `paper_references` | outgoing references per paper as raw DOI/arXiv identifiers |
 | `paper_audio` | one TTS narration per paper: file path under the data dir, provider, voice |
 | `manuscripts` | LaTeX sources: owner, optional project, content, compile timestamp |
+| `saved_searches` | per-user named library searches (query, status, tag, collection) |
+| `project_feeds` | RSS/Atom subscriptions feeding project inboxes |
 
 Papers are deduplicated within a library by file sha256; DOI/arXiv id are the
 cross-version identity keys used by enrichment, suggestion dedup, and
@@ -410,6 +415,7 @@ GET  /api/libraries/{id}/graph               citation graph across the library
 POST /api/libraries/{id}/citations/refresh   editor: fetch references from S2
 POST /api/libraries/{id}/import/zotero       editor: import a Zotero data dir path
 POST /api/libraries/{id}/import/zotero-archive  editor: import an uploaded zip
+GET/POST /api/libraries/{id}/searches        my saved searches (DELETE .../{sid})
 GET  /api/libraries/{id}/export.bib          always-current BibTeX
 GET  /api/libraries/{id}/export.csl.json     CSL-JSON (pandoc/citeproc)
 GET  /api/libraries/{id}/export.ris          RIS (EndNote et al.)
@@ -450,6 +456,8 @@ GET  /api/projects/{id}/suggestions?status_filter=
 POST /api/projects/{id}/suggestions          agents: propose papers (idempotent)
 POST /api/projects/{id}/suggestions/{sid}/status
 POST /api/projects/{id}/refresh              built-in arXiv + OpenAlex discovery
+
+GET/POST/DELETE /api/projects/{id}/feeds     RSS/Atom subscriptions → inbox
 
 GET/POST /api/manuscripts                    my LaTeX manuscripts
 GET/PATCH/DELETE /api/manuscripts/{id}
