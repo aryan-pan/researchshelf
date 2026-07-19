@@ -6,7 +6,7 @@ readme = "README.md"
 license = { text = "AGPL-3.0-only" }
 keywords = ["research", "papers", "pdf", "self-hosted", "zotero", "library", "latex", "reference-manager"]
 classifiers = [
-    "License :: OSI Approved :: GNU Affero General Public License v3 (AGPLv3)",
+    "License :: OSI Approved :: GNU Affero General Public License v3",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Framework :: FastAPI",
