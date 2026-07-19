@@ -1,9 +1,9 @@
 <script setup>
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import * as pdfjs from 'pdfjs-dist'
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 import 'pdfjs-dist/web/pdf_viewer.css'
-import { api, authorizedUrl, currentUser } from '../api.js'
+import { api, authorizedUrl, currentUser, token } from '../api.js'
 
 pdfjs.GlobalWorkerOptions.workerSrc = workerUrl
 
@@ -18,6 +18,19 @@ const zoom = ref(1)
 const status = ref('')
 const error = ref('')
 const scroller = ref(null)
+
+const audioInfo = ref(null)
+const listenOpen = ref(false)
+const listenNote = ref('')
+const audioEl = ref(null)
+let normTranscript = ''
+let audioPosSaved = 0
+
+const audioSrc = computed(() =>
+  audioInfo.value
+    ? `/api/papers/${props.id}/audio/file?token=${encodeURIComponent(token.value)}`
+    : ''
+)
 
 const annotations = ref([])
 const panelOpen = ref(false)
@@ -65,16 +78,100 @@ onMounted(async () => {
     }
     document.addEventListener('pointerup', onPointerUp)
     syncTimer = setInterval(syncAnnotations, 5000)
+    loadNarration()
   } catch (e) {
     error.value = e.message || 'Could not load PDF'
   }
 })
+
+/* ---------- listen: narration follows the text ---------- */
+
+const normalize = (s) => s.toLowerCase().replace(/[^a-z0-9]+/g, '')
+
+async function loadNarration() {
+  try {
+    audioInfo.value = await api(`/api/papers/${props.id}/audio`)
+    if (audioInfo.value) {
+      normTranscript = normalize(await api(`/api/papers/${props.id}/audio/transcript`, { raw: true }))
+    }
+  } catch {
+    normTranscript = '' // narration without a transcript: playback only
+  }
+}
+
+async function jumpToText(rawText) {
+  const el = audioEl.value
+  if (!el || !normTranscript) return false
+  const query = normalize(rawText)
+  let index = -1
+  // Long quotes can straddle transcript cleanup differences; back off.
+  for (const length of [80, 40, 20, 12]) {
+    index = normTranscript.indexOf(query.slice(0, length))
+    if (index >= 0) break
+  }
+  if (index < 0 || query.length < 8) {
+    listenNote.value = "Couldn't find this passage in the narration."
+    setTimeout(() => (listenNote.value = ''), 2500)
+    return false
+  }
+  if (!el.duration) {
+    await new Promise((resolve) =>
+      el.addEventListener('loadedmetadata', resolve, { once: true })
+    )
+  }
+  el.currentTime = (index / normTranscript.length) * el.duration
+  el.play()
+  return true
+}
+
+async function listenFromSelection() {
+  const quote = popover.value?.quote || ''
+  popover.value = null
+  window.getSelection()?.removeAllRanges()
+  listenOpen.value = true
+  await nextTick() // the bar (and its <audio>) must exist before seeking
+  jumpToText(quote)
+}
+
+function textFromClick(target) {
+  const span = target instanceof Element ? target.closest('.textLayer span') : null
+  if (!span) return ''
+  let text = span.textContent || ''
+  let next = span.nextElementSibling
+  while (text.length < 90 && next) {
+    text += ' ' + (next.textContent || '')
+    next = next.nextElementSibling
+  }
+  return text
+}
+
+function onAudioLoaded() {
+  const saved = Number(localStorage.getItem(`rs-audio-pos-${props.id}`) || 0)
+  const el = audioEl.value
+  if (el && saved > 5 && saved < el.duration - 5) el.currentTime = saved
+}
+
+function onAudioTime() {
+  const now = Date.now()
+  if (now - audioPosSaved > 5000) {
+    audioPosSaved = now
+    saveAudioPosition()
+  }
+}
+
+function saveAudioPosition() {
+  const el = audioEl.value
+  if (el && el.currentTime > 5 && el.currentTime < el.duration - 5) {
+    localStorage.setItem(`rs-audio-pos-${props.id}`, String(el.currentTime))
+  }
+}
 
 onBeforeUnmount(() => {
   observer?.disconnect()
   document.removeEventListener('pointerup', onPointerUp)
   clearTimeout(saveTimer)
   clearInterval(syncTimer)
+  saveAudioPosition()
   if (currentPage.value !== lastSavedPage) saveProgress()
   pdf?.destroy()
 })
@@ -309,6 +406,12 @@ function onPageClick(event, pageNum, holder) {
     activeId.value = hit.id
     panelOpen.value = true
     redrawAllHighlights()
+    return
+  }
+  // Plain click on text while the listen bar is open: narrate from here.
+  if (listenOpen.value) {
+    const text = textFromClick(event.target)
+    if (text.trim()) jumpToText(text)
   }
 }
 
@@ -405,6 +508,10 @@ async function setZoom(delta) {
         <span class="muted small pages" v-if="pageCount">{{ currentPage }} / {{ pageCount }}</span>
         <button class="btn btn-ghost btn-icon" @click="setZoom(-0.2)" aria-label="Zoom out">−</button>
         <button class="btn btn-ghost btn-icon" @click="setZoom(0.2)" aria-label="Zoom in">+</button>
+        <button v-if="audioInfo" class="btn btn-ghost" :class="{ 'panel-toggle-active': listenOpen }"
+          aria-label="Listen" @click="listenOpen = !listenOpen">
+          🎧
+        </button>
         <button class="btn btn-ghost" :class="{ 'panel-toggle-active': panelOpen }"
           @click="panelOpen = !panelOpen">
           ✎ {{ annotations.length }}
@@ -415,6 +522,16 @@ async function setZoom(delta) {
       </div>
     </header>
     <div v-if="error" class="empty"><span class="glyph">⚠️</span>{{ error }}</div>
+
+    <div v-if="listenOpen && audioInfo" class="listen-bar">
+      <audio
+        ref="audioEl" controls preload="metadata" class="listen-audio" :src="audioSrc"
+        @loadedmetadata="onAudioLoaded" @timeupdate="onAudioTime" @pause="saveAudioPosition"
+      />
+      <span class="muted small listen-hint" :class="{ 'error-text': listenNote }">
+        {{ listenNote || 'Click any sentence in the paper to listen from there.' }}
+      </span>
+    </div>
 
     <div class="reader-body">
       <div ref="scroller" class="scroller" @scroll.passive="trackPage" />
@@ -468,6 +585,10 @@ async function setZoom(delta) {
           :aria-label="`Highlight ${c}`" @click="createHighlight(c)"
         ></button>
         <button class="btn btn-ghost popover-comment" @click="popover.mode = 'comment'">💬 Comment</button>
+        <button
+          v-if="audioInfo" class="btn btn-ghost popover-comment"
+          @click="listenFromSelection"
+        >🎧 From here</button>
       </template>
       <form v-else class="popover-form" @submit.prevent="createHighlight('yellow', popover.text)">
         <textarea
@@ -515,6 +636,22 @@ async function setZoom(delta) {
 @media (max-width: 640px) {
   .reader-title { display: none; }
   .reader-bar { justify-content: space-between; }
+}
+
+.listen-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 8px 12px;
+  background: var(--bg);
+  border-bottom: 1px solid var(--border);
+  flex: none;
+}
+.listen-audio { height: 36px; flex: 1; min-width: 240px; max-width: 520px; }
+.listen-hint { flex: 1; min-width: 200px; }
+@media (max-width: 640px) {
+  .listen-hint { display: none; }
 }
 
 .reader-body { flex: 1; display: flex; min-height: 0; }

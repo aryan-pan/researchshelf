@@ -1,13 +1,22 @@
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
+from fastapi import APIRouter, Depends, File, HTTPException, Request, Response, UploadFile, status
 from fastapi.responses import FileResponse, PlainTextResponse
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
+from .. import tts
+from ..annotated_pdf import annotated_pdf
 from ..bibtex import paper_to_bibtex
 from ..citations import replace_references
-from ..deps import get_current_user, get_db, get_library_with_role
+from ..config import Settings
+from ..deps import (
+    get_current_user,
+    get_db,
+    get_library_with_role,
+    get_settings_dep,
+    resolve_token,
+)
 from ..ingest import (
     ATTACHMENTS_DIR,
     attach_pdf,
@@ -17,8 +26,10 @@ from ..ingest import (
     unique_destination,
 )
 from ..models import (
+    CollectionPaper,
     Note,
     Paper,
+    PaperAudio,
     PaperFile,
     PaperReference,
     PaperTag,
@@ -28,8 +39,10 @@ from ..models import (
     User,
 )
 from ..schemas import (
+    JobOut,
     NoteIn,
     NoteOut,
+    PaperAudioOut,
     PaperFileOut,
     PaperLinks,
     PaperOut,
@@ -40,6 +53,7 @@ from ..schemas import (
     ReferencesPutResult,
     TagsPut,
 )
+from ..server_settings import all_settings
 
 router = APIRouter(prefix="/api/papers", tags=["papers"])
 
@@ -115,6 +129,135 @@ def attach_paper_file(
     db.commit()
     db.refresh(paper)
     return paper
+
+
+@router.get("/{paper_id}/export.pdf")
+def export_annotated_pdf(
+    paper_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """The paper's PDF with all shared highlights embedded as standard PDF
+    annotations (comments in the popup notes) — readable in Acrobat,
+    Zotero, or any tablet reader."""
+    paper = _get_paper(db, user, paper_id, Role.viewer)
+    if not paper.file_path:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "This entry has no PDF yet")
+    root = Path(paper.library.folder_path).resolve()
+    pdf_path = (root / paper.file_path).resolve()
+    if not pdf_path.is_relative_to(root) or not pdf_path.is_file():
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "File missing from library folder")
+    content = annotated_pdf(db, paper, pdf_path)
+    filename = f"{Path(paper.file_path).stem}-annotated.pdf"
+    return Response(
+        content,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+@router.post("/{paper_id}/audio", response_model=JobOut, status_code=202)
+def generate_audio(
+    paper_id: int,
+    request: Request,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+    settings: Settings = Depends(get_settings_dep),
+):
+    """Narrate the paper with the configured text-to-speech provider, as a
+    background job; poll GET /api/jobs/{id}."""
+    paper = _get_paper(db, user, paper_id, Role.editor)
+    conf = all_settings(db)
+    if not conf.get("tts_provider"):
+        raise HTTPException(
+            422,
+            "No text-to-speech provider is configured. An admin can pick one "
+            "under Settings → Server → Listening.",
+        )
+    data_dir = settings.data_dir
+
+    def work(job_db: Session) -> dict:
+        job_paper = job_db.get(Paper, paper_id)
+        return tts.generate_paper_audio(job_db, job_paper, all_settings(job_db), data_dir)
+
+    return request.app.state.jobs.start("tts", paper.library_id, work)
+
+
+@router.get("/{paper_id}/audio", response_model=PaperAudioOut | None)
+def get_audio(
+    paper_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    _get_paper(db, user, paper_id, Role.viewer)
+    audio = db.scalar(select(PaperAudio).where(PaperAudio.paper_id == paper_id))
+    if audio is None:
+        return None
+    out = PaperAudioOut.model_validate(audio)
+    out.media_type = "audio/wav" if audio.file_path.endswith(".wav") else "audio/mpeg"
+    return out
+
+
+@router.get("/{paper_id}/audio/file")
+def get_audio_file(
+    paper_id: int,
+    request: Request,
+    token: str = "",
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings_dep),
+):
+    """Stream the narration. Accepts the token as a query parameter because
+    the browser's <audio> element cannot send an Authorization header (and
+    range requests for seeking must come from the element itself)."""
+    auth_header = request.headers.get("authorization", "")
+    raw = token or auth_header.removeprefix("Bearer ").strip()
+    user = resolve_token(db, raw) if raw else None
+    if user is None:
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Not authenticated")
+    _get_paper(db, user, paper_id, Role.viewer)
+    audio = db.scalar(select(PaperAudio).where(PaperAudio.paper_id == paper_id))
+    file_path = (settings.data_dir / audio.file_path) if audio else None
+    if file_path is None or not file_path.is_file():
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "No narration for this paper yet")
+    media_type = "audio/wav" if audio.file_path.endswith(".wav") else "audio/mpeg"
+    return FileResponse(file_path, media_type=media_type)
+
+
+@router.get("/{paper_id}/audio/transcript", response_class=PlainTextResponse)
+def get_audio_transcript(
+    paper_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+    settings: Settings = Depends(get_settings_dep),
+):
+    """The exact text that was narrated. The reader maps a clicked passage
+    to its offset here, then seeks the audio proportionally."""
+    _get_paper(db, user, paper_id, Role.viewer)
+    audio = db.scalar(select(PaperAudio).where(PaperAudio.paper_id == paper_id))
+    path = (settings.data_dir / audio.file_path).with_suffix(".txt") if audio else None
+    if path is None or not path.is_file():
+        raise HTTPException(
+            status.HTTP_404_NOT_FOUND,
+            "No transcript for this narration (regenerate to get one)",
+        )
+    return PlainTextResponse(path.read_text(encoding="utf-8"))
+
+
+@router.delete("/{paper_id}/audio", status_code=204)
+def delete_audio(
+    paper_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+    settings: Settings = Depends(get_settings_dep),
+):
+    _get_paper(db, user, paper_id, Role.editor)
+    audio = db.scalar(select(PaperAudio).where(PaperAudio.paper_id == paper_id))
+    if audio is not None:
+        file_path = settings.data_dir / audio.file_path
+        file_path.unlink(missing_ok=True)
+        file_path.with_suffix(".txt").unlink(missing_ok=True)
+        db.delete(audio)
+        db.commit()
 
 
 attachments_router = APIRouter(prefix="/api/attachments", tags=["papers"])
@@ -271,6 +414,19 @@ def paper_links(
         cited_by=cited_by,
         external_reference_count=len(refs) - len(references),
     )
+
+
+@router.get("/{paper_id}/collections", response_model=list[int])
+def paper_collections(
+    paper_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """Ids of the collections this paper belongs to."""
+    _get_paper(db, user, paper_id, Role.viewer)
+    return db.scalars(
+        select(CollectionPaper.collection_id).where(CollectionPaper.paper_id == paper_id)
+    ).all()
 
 
 @router.get("/{paper_id}/attachments", response_model=list[PaperFileOut])

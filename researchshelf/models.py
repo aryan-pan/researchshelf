@@ -209,6 +209,23 @@ class PaperFile(Base):
     added_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 
+class PaperAudio(Base):
+    """Generated text-to-speech narration for a paper. The audio file is
+    derived data and lives under the server's data directory (not the
+    library folder, which holds only the user's own files)."""
+
+    __tablename__ = "paper_audio"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    paper_id: Mapped[int] = mapped_column(ForeignKey("papers.id"), unique=True, index=True)
+    file_path: Mapped[str] = mapped_column(Text)  # relative to the data directory
+    provider: Mapped[str] = mapped_column(String(32))
+    voice: Mapped[str] = mapped_column(String(64), default="")
+    file_size: Mapped[int] = mapped_column(Integer, default=0)
+    text_chars: Mapped[int] = mapped_column(Integer, default=0)
+    generated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
 class PaperReference(Base):
     """One outgoing reference from a paper, stored as raw identifiers.
     Graph edges are resolved at query time by matching DOI/arXiv id against
@@ -287,6 +304,57 @@ class ProjectSuggestion(Base):
     @authors.setter
     def authors(self, value: list[str]) -> None:
         self.authors_json = json.dumps(value)
+
+
+class SavedSearch(Base):
+    """A named library search a user returns to — query plus filters."""
+
+    __tablename__ = "saved_searches"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    library_id: Mapped[int] = mapped_column(ForeignKey("libraries.id"), index=True)
+    name: Mapped[str] = mapped_column(String(100))
+    query: Mapped[str] = mapped_column(Text, default="")
+    status: Mapped[str] = mapped_column(String(16), default="")
+    tag: Mapped[str] = mapped_column(String(100), default="")
+    collection_id: Mapped[int | None] = mapped_column(
+        ForeignKey("collections.id"), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class ProjectFeed(Base):
+    """An RSS/Atom feed (journal alerts, lab blogs) whose new entries land
+    in the project's suggestion inbox on refresh."""
+
+    __tablename__ = "project_feeds"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id"), index=True)
+    url: Mapped[str] = mapped_column(Text)
+    title: Mapped[str] = mapped_column(String(255), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class Manuscript(Base):
+    """A LaTeX document edited and compiled in the browser. The
+    bibliography is generated from the owner's libraries at compile time,
+    so \\cite works with ResearchShelf citekeys. Compiled PDFs are derived
+    data under the data directory."""
+
+    __tablename__ = "manuscripts"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    owner_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    project_id: Mapped[int | None] = mapped_column(
+        ForeignKey("projects.id"), nullable=True, index=True
+    )
+    name: Mapped[str] = mapped_column(String(255))
+    content: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
+    compiled_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
 
 
 class Annotation(Base):

@@ -24,28 +24,34 @@ def get_db(request: Request):
         db.close()
 
 
-def get_current_user(
-    credentials: HTTPAuthorizationCredentials | None = Depends(bearer),
-    db: Session = Depends(get_db),
-) -> User:
-    if credentials is None:
-        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Not authenticated")
-    token_hash = hash_token(credentials.credentials)
+def resolve_token(db: Session, raw_token: str) -> User | None:
+    """The user behind a bearer token or API key, or None if invalid."""
+    token_hash = hash_token(raw_token)
     token = db.get(AuthToken, token_hash)
     if token is None:
         # API keys (agents/integrations) are long-lived and never expire.
         api_key = db.scalar(select(ApiKey).where(ApiKey.token_hash == token_hash))
-        if api_key is not None:
-            return api_key.user
-        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid token")
+        return api_key.user if api_key is not None else None
     expires = token.expires_at
     if expires.tzinfo is None:
         expires = expires.replace(tzinfo=timezone.utc)
     if expires < datetime.now(timezone.utc):
         db.delete(token)
         db.commit()
-        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Token expired")
+        return None
     return token.user
+
+
+def get_current_user(
+    credentials: HTTPAuthorizationCredentials | None = Depends(bearer),
+    db: Session = Depends(get_db),
+) -> User:
+    if credentials is None:
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Not authenticated")
+    user = resolve_token(db, credentials.credentials)
+    if user is None:
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid token")
+    return user
 
 
 def require_admin(user: User = Depends(get_current_user)) -> User:

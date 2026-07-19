@@ -13,12 +13,14 @@ from .. import fts
 from ..bibtex import library_to_bibtex
 from ..citations import build_graph, refresh_papers
 from ..config import Settings
+from ..dedupe import find_duplicates, merge_papers
 from ..deps import (
     get_current_user,
     get_db,
     get_library_with_role,
     get_settings_dep,
 )
+from ..exports import library_to_csl_json, library_to_ris
 from ..ingest import create_fileless, ingest_pdf, set_paper_tags
 from ..models import (
     Annotation,
@@ -33,6 +35,7 @@ from ..models import (
     ReadingState,
     ReadingStatus,
     Role,
+    SavedSearch,
     Tag,
     User,
 )
@@ -41,6 +44,7 @@ from ..scanner import scan_library
 from ..schemas import (
     ActivityEvent,
     CitationRefreshReport,
+    CollectionCreate,
     CollectionOut,
     GraphOut,
     JobOut,
@@ -50,12 +54,15 @@ from ..schemas import (
     LibraryPatch,
     LibraryStats,
     MemberUpsert,
+    MergeRequest,
     NameCount,
     PaperCreate,
     PaperListItem,
     PaperOut,
     ReadingBreakdown,
     ResolveRequest,
+    SavedSearchIn,
+    SavedSearchOut,
     TagOut,
     UploadReport,
     YearCount,
@@ -361,6 +368,29 @@ def list_collections(
             .order_by(Collection.name)
         )
     ]
+
+
+@router.post("/{library_id}/collections", response_model=CollectionOut, status_code=201)
+def create_collection(
+    library_id: int,
+    req: CollectionCreate,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    library = get_library_with_role(db, user, library_id, Role.editor)
+    if req.parent_id is not None:
+        parent = db.get(Collection, req.parent_id)
+        if parent is None or parent.library_id != library.id:
+            raise HTTPException(422, "Parent collection is not in this library.")
+    collection = Collection(
+        library_id=library.id, name=req.name.strip(), parent_id=req.parent_id
+    )
+    db.add(collection)
+    db.commit()
+    db.refresh(collection)
+    return CollectionOut(
+        id=collection.id, name=collection.name, parent_id=collection.parent_id
+    )
 
 
 @router.post("/{library_id}/import/zotero", response_model=JobOut, status_code=202)
@@ -751,6 +781,176 @@ def refresh_citations(
     return refresh_papers(db, papers, grobid_url=get_setting(db, "grobid_url"))
 
 
+@router.get("/{library_id}/searches", response_model=list[SavedSearchOut])
+def list_saved_searches(
+    library_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    library = get_library_with_role(db, user, library_id, Role.viewer)
+    return db.scalars(
+        select(SavedSearch)
+        .where(SavedSearch.library_id == library.id, SavedSearch.user_id == user.id)
+        .order_by(SavedSearch.id)
+    ).all()
+
+
+@router.post("/{library_id}/searches", response_model=SavedSearchOut, status_code=201)
+def create_saved_search(
+    library_id: int,
+    req: SavedSearchIn,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """Save the current query + filters as a named search (per user)."""
+    library = get_library_with_role(db, user, library_id, Role.viewer)
+    search = SavedSearch(
+        user_id=user.id, library_id=library.id, **req.model_dump()
+    )
+    db.add(search)
+    db.commit()
+    db.refresh(search)
+    return search
+
+
+@router.delete("/{library_id}/searches/{search_id}", status_code=204)
+def delete_saved_search(
+    library_id: int,
+    search_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    get_library_with_role(db, user, library_id, Role.viewer)
+    search = db.get(SavedSearch, search_id)
+    if search is not None and search.user_id == user.id and search.library_id == library_id:
+        db.delete(search)
+        db.commit()
+
+
+@router.get("/{library_id}/duplicates", response_model=list[list[PaperOut]])
+def list_duplicates(
+    library_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """Groups of probable duplicates (shared DOI, arXiv id, or title) —
+    the classic case is a preprint and its published version."""
+    library = get_library_with_role(db, user, library_id, Role.viewer)
+    return find_duplicates(db, library.id)
+
+
+@router.post("/{library_id}/duplicates/merge", response_model=PaperOut)
+def merge_duplicates(
+    library_id: int,
+    req: MergeRequest,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+    settings: Settings = Depends(get_settings_dep),
+):
+    """Merge entries into one: notes, highlights, reading states, tags,
+    collections, projects, and attachments all move to the kept paper; a
+    distinct PDF on a merged entry is kept as an attachment."""
+    library = get_library_with_role(db, user, library_id, Role.editor)
+    if req.keep_id in req.merge_ids:
+        raise HTTPException(422, "The kept paper cannot also be merged away.")
+    keep = db.get(Paper, req.keep_id)
+    merge = [db.get(Paper, pid) for pid in set(req.merge_ids)]
+    papers = [keep, *merge]
+    if any(p is None or p.library_id != library.id for p in papers):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Paper not in this library")
+    return merge_papers(db, keep, merge, settings.data_dir)
+
+
+collections_router = APIRouter(prefix="/api/collections", tags=["libraries"])
+
+
+def _get_collection(
+    db: Session, user: User, collection_id: int, minimum: Role
+) -> Collection:
+    collection = db.get(Collection, collection_id)
+    if collection is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Collection not found")
+    get_library_with_role(db, user, collection.library_id, minimum)
+    return collection
+
+
+@collections_router.patch("/{collection_id}", response_model=CollectionOut)
+def rename_collection(
+    collection_id: int,
+    req: CollectionCreate,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    collection = _get_collection(db, user, collection_id, Role.editor)
+    collection.name = req.name.strip()
+    db.commit()
+    return CollectionOut(
+        id=collection.id, name=collection.name, parent_id=collection.parent_id
+    )
+
+
+@collections_router.delete("/{collection_id}", status_code=204)
+def delete_collection(
+    collection_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """Delete a collection; its papers stay in the library, and child
+    collections move up to the deleted one's parent."""
+    collection = _get_collection(db, user, collection_id, Role.editor)
+    for child in db.scalars(
+        select(Collection).where(Collection.parent_id == collection.id)
+    ):
+        child.parent_id = collection.parent_id
+    for link in db.scalars(
+        select(CollectionPaper).where(CollectionPaper.collection_id == collection.id)
+    ):
+        db.delete(link)
+    db.delete(collection)
+    db.commit()
+
+
+@collections_router.put("/{collection_id}/papers/{paper_id}", status_code=204)
+def add_paper_to_collection(
+    collection_id: int,
+    paper_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    collection = _get_collection(db, user, collection_id, Role.editor)
+    paper = db.get(Paper, paper_id)
+    if paper is None or paper.library_id != collection.library_id:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Paper not in this library")
+    exists = db.scalar(
+        select(CollectionPaper).where(
+            CollectionPaper.collection_id == collection.id,
+            CollectionPaper.paper_id == paper.id,
+        )
+    )
+    if exists is None:
+        db.add(CollectionPaper(collection_id=collection.id, paper_id=paper.id))
+        db.commit()
+
+
+@collections_router.delete("/{collection_id}/papers/{paper_id}", status_code=204)
+def remove_paper_from_collection(
+    collection_id: int,
+    paper_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    collection = _get_collection(db, user, collection_id, Role.editor)
+    link = db.scalar(
+        select(CollectionPaper).where(
+            CollectionPaper.collection_id == collection.id,
+            CollectionPaper.paper_id == paper_id,
+        )
+    )
+    if link is not None:
+        db.delete(link)
+        db.commit()
+
+
 @router.get("/{library_id}/export.bib", response_class=PlainTextResponse)
 def export_bibtex(
     library_id: int,
@@ -763,4 +963,34 @@ def export_bibtex(
     ).all()
     return PlainTextResponse(
         library_to_bibtex(papers), media_type="application/x-bibtex"
+    )
+
+
+@router.get("/{library_id}/export.csl.json", response_class=PlainTextResponse)
+def export_csl_json(
+    library_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """CSL-JSON — for pandoc/citeproc and anything that formats citations."""
+    library = get_library_with_role(db, user, library_id, Role.viewer)
+    papers = db.scalars(
+        select(Paper).where(Paper.library_id == library.id).order_by(Paper.id)
+    ).all()
+    return PlainTextResponse(library_to_csl_json(papers), media_type="application/json")
+
+
+@router.get("/{library_id}/export.ris", response_class=PlainTextResponse)
+def export_ris(
+    library_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """RIS — the import format EndNote and most reference managers accept."""
+    library = get_library_with_role(db, user, library_id, Role.viewer)
+    papers = db.scalars(
+        select(Paper).where(Paper.library_id == library.id).order_by(Paper.id)
+    ).all()
+    return PlainTextResponse(
+        library_to_ris(papers), media_type="application/x-research-info-systems"
     )

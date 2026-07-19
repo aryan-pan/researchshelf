@@ -36,8 +36,9 @@ Zotero-adjacent, but built around four things Zotero can't do well:
   is no capability that requires a desktop.
 - **Don't fight Zotero's moats — interoperate.** Capture: implement the
   Zotero connector's local HTTP protocol so the official browser extension
-  can save into ResearchShelf. Cite-while-you-write: punt; serve
-  BibTeX/CSL-JSON and let pandoc/LaTeX/Zotero handle documents.
+  can save into ResearchShelf. Word-processor cite-while-you-write: punt;
+  serve BibTeX/CSL-JSON/RIS and let pandoc/Word+Zotero handle those
+  documents. LaTeX writing, however, is native — see Manuscripts.
 
 ## Multi-user model
 
@@ -74,6 +75,9 @@ Suggestions arrive from two sources:
   automatically when a project is opened and its last refresh is stale, so
   the inbox refills as you work. Additional built-in sources (Crossref
   alerts) follow the same insert path.
+- **Feeds**: RSS/Atom subscriptions per project (journal alert feeds,
+  conference pages, lab blogs). Entries are parsed for DOI/arXiv ids where
+  present; items without either are deduplicated by URL.
 - **Agents**: any process holding a user token can post suggestions.
 
 Deduplication is by DOI / arXiv id against both existing suggestions and
@@ -147,6 +151,68 @@ DELETE /api/annotations/{id}/comments/{cid}
 
 Highlights and comments also surface in the team activity feed. Roadmap:
 private-until-shared toggle.
+
+## Manuscripts — writing with your shelf
+
+An Overleaf-style LaTeX editor (CodeMirror + stex highlighting) with
+compile-on-demand and a PDF preview pane. Compilation is a background job
+in a scratch directory holding exactly two files: `main.tex` and a
+`references.bib` **generated from every library the owner can access**, in
+a stable order so citekey collision suffixes never move between compiles.
+The editor's cite picker searches libraries and inserts `\cite{<citekey>}`
+using the same deterministic map (`GET /api/manuscripts/citekeys`), so
+citations resolve without any .bib management. The engine is auto-detected
+— tectonic (recommended: single self-contained binary), latexmk, or a bare
+pdflatex+bibtex loop — with shell-escape disabled and a hard timeout.
+LaTeX errors are a normal outcome delivered in the job report's log tail,
+not a job failure, and missing packages/files are parsed out of the log
+into `missing_files` so the UI can name them with install guidance.
+
+**Project files**: each manuscript has an upload area
+(`GET/POST /api/manuscripts/{id}/files`, `DELETE .../files/{name}`) whose
+contents are copied into the compile scratch dir — figures, custom
+`.sty`/`.cls`, extra `.tex` includes. An uploaded `references.bib`
+replaces the generated bibliography; `main.tex` always comes from the
+editor. Package availability is the engine's: tectonic fetches any
+package on demand (the Overleaf-like experience), TeX Live serves what's
+installed. Compiled PDFs, logs, and project files are derived data under
+the data directory (`manuscripts/ms-{id}.pdf|.log`, `manuscripts/ms-{id}/`);
+table `manuscripts` holds the source. Roadmap: collaborative editing.
+
+## Listening — text-to-speech narration
+
+Any paper with a PDF can be narrated and played like an audiobook from its
+paper page. Generation is a background job: extract the text, drop the
+bibliography (nobody wants citation strings read aloud), join
+wrap-hyphenation, split into sentence chunks, synthesize, and store one
+audio file under the data directory (`audio/paper-{id}` — derived data,
+never in the user's library folder). The `paper_audio` table tracks one
+narration per paper (provider, voice, size); regeneration replaces it.
+
+Providers, chosen for natural voices (deliberately no espeak/robotic tier):
+
+- **kokoro** — open-weights 82M model running on the server itself
+  (CPU is faster than realtime; `pip install "researchshelf[tts]"` plus the
+  `espeak-ng` system package). Nothing leaves the machine. Output is WAV.
+- **openai** / **elevenlabs** — API keys in server settings; paper text is
+  sent to the provider and billed per character. MP3 segments concatenate
+  into one stream.
+
+The player is the native `<audio>` element with speed chips (1–2×) and a
+per-device resume position. Streaming (`GET /api/papers/{id}/audio/file`)
+accepts the token as a query parameter — `<audio>` cannot send an
+Authorization header, and seeking depends on the element issuing its own
+range requests.
+
+The reader has a listen bar with **click-to-jump**: click any sentence in
+the PDF (or select text → "🎧 From here") and narration resumes from that
+passage. The generation job saves its exact transcript as a sidecar
+(`GET .../audio/transcript`); the client normalizes the clicked text and
+the transcript to bare alphanumerics — pdf.js and pypdf disagree on
+spacing and ligatures — locates the passage, and seeks to that fraction of
+the audio's duration. Speech pace is near-constant across a document, so
+proportional mapping lands within a couple of seconds without any
+per-chunk timing metadata.
 
 ## Capture via the Zotero connector
 
@@ -244,6 +310,10 @@ across both entry points.
 | `project_papers` | (project, paper) |
 | `project_suggestions` | external paper metadata + source + reason + status |
 | `paper_references` | outgoing references per paper as raw DOI/arXiv identifiers |
+| `paper_audio` | one TTS narration per paper: file path under the data dir, provider, voice |
+| `manuscripts` | LaTeX sources: owner, optional project, content, compile timestamp |
+| `saved_searches` | per-user named library searches (query, status, tag, collection) |
+| `project_feeds` | RSS/Atom subscriptions feeding project inboxes |
 
 Papers are deduplicated within a library by file sha256; DOI/arXiv id are the
 cross-version identity keys used by enrichment, suggestion dedup, and
@@ -354,13 +424,26 @@ GET  /api/libraries/{id}/graph               citation graph across the library
 POST /api/libraries/{id}/citations/refresh   editor: fetch references from S2
 POST /api/libraries/{id}/import/zotero       editor: import a Zotero data dir path
 POST /api/libraries/{id}/import/zotero-archive  editor: import an uploaded zip
+GET/POST /api/libraries/{id}/searches        my saved searches (DELETE .../{sid})
 GET  /api/libraries/{id}/export.bib          always-current BibTeX
+GET  /api/libraries/{id}/export.csl.json     CSL-JSON (pandoc/citeproc)
+GET  /api/libraries/{id}/export.ris          RIS (EndNote et al.)
+GET  /api/libraries/{id}/duplicates          probable-duplicate groups
+POST /api/libraries/{id}/duplicates/merge    editor: merge into one entry
+POST /api/libraries/{id}/collections         editor: create collection
+PATCH/DELETE /api/collections/{id}           editor: rename / delete (children move up)
+PUT/DELETE /api/collections/{id}/papers/{pid}  editor: collection membership
 GET  /api/libraries/{id}/notes/export.md     my notes as a review document
 
 GET    /api/papers/{id}
 PATCH  /api/papers/{id}                      editor: fix metadata
 GET    /api/papers/{id}/file                 stream the PDF
 POST   /api/papers/{id}/file                 editor: attach the PDF to a fileless entry
+POST   /api/papers/{id}/audio                editor: narrate with TTS (202 job)
+GET    /api/papers/{id}/audio                narration info, or null
+GET    /api/papers/{id}/audio/file           stream narration (?token= for <audio>)
+GET    /api/papers/{id}/audio/transcript     narrated text (click-to-jump mapping)
+DELETE /api/papers/{id}/audio                editor: remove narration
 GET    /api/papers/{id}/export.bib
 GET/PUT /api/papers/{id}/note                private Markdown note
 GET/PUT /api/papers/{id}/reading-state       per-user status/page
@@ -382,6 +465,16 @@ GET  /api/projects/{id}/suggestions?status_filter=
 POST /api/projects/{id}/suggestions          agents: propose papers (idempotent)
 POST /api/projects/{id}/suggestions/{sid}/status
 POST /api/projects/{id}/refresh              built-in arXiv + OpenAlex discovery
+
+GET/POST/DELETE /api/projects/{id}/feeds     RSS/Atom subscriptions → inbox
+
+GET/POST /api/manuscripts                    my LaTeX manuscripts
+GET/PATCH/DELETE /api/manuscripts/{id}
+POST /api/manuscripts/{id}/compile           202 job; errors land in the log
+GET  /api/manuscripts/{id}/pdf               compiled PDF
+GET  /api/manuscripts/{id}/log               last compile log
+GET  /api/manuscripts/citekeys               paper id → citekey map
+GET  /api/manuscripts/bibliography.bib       the generated references.bib
 ```
 
 ## Web UI
@@ -409,7 +502,11 @@ GROBID reference extraction, full-text search with snippets, citation
 graphs and per-paper connections, direct PDF upload with drag-and-drop,
 per-paper attachments, background jobs, admin console (users, API keys,
 server settings, integrations, theming), MCP server for agents
-(`researchshelf-mcp`).
+(`researchshelf-mcp`), text-to-speech narration with an embedded player
+(Kokoro local / OpenAI / ElevenLabs) with click-in-text resume,
+CSL-JSON/RIS export, native collections, duplicate merge, and the
+in-browser LaTeX manuscript editor with compile/preview and
+cite-from-shelf.
 
 **Next — capture & reading depth**
 Watch folders; OCR fallback for scanned PDFs feeding the FTS index;

@@ -9,6 +9,8 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "@codemirror/legacy-modes": "^6.5.3",
+    "codemirror": "^6.0.2",
     "pdfjs-dist": "^4.10.38",
     "vue": "^3.5.13",
     "vue-router": "^4.5.0"

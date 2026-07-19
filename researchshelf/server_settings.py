@@ -19,6 +19,10 @@ DEFAULTS = {
     "elsevier_api_key": "",  # publisher metadata fallbacks for the resolver
     "springer_api_key": "",
     "ieee_api_key": "",
+    "tts_provider": "",  # ""=off, "kokoro" (local), "openai", "elevenlabs"
+    "tts_voice": "",  # provider-specific voice id; empty → provider default
+    "openai_api_key": "",
+    "elevenlabs_api_key": "",
 }
 
 
