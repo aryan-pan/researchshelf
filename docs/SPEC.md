@@ -165,10 +165,19 @@ citations resolve without any .bib management. The engine is auto-detected
 — tectonic (recommended: single self-contained binary), latexmk, or a bare
 pdflatex+bibtex loop — with shell-escape disabled and a hard timeout.
 LaTeX errors are a normal outcome delivered in the job report's log tail,
-not a job failure. Compiled PDFs and logs are derived data under the data
-directory (`manuscripts/ms-{id}.pdf|.log`); table `manuscripts` holds the
-source. Roadmap: multi-file projects, figures/uploads, collaborative
-editing.
+not a job failure, and missing packages/files are parsed out of the log
+into `missing_files` so the UI can name them with install guidance.
+
+**Project files**: each manuscript has an upload area
+(`GET/POST /api/manuscripts/{id}/files`, `DELETE .../files/{name}`) whose
+contents are copied into the compile scratch dir — figures, custom
+`.sty`/`.cls`, extra `.tex` includes. An uploaded `references.bib`
+replaces the generated bibliography; `main.tex` always comes from the
+editor. Package availability is the engine's: tectonic fetches any
+package on demand (the Overleaf-like experience), TeX Live serves what's
+installed. Compiled PDFs, logs, and project files are derived data under
+the data directory (`manuscripts/ms-{id}.pdf|.log`, `manuscripts/ms-{id}/`);
+table `manuscripts` holds the source. Roadmap: collaborative editing.
 
 ## Listening — text-to-speech narration
 

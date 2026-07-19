@@ -97,6 +97,11 @@ primitive — not an add-on.
 - **Cite from your shelf**: the ❝ button searches your libraries and
   inserts `\cite{citekey}`; `references.bib` is generated from your
   libraries at compile time, so citations just resolve — no .bib wrangling
+- **Project files & packages, Overleaf-style**: upload figures, custom
+  `.sty`/`.cls`, extra `.tex` includes, or your own `references.bib` (it
+  replaces the generated one); with tectonic as the engine, any LaTeX
+  package is fetched automatically, and missing packages are reported by
+  name with install guidance
 - Compiles run server-side on tectonic, latexmk, or pdflatex — whichever
   the server has (a friendly message tells the admin if none is installed)
 
