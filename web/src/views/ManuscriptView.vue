@@ -25,6 +25,11 @@ const citeResults = ref([])
 const citekeys = ref({})
 const editorHost = ref(null)
 const view = shallowRef(null)
+const showFiles = ref(false)
+const projectFiles = ref([])
+const fileInput = ref(null)
+const fileBusy = ref(false)
+const fileError = ref('')
 
 let saveTimer = null
 let savedContent = ''
@@ -113,6 +118,13 @@ async function compile() {
       if (current.report.ok) {
         showLog.value = false
         await loadPdf()
+      } else if (current.report.missing_files?.length) {
+        compileError.value =
+          `Missing on the server: ${current.report.missing_files.join(', ')}. ` +
+          'Upload missing files with the Files button; for LaTeX packages, ' +
+          'install them on the server (tlmgr install <name>) or use tectonic, ' +
+          'which fetches packages automatically.'
+        showLog.value = true
       } else {
         compileError.value = 'Compile failed — see the log.'
         showLog.value = true
@@ -157,6 +169,47 @@ function insertCite(paper) {
   view.value.focus()
 }
 
+async function openFiles() {
+  showFiles.value = true
+  fileError.value = ''
+  projectFiles.value = await api(`/api/manuscripts/${props.id}/files`)
+}
+
+async function uploadProjectFiles(fileList) {
+  if (!fileList?.length) return
+  fileBusy.value = true
+  fileError.value = ''
+  try {
+    const form = new FormData()
+    for (const file of fileList) form.append('files', file)
+    const resp = await fetch(`/api/manuscripts/${props.id}/files`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${localStorage.getItem('rs_token')}` },
+      body: form,
+    })
+    if (!resp.ok) throw new Error((await resp.json()).detail || 'Upload failed')
+    projectFiles.value = await resp.json()
+  } catch (e) {
+    fileError.value = e.message
+  } finally {
+    fileBusy.value = false
+    if (fileInput.value) fileInput.value.value = ''
+  }
+}
+
+async function removeProjectFile(file) {
+  await api(`/api/manuscripts/${props.id}/files/${encodeURIComponent(file.name)}`, {
+    method: 'DELETE',
+  })
+  projectFiles.value = projectFiles.value.filter((f) => f.name !== file.name)
+}
+
+function formatSize(bytes) {
+  if (bytes >= 1 << 20) return `${(bytes / (1 << 20)).toFixed(1)} MB`
+  if (bytes >= 1 << 10) return `${Math.round(bytes / (1 << 10))} KB`
+  return `${bytes} B`
+}
+
 async function rename() {
   const name = window.prompt('Manuscript name', manuscript.value.name)
   if (name?.trim()) {
@@ -176,6 +229,7 @@ async function rename() {
       </span>
       <div class="ms-actions">
         <button class="btn" @click="openCite">❝ Cite</button>
+        <button class="btn" @click="openFiles">🗎 Files</button>
         <button class="btn" :class="{ 'panel-toggle-active': showLog }" @click="showLog = !showLog">Log</button>
         <button class="btn btn-primary" :disabled="compiling || engineMissing" @click="compile">
           {{ compiling ? 'Compiling…' : '▸ Compile' }}
@@ -201,6 +255,34 @@ async function rename() {
         </div>
       </div>
     </div>
+
+    <Modal v-if="showFiles" title="Project files" @close="showFiles = false">
+      <p class="muted small files-intro">
+        Files that join the compile next to <span class="mono">main.tex</span>:
+        figures (<span class="mono">\includegraphics{fig.png}</span>), custom
+        <span class="mono">.sty</span>/<span class="mono">.cls</span>, extra
+        <span class="mono">.tex</span> includes — or your own
+        <span class="mono">references.bib</span>, which replaces the generated
+        one. LaTeX packages themselves come from the server's TeX install
+        (tectonic fetches any package automatically).
+      </p>
+      <ul v-if="projectFiles.length" class="files-list">
+        <li v-for="f in projectFiles" :key="f.name">
+          <span class="mono">{{ f.name }}</span>
+          <span class="files-side">
+            <span class="muted small">{{ formatSize(f.size) }}</span>
+            <button class="btn btn-ghost btn-icon" :aria-label="`Delete ${f.name}`"
+              @click="removeProjectFile(f)">✕</button>
+          </span>
+        </li>
+      </ul>
+      <button class="btn" :disabled="fileBusy" @click="fileInput?.click()">
+        {{ fileBusy ? 'Uploading…' : '⤒ Upload files' }}
+      </button>
+      <input ref="fileInput" type="file" multiple class="hidden-input"
+        @change="uploadProjectFiles($event.target.files)" />
+      <p v-if="fileError" class="error-text small">{{ fileError }}</p>
+    </Modal>
 
     <Modal v-if="showCite" title="Cite from your shelf" @close="showCite = false">
       <div class="cite-controls">
@@ -282,6 +364,12 @@ async function rename() {
   .ms-body { flex-direction: column; }
   .editor-pane { border-right: 0; border-bottom: 1px solid var(--border); }
 }
+
+.files-intro { margin-bottom: 12px; line-height: 1.6; }
+.files-list { list-style: none; padding: 0; margin: 0 0 14px; display: flex; flex-direction: column; gap: 8px; }
+.files-list li { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.files-side { display: flex; align-items: center; gap: 8px; }
+.hidden-input { display: none; }
 
 .cite-controls { display: flex; gap: 8px; margin-bottom: 12px; }
 .cite-controls select { width: 160px; flex: none; }

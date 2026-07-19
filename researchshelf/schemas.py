@@ -169,6 +169,11 @@ class ManuscriptDetail(ManuscriptOut):
     engine: str | None = None  # LaTeX engine available on the server, if any
 
 
+class ManuscriptFileOut(BaseModel):
+    name: str
+    size: int
+
+
 class AnnotationUser(BaseModel):
     id: int
     name: str

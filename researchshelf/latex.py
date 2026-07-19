@@ -9,6 +9,7 @@ with the citekeys ResearchShelf shows on paper pages. Shell escape stays
 disabled; compiles get a hard timeout.
 """
 
+import re
 import shutil
 import subprocess
 from datetime import datetime, timezone
@@ -24,6 +25,32 @@ from .models import Library, LibraryMember, Manuscript, Paper, User
 MANUSCRIPTS_DIR = "manuscripts"
 COMPILE_TIMEOUT = 180
 LOG_TAIL_CHARS = 6_000
+MAX_FILE_BYTES = 25 * 1024 * 1024
+MAX_FILES = 40
+
+# TeX Live reports absent packages/files like this; tectonic fetches
+# packages on demand so the pattern rarely fires there.
+_MISSING_FILE_RE = re.compile(
+    r"! LaTeX Error: File `([^']+)' not found|! I can't find file `([^']+)'"
+)
+
+
+def files_dir(data_dir: Path, manuscript_id: int) -> Path:
+    return data_dir / MANUSCRIPTS_DIR / f"ms-{manuscript_id}"
+
+
+def safe_project_filename(name: str) -> str:
+    """Uploaded project files keep their extension (figures, .sty, .cls,
+    .tex, .bib) but never traverse paths."""
+    name = Path(name or "file").name
+    name = re.sub(r"[^\w.\- ]", "_", name).strip().lstrip(".")
+    return name[:150] or "file"
+
+
+def missing_files(log: str) -> list[str]:
+    return sorted(
+        {a or b for a, b in _MISSING_FILE_RE.findall(log) if (a or b)}
+    )
 
 TEMPLATE = r"""\documentclass{article}
 \usepackage[utf8]{inputenc}
@@ -105,10 +132,19 @@ def compile_manuscript(db: Session, manuscript: Manuscript, data_dir: Path) -> d
     owner = db.get(User, manuscript.owner_id)
     log = ""
     with TemporaryDirectory(prefix="researchshelf-latex-") as tmp:
+        # Project files first (figures, .sty/.cls, extra .tex, .bib) —
+        # then main.tex from the editor always wins, and the generated
+        # bibliography steps aside for an uploaded references.bib.
+        project_dir = files_dir(data_dir, manuscript.id)
+        if project_dir.is_dir():
+            for file in project_dir.iterdir():
+                if file.is_file():
+                    shutil.copyfile(file, Path(tmp) / file.name)
         (Path(tmp) / "main.tex").write_text(manuscript.content, encoding="utf-8")
-        (Path(tmp) / "references.bib").write_text(
-            build_bibliography(db, owner), encoding="utf-8"
-        )
+        if not (project_dir / "references.bib").is_file():
+            (Path(tmp) / "references.bib").write_text(
+                build_bibliography(db, owner), encoding="utf-8"
+            )
         try:
             if engine == "tectonic":
                 proc = _run(["tectonic", "--keep-logs", "main.tex"], tmp)
@@ -150,4 +186,9 @@ def compile_manuscript(db: Session, manuscript: Manuscript, data_dir: Path) -> d
             manuscript.compiled_at = datetime.now(timezone.utc)
             db.commit()
 
-    return {"ok": ok, "engine": engine, "log_tail": log[-LOG_TAIL_CHARS:]}
+    return {
+        "ok": ok,
+        "engine": engine,
+        "log_tail": log[-LOG_TAIL_CHARS:],
+        "missing_files": missing_files(log),
+    }
