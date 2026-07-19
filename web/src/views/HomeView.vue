@@ -10,6 +10,8 @@ const loaded = ref(false)
 
 const showNewLibrary = ref(false)
 const showNewProject = ref(false)
+const showNewManuscript = ref(false)
+const manuscripts = ref([])
 const form = ref({})
 const formError = ref('')
 const busy = ref(false)
@@ -17,15 +19,34 @@ const busy = ref(false)
 onMounted(load)
 
 async function load() {
-  const [libs, projs, cont] = await Promise.all([
+  const [libs, projs, cont, mss] = await Promise.all([
     api('/api/libraries'),
     api('/api/projects'),
     api('/api/me/reading'),
+    api('/api/manuscripts'),
   ])
   libraries.value = libs
   projects.value = projs
   reading.value = cont
+  manuscripts.value = mss
   loaded.value = true
+}
+
+async function createManuscript() {
+  busy.value = true
+  formError.value = ''
+  try {
+    const created = await api('/api/manuscripts', {
+      method: 'POST',
+      body: { name: form.value.name },
+    })
+    showNewManuscript.value = false
+    window.location.assign(`/manuscripts/${created.id}`)
+  } catch (e) {
+    formError.value = e.message
+  } finally {
+    busy.value = false
+  }
 }
 
 function openModal(which) {
@@ -125,6 +146,30 @@ async function createProject() {
 
     <section>
       <div class="section-head">
+        <h2 class="section-title">Manuscripts</h2>
+        <button class="btn" @click="form = {}; formError = ''; showNewManuscript = true">+ New manuscript</button>
+      </div>
+      <div v-if="manuscripts.length" class="grid">
+        <router-link
+          v-for="ms in manuscripts" :key="ms.id"
+          :to="`/manuscripts/${ms.id}`" class="card tile"
+        >
+          <div class="tile-head">
+            <span class="display tile-name">{{ ms.name }}</span>
+            <span v-if="ms.has_pdf" class="badge read">PDF ✓</span>
+          </div>
+          <span class="muted small">LaTeX · updated {{ new Date(ms.updated_at + 'Z').toLocaleDateString() }}</span>
+        </router-link>
+      </div>
+      <div v-else class="empty card">
+        <span class="glyph">✍️</span>
+        Write LaTeX in the browser with compile-and-preview — and cite
+        straight from your libraries, no .bib wrangling.
+      </div>
+    </section>
+
+    <section>
+      <div class="section-head">
         <h2 class="section-title">Libraries</h2>
         <button class="btn" @click="openModal('library')">+ New library</button>
       </div>
@@ -165,6 +210,17 @@ async function createProject() {
         </div>
         <p v-if="formError" class="error-text">{{ formError }}</p>
         <button class="btn btn-primary" :disabled="busy">Create library</button>
+      </form>
+    </Modal>
+
+    <Modal v-if="showNewManuscript" title="New manuscript" @close="showNewManuscript = false">
+      <form class="modal-form" @submit.prevent="createManuscript">
+        <div>
+          <label for="ms-name">Name</label>
+          <input id="ms-name" v-model="form.name" required placeholder="Efficient Attention Survey" />
+        </div>
+        <p v-if="formError" class="error-text">{{ formError }}</p>
+        <button class="btn btn-primary" :disabled="busy">Create manuscript</button>
       </form>
     </Modal>
 

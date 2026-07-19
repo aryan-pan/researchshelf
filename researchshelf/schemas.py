@@ -106,6 +106,74 @@ class CollectionOut(BaseModel):
     paper_count: int = 0
 
 
+class CollectionCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=255)
+    parent_id: int | None = None
+
+
+class MergeRequest(BaseModel):
+    keep_id: int
+    merge_ids: list[int] = Field(min_length=1)
+
+
+class FeedCreate(BaseModel):
+    url: str = Field(min_length=8, max_length=2000)
+
+
+class FeedOut(BaseModel):
+    id: int
+    url: str
+    title: str
+
+    model_config = {"from_attributes": True}
+
+
+class SavedSearchIn(BaseModel):
+    name: str = Field(min_length=1, max_length=100)
+    query: str = ""
+    status: str = ""
+    tag: str = ""
+    collection_id: int | None = None
+
+
+class SavedSearchOut(SavedSearchIn):
+    id: int
+
+    model_config = {"from_attributes": True}
+
+
+class ManuscriptCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=255)
+    project_id: int | None = None
+
+
+class ManuscriptPatch(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=255)
+    content: str | None = None
+    project_id: int | None = None
+
+
+class ManuscriptOut(BaseModel):
+    id: int
+    name: str
+    project_id: int | None
+    updated_at: datetime
+    compiled_at: datetime | None
+    has_pdf: bool = False
+
+    model_config = {"from_attributes": True}
+
+
+class ManuscriptDetail(ManuscriptOut):
+    content: str
+    engine: str | None = None  # LaTeX engine available on the server, if any
+
+
+class ManuscriptFileOut(BaseModel):
+    name: str
+    size: int
+
+
 class AnnotationUser(BaseModel):
     id: int
     name: str
@@ -276,11 +344,27 @@ class ServerSettingsModel(BaseModel):
     elsevier_api_key: str = ""
     springer_api_key: str = ""
     ieee_api_key: str = ""
+    tts_provider: str = ""
+    tts_voice: str = ""
+    openai_api_key: str = ""
+    elevenlabs_api_key: str = ""
 
 
 class ResolveRequest(BaseModel):
     query: str = Field(min_length=3)
     allow_fileless: bool = False  # keep the entry even when no OA PDF exists
+
+
+class PaperAudioOut(BaseModel):
+    paper_id: int
+    provider: str
+    voice: str
+    file_size: int
+    text_chars: int
+    generated_at: datetime
+    media_type: str = "audio/mpeg"
+
+    model_config = {"from_attributes": True}
 
 
 class PaperCreate(BaseModel):

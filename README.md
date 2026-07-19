@@ -41,7 +41,16 @@ primitive — not an add-on.
   filterable in the library view
 - **Full-text search inside the PDFs** (SQLite FTS5) with match snippets —
   "which paper mentioned X?" is one search box away, alongside metadata search
+- **Saved searches**: keep any query + filter combination as a named chip
+  and jump back to it in one click
 - **Tags** with one-click filtering (imported from Zotero too)
+- **Collections** you can create, rename, nest, and delete — add papers
+  from their pages, filter the library by them (Zotero imports arrive as
+  collections too)
+- **Duplicate detection & merge**: entries sharing a DOI, arXiv id, or
+  title (the preprint-vs-published case) are found and merged — notes,
+  highlights, tags, collections, and reading progress move to the kept
+  entry, and a distinct PDF survives as an attachment
 - **Library insights**: papers-per-year chart, top venues and authors, and
   your reading progress at a glance
 - Search plus triage-first filters (Inbox / Reading / Read)
@@ -58,6 +67,16 @@ primitive — not an add-on.
 **Reading & notes**
 - In-browser PDF reader (pdf.js) with selectable text and reading-progress
   sync — start on the desktop, continue on your phone from the same page
+- **Listen to papers like audiobooks**: one click narrates a paper with
+  text-to-speech (bibliography skipped) and embeds a player on its page —
+  playback speed control, and it picks up where you left off. In the
+  reader, **click any sentence to listen from that point** (or select text
+  → "🎧 From here"). Voices are the good kind: Kokoro running locally on
+  your server (open weights, nothing leaves your machine), or OpenAI /
+  ElevenLabs via API key
+- **Download the highlighted PDF**: everyone's highlights embed as
+  standard PDF annotations (comments in the popup notes) — they open in
+  Acrobat, Zotero, or any tablet reader
 - **Group highlights & comments, Google-Docs style**: select text to
   highlight it (four colors) or start a comment thread; everyone in the
   library sees them, replies in-line, and clicks a thread to jump to the
@@ -69,7 +88,22 @@ primitive — not an add-on.
 - **Connections panel** on every paper: what it cites and what cites it,
   within your library
 - One-click `\cite{key}` and BibTeX copy per paper; always-current
-  `export.bib` per library for LaTeX/CI
+  library exports in **BibTeX, CSL-JSON, and RIS** — pandoc/citeproc,
+  Zotero, and EndNote all import them
+
+**Writing — LaTeX in the browser**
+- **Manuscripts**: an Overleaf-style editor with syntax highlighting,
+  compile-on-demand (Ctrl/⌘-Enter), and a live PDF preview beside the text
+- **Cite from your shelf**: the ❝ button searches your libraries and
+  inserts `\cite{citekey}`; `references.bib` is generated from your
+  libraries at compile time, so citations just resolve — no .bib wrangling
+- **Project files & packages, Overleaf-style**: upload figures, custom
+  `.sty`/`.cls`, extra `.tex` includes, or your own `references.bib` (it
+  replaces the generated one); with tectonic as the engine, any LaTeX
+  package is fetched automatically, and missing packages are reported by
+  name with install guidance
+- Compiles run server-side on tectonic, latexmk, or pdflatex — whichever
+  the server has (a friendly message tells the admin if none is installed)
 
 **Projects — workspaces with a discovery inbox**
 - A project holds a written brief, keywords, and papers pulled from any of
@@ -78,6 +112,8 @@ primitive — not an add-on.
   sources — arXiv and OpenAlex** (which covers journals and conferences
   beyond preprints), refreshed automatically when you open the project —
   accept or dismiss like email
+- **Subscribe the inbox to RSS/Atom feeds** — journal alerts, conference
+  pages, lab blogs — and their new entries arrive alongside keyword matches
 - A per-project **citation graph** shows how the collected papers relate to
   each other
 - Agent-ready: `GET /api/projects/{id}/brief` renders the whole project as
@@ -153,9 +189,11 @@ cd web && npm run dev
   OpenAlex/Unpaywall requests to get your server into their faster
   "polite" pools
 - **Integrations**: point at a GROBID instance for offline reference
-  extraction (`docker compose --profile grobid up`), and add publisher API
+  extraction (`docker compose --profile grobid up`), add publisher API
   keys (Elsevier, Springer Nature, IEEE Xplore) as metadata fallbacks for
-  fetch-by-DOI
+  fetch-by-DOI, and pick a **text-to-speech provider** for paper narration
+  — Kokoro locally (`pip install "researchshelf[tts]"` + `espeak-ng`), or
+  OpenAI / ElevenLabs by API key
 - **Transparency**: server info (data directory, database size, contents)
   and a live history of background jobs, right in settings
 
@@ -177,7 +215,7 @@ relay on your machine automatically.
 
 Click the Zotero button on a publisher or arXiv page: the PDF plus the
 translator's clean metadata (title, authors, venue, DOI, tags) land in your
-library. Quit Zotero itself first — both listen on the same port. Captures
+library, and the page snapshot is kept as an attachment on the entry. Quit Zotero itself first — both listen on the same port. Captures
 without a PDF become metadata-only entries you can attach the file to later.
 
 **A note on publisher access.** ResearchShelf only downloads PDFs from

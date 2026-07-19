@@ -8,6 +8,7 @@ const routes = [
   { path: '/projects/:id', component: () => import('./views/ProjectView.vue'), props: true },
   { path: '/papers/:id', component: () => import('./views/PaperView.vue'), props: true },
   { path: '/papers/:id/read', component: () => import('./views/ReaderView.vue'), props: true, meta: { bare: true } },
+  { path: '/manuscripts/:id', component: () => import('./views/ManuscriptView.vue'), props: true, meta: { bare: true } },
   { path: '/settings', component: () => import('./views/SettingsView.vue') },
   { path: '/:pathMatch(.*)*', redirect: '/' },
 ]
