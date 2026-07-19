@@ -3,10 +3,10 @@ name = "researchshelf"
 version = "0.9.0"
 description = "Self-hosted, server-first library for research papers — team libraries, shared annotations, discovery inboxes, audiobook narration, LaTeX writing, and agent access."
 readme = "README.md"
-license = { text = "PolyForm-Noncommercial-1.0.0" }
+license = { text = "AGPL-3.0-only" }
 keywords = ["research", "papers", "pdf", "self-hosted", "zotero", "library", "latex", "reference-manager"]
 classifiers = [
-    "License :: Free for non-commercial use",
+    "License :: OSI Approved :: GNU Affero General Public License v3 (AGPLv3)",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Framework :: FastAPI",
