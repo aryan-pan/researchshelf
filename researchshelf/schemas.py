@@ -106,6 +106,43 @@ class CollectionOut(BaseModel):
     paper_count: int = 0
 
 
+class CollectionCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=255)
+    parent_id: int | None = None
+
+
+class MergeRequest(BaseModel):
+    keep_id: int
+    merge_ids: list[int] = Field(min_length=1)
+
+
+class ManuscriptCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=255)
+    project_id: int | None = None
+
+
+class ManuscriptPatch(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=255)
+    content: str | None = None
+    project_id: int | None = None
+
+
+class ManuscriptOut(BaseModel):
+    id: int
+    name: str
+    project_id: int | None
+    updated_at: datetime
+    compiled_at: datetime | None
+    has_pdf: bool = False
+
+    model_config = {"from_attributes": True}
+
+
+class ManuscriptDetail(ManuscriptOut):
+    content: str
+    engine: str | None = None  # LaTeX engine available on the server, if any
+
+
 class AnnotationUser(BaseModel):
     id: int
     name: str

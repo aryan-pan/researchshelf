@@ -81,7 +81,11 @@ def get_job(
     job = request.app.state.jobs.get(job_id)
     if job is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Job not found")
-    get_library_with_role(db, user, job["library_id"], Role.viewer)
+    if job.get("user_id"):
+        if job["user_id"] != user.id and not user.is_admin:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "Job not found")
+    else:
+        get_library_with_role(db, user, job["library_id"], Role.viewer)
     return job
 
 

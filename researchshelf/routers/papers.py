@@ -25,6 +25,7 @@ from ..ingest import (
     unique_destination,
 )
 from ..models import (
+    CollectionPaper,
     Note,
     Paper,
     PaperAudio,
@@ -387,6 +388,19 @@ def paper_links(
         cited_by=cited_by,
         external_reference_count=len(refs) - len(references),
     )
+
+
+@router.get("/{paper_id}/collections", response_model=list[int])
+def paper_collections(
+    paper_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """Ids of the collections this paper belongs to."""
+    _get_paper(db, user, paper_id, Role.viewer)
+    return db.scalars(
+        select(CollectionPaper.collection_id).where(CollectionPaper.paper_id == paper_id)
+    ).all()
 
 
 @router.get("/{paper_id}/attachments", response_model=list[PaperFileOut])

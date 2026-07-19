@@ -306,6 +306,26 @@ class ProjectSuggestion(Base):
         self.authors_json = json.dumps(value)
 
 
+class Manuscript(Base):
+    """A LaTeX document edited and compiled in the browser. The
+    bibliography is generated from the owner's libraries at compile time,
+    so \\cite works with ResearchShelf citekeys. Compiled PDFs are derived
+    data under the data directory."""
+
+    __tablename__ = "manuscripts"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    owner_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    project_id: Mapped[int | None] = mapped_column(
+        ForeignKey("projects.id"), nullable=True, index=True
+    )
+    name: Mapped[str] = mapped_column(String(255))
+    content: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
+    compiled_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+
 class Annotation(Base):
     """A highlight on a page of a paper, shared with everyone who can see the
     paper. Rects are normalized (0..1) relative to the page so they survive

@@ -42,6 +42,13 @@ primitive — not an add-on.
 - **Full-text search inside the PDFs** (SQLite FTS5) with match snippets —
   "which paper mentioned X?" is one search box away, alongside metadata search
 - **Tags** with one-click filtering (imported from Zotero too)
+- **Collections** you can create, rename, nest, and delete — add papers
+  from their pages, filter the library by them (Zotero imports arrive as
+  collections too)
+- **Duplicate detection & merge**: entries sharing a DOI, arXiv id, or
+  title (the preprint-vs-published case) are found and merged — notes,
+  highlights, tags, collections, and reading progress move to the kept
+  entry, and a distinct PDF survives as an attachment
 - **Library insights**: papers-per-year chart, top venues and authors, and
   your reading progress at a glance
 - Search plus triage-first filters (Inbox / Reading / Read)
@@ -76,7 +83,17 @@ primitive — not an add-on.
 - **Connections panel** on every paper: what it cites and what cites it,
   within your library
 - One-click `\cite{key}` and BibTeX copy per paper; always-current
-  `export.bib` per library for LaTeX/CI
+  library exports in **BibTeX, CSL-JSON, and RIS** — pandoc/citeproc,
+  Zotero, and EndNote all import them
+
+**Writing — LaTeX in the browser**
+- **Manuscripts**: an Overleaf-style editor with syntax highlighting,
+  compile-on-demand (Ctrl/⌘-Enter), and a live PDF preview beside the text
+- **Cite from your shelf**: the ❝ button searches your libraries and
+  inserts `\cite{citekey}`; `references.bib` is generated from your
+  libraries at compile time, so citations just resolve — no .bib wrangling
+- Compiles run server-side on tectonic, latexmk, or pdflatex — whichever
+  the server has (a friendly message tells the admin if none is installed)
 
 **Projects — workspaces with a discovery inbox**
 - A project holds a written brief, keywords, and papers pulled from any of

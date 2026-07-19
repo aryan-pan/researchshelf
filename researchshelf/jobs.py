@@ -23,11 +23,20 @@ class JobManager:
         self._jobs: dict[str, dict] = {}
         self._lock = threading.Lock()
 
-    def start(self, kind: str, library_id: int, work: Callable[[Session], dict]) -> dict:
+    def start(
+        self,
+        kind: str,
+        library_id: int,
+        work: Callable[[Session], dict],
+        user_id: int | None = None,
+    ) -> dict:
+        """Jobs are scoped to a library, or to a user (user_id set,
+        library_id 0) for work that isn't tied to one library."""
         job = {
             "id": uuid.uuid4().hex[:12],
             "kind": kind,
             "library_id": library_id,
+            "user_id": user_id,
             "status": "running",
             "report": None,
             "error": None,
