@@ -35,6 +35,7 @@ from ..models import (
     ReadingState,
     ReadingStatus,
     Role,
+    SavedSearch,
     Tag,
     User,
 )
@@ -60,6 +61,8 @@ from ..schemas import (
     PaperOut,
     ReadingBreakdown,
     ResolveRequest,
+    SavedSearchIn,
+    SavedSearchOut,
     TagOut,
     UploadReport,
     YearCount,
@@ -776,6 +779,52 @@ def refresh_citations(
     library = get_library_with_role(db, user, library_id, Role.editor)
     papers = db.scalars(select(Paper).where(Paper.library_id == library.id)).all()
     return refresh_papers(db, papers, grobid_url=get_setting(db, "grobid_url"))
+
+
+@router.get("/{library_id}/searches", response_model=list[SavedSearchOut])
+def list_saved_searches(
+    library_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    library = get_library_with_role(db, user, library_id, Role.viewer)
+    return db.scalars(
+        select(SavedSearch)
+        .where(SavedSearch.library_id == library.id, SavedSearch.user_id == user.id)
+        .order_by(SavedSearch.id)
+    ).all()
+
+
+@router.post("/{library_id}/searches", response_model=SavedSearchOut, status_code=201)
+def create_saved_search(
+    library_id: int,
+    req: SavedSearchIn,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """Save the current query + filters as a named search (per user)."""
+    library = get_library_with_role(db, user, library_id, Role.viewer)
+    search = SavedSearch(
+        user_id=user.id, library_id=library.id, **req.model_dump()
+    )
+    db.add(search)
+    db.commit()
+    db.refresh(search)
+    return search
+
+
+@router.delete("/{library_id}/searches/{search_id}", status_code=204)
+def delete_saved_search(
+    library_id: int,
+    search_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    get_library_with_role(db, user, library_id, Role.viewer)
+    search = db.get(SavedSearch, search_id)
+    if search is not None and search.user_id == user.id and search.library_id == library_id:
+        db.delete(search)
+        db.commit()
 
 
 @router.get("/{library_id}/duplicates", response_model=list[list[PaperOut]])

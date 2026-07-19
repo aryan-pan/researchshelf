@@ -30,6 +30,11 @@ const pickerQuery = ref('')
 const pickerResults = ref([])
 const pickerLibraries = ref([])
 
+const feeds = ref([])
+const newFeedUrl = ref('')
+const feedBusy = ref(false)
+const feedError = ref('')
+
 const STALE_MS = 6 * 60 * 60 * 1000
 
 const sources = computed(() => [...new Set(suggestions.value.map((s) => s.source))])
@@ -49,14 +54,38 @@ onMounted(async () => {
 })
 
 async function load() {
-  const [proj, projPapers, pending] = await Promise.all([
+  const [proj, projPapers, pending, projFeeds] = await Promise.all([
     api(`/api/projects/${props.id}`),
     api(`/api/projects/${props.id}/papers`),
     api(`/api/projects/${props.id}/suggestions`),
+    api(`/api/projects/${props.id}/feeds`),
   ])
   project.value = proj
   papers.value = projPapers
   suggestions.value = pending
+  feeds.value = projFeeds
+}
+
+async function addFeed() {
+  const url = newFeedUrl.value.trim()
+  if (!url) return
+  feedBusy.value = true
+  feedError.value = ''
+  try {
+    const feed = await api(`/api/projects/${props.id}/feeds`, { method: 'POST', body: { url } })
+    feeds.value = [...feeds.value, feed]
+    newFeedUrl.value = ''
+    suggestions.value = await api(`/api/projects/${props.id}/suggestions`)
+  } catch (e) {
+    feedError.value = e.message
+  } finally {
+    feedBusy.value = false
+  }
+}
+
+async function removeFeed(feed) {
+  await api(`/api/projects/${props.id}/feeds/${feed.id}`, { method: 'DELETE' })
+  feeds.value = feeds.value.filter((f) => f.id !== feed.id)
 }
 
 function autoRefresh() {
@@ -275,6 +304,29 @@ async function addPaper(paper) {
         <template v-else-if="project.keywords">Inbox is clear. New arXiv matches for your keywords land here.</template>
         <template v-else>Set keywords in “Brief & keywords” to start watching arXiv, or let an agent post suggestions.</template>
       </div>
+
+      <div class="card feeds-box">
+        <h3 class="feeds-title">Feeds</h3>
+        <p class="muted small">
+          Subscribe this inbox to RSS/Atom feeds — journal alerts, conference
+          pages, lab blogs. New entries arrive alongside keyword matches.
+        </p>
+        <ul v-if="feeds.length" class="feed-list">
+          <li v-for="f in feeds" :key="f.id">
+            <span class="feed-info">
+              <span>{{ f.title || 'Untitled feed' }}</span>
+              <span class="muted small mono feed-url">{{ f.url }}</span>
+            </span>
+            <button class="btn btn-ghost btn-icon" :aria-label="`Remove feed ${f.title || f.url}`"
+              @click="removeFeed(f)">✕</button>
+          </li>
+        </ul>
+        <form class="feed-form" @submit.prevent="addFeed">
+          <input v-model="newFeedUrl" type="url" required placeholder="https://journal.example/rss" class="mono" />
+          <button class="btn" :disabled="feedBusy">{{ feedBusy ? 'Adding…' : 'Subscribe' }}</button>
+        </form>
+        <p v-if="feedError" class="error-text small">{{ feedError }}</p>
+      </div>
     </section>
 
     <Modal v-if="showSettings" title="Brief & keywords" @close="showSettings = false">
@@ -344,6 +396,15 @@ async function addPaper(paper) {
 
 .toolbar-line { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 14px; }
 .inbox-search { max-width: 280px; }
+
+.feeds-box { margin-top: 16px; padding: 16px; display: flex; flex-direction: column; gap: 10px; }
+.feeds-title { font-size: 13px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-2); }
+.feed-list { list-style: none; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.feed-list li { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.feed-info { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.feed-url { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.feed-form { display: flex; gap: 8px; }
+.feed-form input { flex: 1; }
 
 .suggestion-list { list-style: none; padding: 0; display: flex; flex-direction: column; gap: 10px; }
 .suggestion {

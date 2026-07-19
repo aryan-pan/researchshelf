@@ -116,6 +116,32 @@ class MergeRequest(BaseModel):
     merge_ids: list[int] = Field(min_length=1)
 
 
+class FeedCreate(BaseModel):
+    url: str = Field(min_length=8, max_length=2000)
+
+
+class FeedOut(BaseModel):
+    id: int
+    url: str
+    title: str
+
+    model_config = {"from_attributes": True}
+
+
+class SavedSearchIn(BaseModel):
+    name: str = Field(min_length=1, max_length=100)
+    query: str = ""
+    status: str = ""
+    tag: str = ""
+    collection_id: int | None = None
+
+
+class SavedSearchOut(SavedSearchIn):
+    id: int
+
+    model_config = {"from_attributes": True}
+
+
 class ManuscriptCreate(BaseModel):
     name: str = Field(min_length=1, max_length=255)
     project_id: int | None = None

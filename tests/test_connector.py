@@ -111,13 +111,21 @@ def test_capture_flow_saves_paper_with_metadata(relay_setup):
     assert progress["done"] is True
     assert progress["items"][0]["progress"] == 100
 
-    # Snapshots are acknowledged without creating anything.
-    resp = relay.post("/connector/saveSnapshot", json={"sessionID": "s1", "url": "x"})
+    # A page snapshot lands as an attachment on the captured paper.
+    resp = relay.post(
+        "/connector/saveSnapshot",
+        json={"sessionID": "s1", "url": ITEM["url"],
+              "snapshotContent": "<html><body>the page as captured</body></html>"},
+    )
     assert resp.status_code == 201
     assert (
         len(server.get(f"/api/libraries/{library_id}/papers", headers=headers).json())
         == 1
     )
+    attachments = server.get(
+        f"/api/papers/{paper['id']}/attachments", headers=headers
+    ).json()
+    assert [a["filename"] for a in attachments] == ["snapshot.html"]
 
 
 def test_capture_without_pdf_becomes_fileless_entry(relay_setup):

@@ -13,6 +13,7 @@ from ..models import (
     Note,
     Paper,
     Project,
+    ProjectFeed,
     ProjectPaper,
     ProjectSuggestion,
     ReadingState,
@@ -22,6 +23,8 @@ from ..models import (
 )
 from ..schemas import (
     CitationRefreshReport,
+    FeedCreate,
+    FeedOut,
     GraphOut,
     PaperListItem,
     ProjectCreate,
@@ -201,19 +204,26 @@ def remove_project_paper(
         db.commit()
 
 
-def _existing_identifiers(db: Session, project: Project) -> tuple[set[str], set[str]]:
-    """DOIs and arXiv ids already present in the project's suggestions or papers."""
+def _existing_identifiers(
+    db: Session, project: Project
+) -> tuple[set[str], set[str], set[str]]:
+    """DOIs, arXiv ids, and URLs already present in the project's
+    suggestions or papers. URLs matter for feed items, which often carry
+    neither identifier."""
     dois: set[str] = set()
     arxiv_ids: set[str] = set()
-    for doi, arxiv_id in db.execute(
-        select(ProjectSuggestion.doi, ProjectSuggestion.arxiv_id).where(
-            ProjectSuggestion.project_id == project.id
-        )
+    urls: set[str] = set()
+    for doi, arxiv_id, url in db.execute(
+        select(
+            ProjectSuggestion.doi, ProjectSuggestion.arxiv_id, ProjectSuggestion.url
+        ).where(ProjectSuggestion.project_id == project.id)
     ):
         if doi:
             dois.add(doi.lower())
         if arxiv_id:
             arxiv_ids.add(arxiv_id)
+        if url:
+            urls.add(url)
     for doi, arxiv_id in db.execute(
         select(Paper.doi, Paper.arxiv_id)
         .join(ProjectPaper, ProjectPaper.paper_id == Paper.id)
@@ -223,17 +233,22 @@ def _existing_identifiers(db: Session, project: Project) -> tuple[set[str], set[
             dois.add(doi.lower())
         if arxiv_id:
             arxiv_ids.add(arxiv_id)
-    return dois, arxiv_ids
+    return dois, arxiv_ids, urls
 
 
 def _insert_suggestions(
     db: Session, project: Project, incoming: list[SuggestionIn]
 ) -> SuggestionBatchResult:
-    dois, arxiv_ids = _existing_identifiers(db, project)
+    dois, arxiv_ids, urls = _existing_identifiers(db, project)
     added = duplicates = 0
     for item in incoming:
         doi = item.doi.lower() if item.doi else None
-        if (doi and doi in dois) or (item.arxiv_id and item.arxiv_id in arxiv_ids):
+        identified = doi or item.arxiv_id
+        if (
+            (doi and doi in dois)
+            or (item.arxiv_id and item.arxiv_id in arxiv_ids)
+            or (not identified and item.url and item.url in urls)
+        ):
             duplicates += 1
             continue
         suggestion = ProjectSuggestion(
@@ -246,6 +261,8 @@ def _insert_suggestions(
             dois.add(doi)
         if item.arxiv_id:
             arxiv_ids.add(item.arxiv_id)
+        if item.url:
+            urls.add(item.url)
         added += 1
     db.commit()
     return SuggestionBatchResult(added=added, duplicates=duplicates)
@@ -347,12 +364,66 @@ def refresh_project(
     keywords = _keywords(project)
     email = get_setting(db, "contact_email")
     results = discovery.fetch_arxiv(keywords) + discovery.fetch_openalex(keywords, email)
+    for feed in db.scalars(
+        select(ProjectFeed).where(ProjectFeed.project_id == project.id)
+    ):
+        feed_title, entries = discovery.fetch_feed(feed.url)
+        if feed_title and feed.title != feed_title:
+            feed.title = feed_title
+        results += entries
     outcome = _insert_suggestions(
         db, project, [SuggestionIn(**item) for item in results]
     )
     project.last_refreshed_at = datetime.now(timezone.utc)
     db.commit()
     return outcome
+
+
+@router.get("/{project_id}/feeds", response_model=list[FeedOut])
+def list_feeds(
+    project_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    project = _get_project(db, user, project_id)
+    return db.scalars(
+        select(ProjectFeed).where(ProjectFeed.project_id == project.id).order_by(ProjectFeed.id)
+    ).all()
+
+
+@router.post("/{project_id}/feeds", response_model=FeedOut, status_code=201)
+def add_feed(
+    project_id: int,
+    req: FeedCreate,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """Subscribe the project inbox to an RSS/Atom feed — journal alert
+    feeds, conference pages, lab blogs. New entries arrive on refresh."""
+    project = _get_project(db, user, project_id)
+    feed_title, entries = discovery.fetch_feed(req.url)
+    feed = ProjectFeed(project_id=project.id, url=req.url, title=feed_title)
+    db.add(feed)
+    if entries:
+        _insert_suggestions(db, project, [SuggestionIn(**item) for item in entries])
+    db.commit()
+    db.refresh(feed)
+    return feed
+
+
+@router.delete("/{project_id}/feeds/{feed_id}", status_code=204)
+def remove_feed(
+    project_id: int,
+    feed_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    project = _get_project(db, user, project_id)
+    feed = db.get(ProjectFeed, feed_id)
+    if feed is None or feed.project_id != project.id:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Feed not found")
+    db.delete(feed)
+    db.commit()
 
 
 def _project_papers(db: Session, project: Project) -> list[Paper]:

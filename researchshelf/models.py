@@ -306,6 +306,37 @@ class ProjectSuggestion(Base):
         self.authors_json = json.dumps(value)
 
 
+class SavedSearch(Base):
+    """A named library search a user returns to — query plus filters."""
+
+    __tablename__ = "saved_searches"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    library_id: Mapped[int] = mapped_column(ForeignKey("libraries.id"), index=True)
+    name: Mapped[str] = mapped_column(String(100))
+    query: Mapped[str] = mapped_column(Text, default="")
+    status: Mapped[str] = mapped_column(String(16), default="")
+    tag: Mapped[str] = mapped_column(String(100), default="")
+    collection_id: Mapped[int | None] = mapped_column(
+        ForeignKey("collections.id"), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class ProjectFeed(Base):
+    """An RSS/Atom feed (journal alerts, lab blogs) whose new entries land
+    in the project's suggestion inbox on refresh."""
+
+    __tablename__ = "project_feeds"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id"), index=True)
+    url: Mapped[str] = mapped_column(Text)
+    title: Mapped[str] = mapped_column(String(255), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
 class Manuscript(Base):
     """A LaTeX document edited and compiled in the browser. The
     bibliography is generated from the owner's libraries at compile time,
