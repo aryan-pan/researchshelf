@@ -12,7 +12,7 @@ is the opposite shape: one server you own is the source of truth, browsers
 are the clients, and a shared lab library with per-user roles is a core
 primitive — not an add-on.
 
-![Home — continue reading, projects, libraries](docs/screenshots/home-desktop.png)
+![Home — continue reading, projects, libraries](https://raw.githubusercontent.com/aryan-pan/researchshelf/main/docs/screenshots/home-desktop.png)
 
 ## Features
 
@@ -62,7 +62,7 @@ primitive — not an add-on.
 - Team activity feed: papers added, who started or finished what, and new
   highlights and comments
 
-![Library with insights, tags, and full-text search](docs/screenshots/library-insights.png)
+![Library with insights, tags, and full-text search](https://raw.githubusercontent.com/aryan-pan/researchshelf/main/docs/screenshots/library-insights.png)
 
 **Reading & notes**
 - In-browser PDF reader (pdf.js) with selectable text and reading-progress
@@ -119,15 +119,15 @@ primitive — not an add-on.
 - Agent-ready: `GET /api/projects/{id}/brief` renders the whole project as
   Markdown for an LLM, and agents post suggestions back idempotently
 
-![Shared highlights and comment threads in the reader](docs/screenshots/reader-annotations.png)
+![Shared highlights and comment threads in the reader](https://raw.githubusercontent.com/aryan-pan/researchshelf/main/docs/screenshots/reader-annotations.png)
 
-![Library citation graph](docs/screenshots/library-graph-desktop.png)
+![Library citation graph](https://raw.githubusercontent.com/aryan-pan/researchshelf/main/docs/screenshots/library-graph-desktop.png)
 
-![Project inbox with suggestions](docs/screenshots/project-inbox-desktop.png)
+![Project inbox with suggestions](https://raw.githubusercontent.com/aryan-pan/researchshelf/main/docs/screenshots/project-inbox-desktop.png)
 
 <p>
-  <img src="docs/screenshots/library-mobile.png" width="32%" alt="Library on a phone" />
-  <img src="docs/screenshots/paper-mobile.png" width="32%" alt="Paper detail with notes on a phone" />
+  <img src="https://raw.githubusercontent.com/aryan-pan/researchshelf/main/docs/screenshots/library-mobile.png" width="32%" alt="Library on a phone" />
+  <img src="https://raw.githubusercontent.com/aryan-pan/researchshelf/main/docs/screenshots/paper-mobile.png" width="32%" alt="Paper detail with notes on a phone" />
 </p>
 
 See [docs/SPEC.md](docs/SPEC.md) for the architecture, multi-user model,
@@ -140,16 +140,19 @@ Runs on Linux, macOS, and Windows (Python 3.11+); CI tests all three.
 `RESEARCHSHELF_HOST` / `RESEARCHSHELF_PORT` / `RESEARCHSHELF_DATA_DIR`
 override the defaults (`0.0.0.0`, `8340`, `./data`).
 
-### Release wheel
+### Install from PyPI
 
-Grab the wheel from the [latest release](../../releases/latest) — the web UI
-is bundled, no Node needed:
+The web UI is bundled in the package — no Node needed:
 
 ```sh
-pip install researchshelf-*.whl
+uv tool install researchshelf     # or: pip install researchshelf / pipx install researchshelf
 researchshelf
 # open http://localhost:8340 and create the admin account
 ```
+
+Optional extras: `researchshelf[mcp]` (agent MCP server),
+`researchshelf[tts]` (local Kokoro narration). Wheels are also attached to
+each [GitHub release](../../releases/latest).
 
 ### Docker
 
@@ -265,3 +268,9 @@ curl -s -X POST localhost:8340/api/projects/1/suggestions \
 
 Suggestions land in the project inbox for you to accept or dismiss.
 Interactive API docs live at `/docs`.
+
+## License
+
+[AGPL-3.0](LICENSE): free to use, self-host, modify, and share — and
+anyone who runs a modified version as a service must make their changes
+available under the same license.
