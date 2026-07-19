@@ -1,4 +1,6 @@
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+import shutil
+
+from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile, status
 from fastapi.responses import FileResponse, PlainTextResponse
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -7,17 +9,22 @@ from ..config import Settings
 from ..deps import get_current_user, get_db, get_settings_dep
 from ..latex import (
     MANUSCRIPTS_DIR,
+    MAX_FILE_BYTES,
+    MAX_FILES,
     TEMPLATE,
     build_bibliography,
     citekey_map,
     compile_manuscript,
     detect_engine,
+    files_dir,
+    safe_project_filename,
 )
 from ..models import Manuscript, Project, User
 from ..schemas import (
     JobOut,
     ManuscriptCreate,
     ManuscriptDetail,
+    ManuscriptFileOut,
     ManuscriptOut,
     ManuscriptPatch,
 )
@@ -143,8 +150,75 @@ def delete_manuscript(
     base = settings.data_dir / MANUSCRIPTS_DIR / f"ms-{manuscript.id}"
     base.with_suffix(".pdf").unlink(missing_ok=True)
     base.with_suffix(".log").unlink(missing_ok=True)
+    shutil.rmtree(files_dir(settings.data_dir, manuscript.id), ignore_errors=True)
     db.delete(manuscript)
     db.commit()
+
+
+@router.get("/{manuscript_id}/files", response_model=list[ManuscriptFileOut])
+def list_files(
+    manuscript_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+    settings: Settings = Depends(get_settings_dep),
+):
+    manuscript = _get_manuscript(db, user, manuscript_id)
+    directory = files_dir(settings.data_dir, manuscript.id)
+    if not directory.is_dir():
+        return []
+    return sorted(
+        (
+            ManuscriptFileOut(name=f.name, size=f.stat().st_size)
+            for f in directory.iterdir()
+            if f.is_file()
+        ),
+        key=lambda f: f.name,
+    )
+
+
+@router.post("/{manuscript_id}/files", response_model=list[ManuscriptFileOut])
+def upload_files(
+    manuscript_id: int,
+    files: list[UploadFile] = File(...),
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+    settings: Settings = Depends(get_settings_dep),
+):
+    """Project files for the compile — figures, custom .sty/.cls, extra
+    .tex includes, or your own references.bib (which then replaces the
+    generated one). Same names overwrite."""
+    manuscript = _get_manuscript(db, user, manuscript_id)
+    directory = files_dir(settings.data_dir, manuscript.id)
+    directory.mkdir(parents=True, exist_ok=True)
+    existing = sum(1 for f in directory.iterdir() if f.is_file())
+    for upload in files:
+        content = upload.file.read()
+        if not content or len(content) > MAX_FILE_BYTES:
+            raise HTTPException(422, f"{upload.filename}: empty or over 25 MB.")
+        name = safe_project_filename(upload.filename)
+        if name in ("main.tex",):
+            raise HTTPException(
+                422, "main.tex is the editor's document — edit it there."
+            )
+        if not (directory / name).exists():
+            existing += 1
+            if existing > MAX_FILES:
+                raise HTTPException(422, f"A manuscript holds at most {MAX_FILES} files.")
+        (directory / name).write_bytes(content)
+    return list_files(manuscript_id, db, user, settings)
+
+
+@router.delete("/{manuscript_id}/files/{name}", status_code=204)
+def delete_file(
+    manuscript_id: int,
+    name: str,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+    settings: Settings = Depends(get_settings_dep),
+):
+    manuscript = _get_manuscript(db, user, manuscript_id)
+    target = files_dir(settings.data_dir, manuscript.id) / safe_project_filename(name)
+    target.unlink(missing_ok=True)
 
 
 @router.post("/{manuscript_id}/compile", response_model=JobOut, status_code=202)
