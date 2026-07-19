@@ -271,8 +271,6 @@ Interactive API docs live at `/docs`.
 
 ## License
 
-[PolyForm Noncommercial 1.0.0](LICENSE.md) — free to use, self-host,
-modify, and share for any noncommercial purpose; commercial use is not
-permitted.
-
-Required Notice: Copyright Aryan Pan (https://github.com/aryan-pan/researchshelf)
+[AGPL-3.0](LICENSE): free to use, self-host, modify, and share — and
+anyone who runs a modified version as a service must make their changes
+available under the same license.
