@@ -16,12 +16,28 @@ from sqlalchemy.orm import Session
 
 logger = logging.getLogger(__name__)
 
+MAX_JOBS = 200
+
 
 class JobManager:
     def __init__(self, sessionmaker) -> None:
         self._sessionmaker = sessionmaker
         self._jobs: dict[str, dict] = {}
         self._lock = threading.Lock()
+
+    def _evict_finished(self) -> None:
+        """Cap in-memory history so a long-running server doesn't grow the
+        job map without bound. Running jobs are always kept; the oldest
+        finished ones drop first. Caller holds the lock."""
+        overflow = len(self._jobs) - MAX_JOBS
+        if overflow <= 0:
+            return
+        finished = sorted(
+            (j for j in self._jobs.values() if j["status"] != "running"),
+            key=lambda j: j["started_at"],
+        )
+        for job in finished[:overflow]:
+            del self._jobs[job["id"]]
 
     def start(
         self,
@@ -45,6 +61,7 @@ class JobManager:
         }
         with self._lock:
             self._jobs[job["id"]] = job
+            self._evict_finished()
 
         def run() -> None:
             db = self._sessionmaker()
