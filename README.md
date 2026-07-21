@@ -130,9 +130,9 @@ primitive — not an add-on.
   <img src="https://raw.githubusercontent.com/aryan-pan/researchshelf/main/docs/screenshots/paper-mobile.png" width="32%" alt="Paper detail with notes on a phone" />
 </p>
 
-**Full documentation:** <https://aryan-pan.github.io/researchshelf> —
-getting started, Zotero sync and capture, connecting agents, narration,
-LaTeX writing, and administration.
+**Full documentation:** [docs/](docs/index.md) — getting started, Zotero
+sync and capture, connecting agents, narration, LaTeX writing, and
+administration.
 
 See [docs/SPEC.md](docs/SPEC.md) for the architecture, multi-user model,
 agent contract, and roadmap (Zotero-connector capture, GROBID, citation
