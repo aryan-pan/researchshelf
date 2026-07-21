@@ -61,6 +61,9 @@ const showCollections = ref(false)
 const newCollection = ref('')
 const collectionError = ref('')
 const savedSearches = ref([])
+const syncInfo = ref(null)
+const syncBusy = ref(false)
+const syncNote = ref('')
 let jobTimer = null
 
 onBeforeUnmount(() => clearInterval(jobTimer))
@@ -111,7 +114,7 @@ function trackJob(job) {
 }
 
 function applyJobState(job) {
-  const label = job.kind === 'scan' ? 'Scan' : 'Zotero import'
+  const label = job.kind === 'scan' ? 'Scan' : job.kind === 'zotero-sync' ? 'Zotero sync' : 'Zotero import'
   if (job.kind === 'scan') scanning.value = job.status === 'running'
   else importBusy.value = job.status === 'running'
   if (job.status === 'running') {
@@ -123,6 +126,8 @@ function applyJobState(job) {
     const r = job.report
     jobBanner.value = `Scan complete — ${r.added} added, ${r.skipped} already indexed` +
       (r.errors?.length ? `, ${r.errors.length} unreadable.` : '.')
+  } else if (job.report?.error) {
+    jobBanner.value = `${label} failed: ${job.report.error}`
   } else {
     importReport.value = job.report
     const r = job.report
@@ -285,6 +290,48 @@ async function fetchPaper(allowFileless = false) {
   }
 }
 
+async function openImport() {
+  showImport.value = true
+  syncNote.value = ''
+  syncInfo.value = await api(`/api/libraries/${props.id}/sync`)
+}
+
+async function enableSync() {
+  if (!importDir.value.trim()) {
+    syncNote.value = 'Enter the Zotero folder path on the server first.'
+    return
+  }
+  syncBusy.value = true
+  syncNote.value = ''
+  try {
+    syncInfo.value = await api(`/api/libraries/${props.id}/sync`, {
+      method: 'PUT',
+      body: { zotero_dir: importDir.value.trim(), interval_minutes: 60 },
+    })
+    trackJob(await api(`/api/libraries/${props.id}/sync/run`, { method: 'POST' }))
+  } catch (e) {
+    syncNote.value = e.message
+  } finally {
+    syncBusy.value = false
+  }
+}
+
+async function syncNow() {
+  syncBusy.value = true
+  try {
+    trackJob(await api(`/api/libraries/${props.id}/sync/run`, { method: 'POST' }))
+  } catch (e) {
+    syncNote.value = e.message
+  } finally {
+    syncBusy.value = false
+  }
+}
+
+async function disableSync() {
+  await api(`/api/libraries/${props.id}/sync`, { method: 'DELETE' })
+  syncInfo.value = null
+}
+
 async function importZotero() {
   importBusy.value = true
   importError.value = ''
@@ -443,7 +490,8 @@ function timeAgo(iso) {
     <header class="page-head">
       <div>
         <h1 class="display page-title">{{ library.name }}</h1>
-        <p class="muted small">{{ library.paper_count }} papers · you are {{ library.my_role }}</p>
+        <p class="muted small">{{ library.paper_count }} papers · you are
+          {{ currentUser?.is_admin ? 'admin' : library.my_role }}</p>
       </div>
       <div class="actions">
         <button v-if="canEdit" class="btn" :disabled="uploading" @click="uploadInput?.click()">
@@ -457,7 +505,7 @@ function timeAgo(iso) {
           {{ scanning ? 'Scanning…' : '⟳ Scan folder' }}
         </button>
         <button v-if="canEdit" class="btn" @click="openFetch">＋ Fetch paper</button>
-        <button v-if="canEdit" class="btn" @click="showImport = true">Import Zotero</button>
+        <button v-if="canEdit" class="btn" @click="openImport">Import Zotero</button>
         <button class="btn" @click="showExport = true">↓ Export</button>
         <button v-if="canEdit" class="btn" @click="openDuplicates">⧉ Duplicates</button>
         <button v-if="canOwn" class="btn" @click="showMembers = true">Members</button>
@@ -660,6 +708,31 @@ function timeAgo(iso) {
             runs in Docker, mount it into the container first.
           </p>
         </div>
+        <div class="sync-box">
+          <template v-if="syncInfo">
+            <p class="small">
+              🔄 Auto-sync on — re-imports from
+              <span class="mono">{{ syncInfo.zotero_dir }}</span>
+              every {{ syncInfo.interval_minutes }} min<template v-if="syncInfo.last_synced_at">;
+              last sync {{ timeAgo(syncInfo.last_synced_at) }}</template>.
+            </p>
+            <div class="sync-actions">
+              <button type="button" class="btn" :disabled="syncBusy" @click="syncNow">Sync now</button>
+              <button type="button" class="btn btn-ghost" @click="disableSync">Stop syncing</button>
+            </div>
+          </template>
+          <template v-else>
+            <button type="button" class="btn" :disabled="syncBusy" @click="enableSync">
+              🔄 Keep in sync automatically
+            </button>
+            <p class="muted small hint">
+              Uses the server path above: re-imports every hour, so new Zotero
+              items appear here without manual imports. Imports are
+              idempotent — nothing duplicates.
+            </p>
+          </template>
+          <p v-if="syncNote" class="error-text small">{{ syncNote }}</p>
+        </div>
         <p v-if="importError" class="error-text">{{ importError }}</p>
         <p v-if="importReport" class="small import-result">
           Imported {{ importReport.imported }} papers
@@ -748,7 +821,10 @@ function timeAgo(iso) {
             {{ member.user.name }}
             <span class="muted small">{{ member.user.email }}</span>
           </span>
-          <span class="badge">{{ member.role }}</span>
+          <span class="member-badges">
+            <span class="badge">{{ member.role }}</span>
+            <span v-if="member.user.is_admin" class="badge accent" title="Server admin — owner rights everywhere">admin</span>
+          </span>
         </li>
       </ul>
       <form class="member-form" @submit.prevent="addMember">
@@ -833,12 +909,15 @@ function timeAgo(iso) {
 .activity-title { font-size: 14px; margin-bottom: 12px; color: var(--text-2); text-transform: uppercase; letter-spacing: 0.05em; }
 .activity-list { list-style: none; padding: 0; display: flex; flex-direction: column; gap: 12px; }
 .activity-list li { display: flex; gap: 9px; align-items: baseline; }
-.activity-list .dot { position: relative; top: -1px; }
-.activity-paper { color: var(--text); font-weight: 550; }
+.activity-list li > span:last-child { min-width: 0; overflow-wrap: anywhere; }
+.activity-list .dot { position: relative; top: -1px; flex: none; }
+.activity-paper { color: var(--text); font-weight: 550; margin-right: 4px; }
 
 .import-form { display: flex; flex-direction: column; gap: 14px; }
 .fetch-actions { display: flex; gap: 8px; flex-wrap: wrap; }
 .import-form .hint { margin-top: 4px; }
+.sync-box { border-top: 1px solid var(--border); padding-top: 12px; display: flex; flex-direction: column; gap: 8px; }
+.sync-actions { display: flex; gap: 8px; }
 .import-result { color: var(--read); }
 
 .export-list { display: flex; flex-direction: column; gap: 8px; }
@@ -859,6 +938,7 @@ function timeAgo(iso) {
 .member-list { list-style: none; padding: 0; margin: 10px 0 18px; display: flex; flex-direction: column; gap: 10px; }
 .member-list li { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
 .member-list .muted { display: block; }
+.member-badges { display: flex; gap: 5px; flex: none; }
 .member-form { display: flex; flex-direction: column; gap: 10px; border-top: 1px solid var(--border); padding-top: 16px; }
 .member-row { display: flex; gap: 8px; }
 .member-row select { width: 110px; flex: none; }

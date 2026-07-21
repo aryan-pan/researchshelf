@@ -267,11 +267,13 @@ async function resetPassword(user) {
           </select>
           <p class="muted small hint">
             Lets readers generate an audiobook-style narration on any paper
-            page. Kokoro needs
-            <span class="mono">pip install "researchshelf[tts]"</span> and the
-            <span class="mono">espeak-ng</span> package on the server — natural
-            voices, nothing leaves your machine. The API providers send paper
-            text to the provider and bill per character.
+            page. Kokoro needs the tts extra on the server —
+            <span class="mono">uv tool install --force "researchshelf[tts]"</span>
+            (or <span class="mono">pip install "researchshelf[tts]"</span> in the
+            server's environment) plus the <span class="mono">espeak-ng</span>
+            system package — natural voices, nothing leaves your machine. The
+            API providers send paper text to the provider and bill per
+            character.
           </p>
         </div>
         <div v-if="serverSettings.tts_provider" class="key-grid">
@@ -369,8 +371,10 @@ async function resetPassword(user) {
         </button>
       </div>
       <p class="muted small hint">
-        Needs <span class="mono">pip install "researchshelf[mcp]"</span> on the machine where
-        Claude runs; works with any MCP-capable tool, not just Claude.
+        Needs the mcp extra on the machine where Claude runs —
+        <span class="mono">uv tool install "researchshelf[mcp]"</span> or
+        <span class="mono">pip install "researchshelf[mcp]"</span>; works with
+        any MCP-capable tool, not just Claude.
       </p>
       <label>Capture from the browser (Zotero connector relay, run where your browser is)</label>
       <div class="token-row">

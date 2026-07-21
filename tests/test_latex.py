@@ -108,8 +108,31 @@ def test_project_file_crud_and_guards(client: TestClient, admin_token: str):
     )
     assert resp.status_code == 422
 
+    # Rename: happy path, main.tex guard, and collision.
+    renamed = client.patch(
+        f"/api/manuscripts/{manuscript['id']}/files/evil.sty",
+        json={"new_name": "styles.sty"},
+        headers=auth(admin_token),
+    )
+    assert renamed.status_code == 200
+    assert renamed.json()["name"] == "styles.sty"
+
+    blocked = client.patch(
+        f"/api/manuscripts/{manuscript['id']}/files/styles.sty",
+        json={"new_name": "main.tex"},
+        headers=auth(admin_token),
+    )
+    assert blocked.status_code == 422
+
+    collision = client.patch(
+        f"/api/manuscripts/{manuscript['id']}/files/styles.sty",
+        json={"new_name": "fig one.png"},
+        headers=auth(admin_token),
+    )
+    assert collision.status_code == 409
+
     client.delete(
-        f"/api/manuscripts/{manuscript['id']}/files/evil.sty", headers=auth(admin_token)
+        f"/api/manuscripts/{manuscript['id']}/files/styles.sty", headers=auth(admin_token)
     )
     remaining = client.get(
         f"/api/manuscripts/{manuscript['id']}/files", headers=auth(admin_token)
