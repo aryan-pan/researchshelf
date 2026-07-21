@@ -6,7 +6,7 @@ from fastapi.staticfiles import StaticFiles
 from sqlalchemy import create_engine, event
 from sqlalchemy.orm import sessionmaker
 
-from . import __version__, fts
+from . import __version__, fts, sync
 from .config import Settings, get_settings
 from .jobs import JobManager
 from .models import Base
@@ -47,6 +47,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.settings = settings
     app.state.sessionmaker = sessionmaker(bind=engine, expire_on_commit=False)
     app.state.jobs = JobManager(app.state.sessionmaker)
+    sync.start_scheduler(app.state.sessionmaker)
 
     app.include_router(auth.router)
     app.include_router(libraries.router)

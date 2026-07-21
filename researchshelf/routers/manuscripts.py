@@ -25,6 +25,7 @@ from ..schemas import (
     ManuscriptCreate,
     ManuscriptDetail,
     ManuscriptFileOut,
+    ManuscriptFileRename,
     ManuscriptOut,
     ManuscriptPatch,
 )
@@ -206,6 +207,27 @@ def upload_files(
                 raise HTTPException(422, f"A manuscript holds at most {MAX_FILES} files.")
         (directory / name).write_bytes(content)
     return list_files(manuscript_id, db, user, settings)
+
+
+@router.patch("/{manuscript_id}/files/{name}", response_model=ManuscriptFileOut)
+def rename_file(
+    manuscript_id: int,
+    name: str,
+    req: ManuscriptFileRename,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+    settings: Settings = Depends(get_settings_dep),
+):
+    manuscript = _get_manuscript(db, user, manuscript_id)
+    directory = files_dir(settings.data_dir, manuscript.id)
+    source = directory / safe_project_filename(name)
+    target = directory / safe_project_filename(req.new_name)
+    if not source.is_file():
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "File not found")
+    if target.exists():
+        raise HTTPException(409, f"{target.name} already exists.")
+    source.rename(target)
+    return ManuscriptFileOut(name=target.name, size=target.stat().st_size)
 
 
 @router.delete("/{manuscript_id}/files/{name}", status_code=204)
