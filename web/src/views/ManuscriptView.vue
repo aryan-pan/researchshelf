@@ -25,7 +25,7 @@ const citeResults = ref([])
 const citekeys = ref({})
 const editorHost = ref(null)
 const view = shallowRef(null)
-const showFiles = ref(false)
+const showFiles = ref(window.innerWidth > 1000)
 const projectFiles = ref([])
 const fileInput = ref(null)
 const fileBusy = ref(false)
@@ -61,6 +61,7 @@ onMounted(async () => {
     }),
   })
   if (manuscript.value.has_pdf) await loadPdf()
+  projectFiles.value = await api(`/api/manuscripts/${props.id}/files`)
   citekeys.value = await api('/api/manuscripts/citekeys')
   libraries.value = await api('/api/libraries')
   if (libraries.value.length) citeLibrary.value = libraries.value[0].id
@@ -169,10 +170,39 @@ function insertCite(paper) {
   view.value.focus()
 }
 
-async function openFiles() {
-  showFiles.value = true
-  fileError.value = ''
-  projectFiles.value = await api(`/api/manuscripts/${props.id}/files`)
+function insertAtCursor(text) {
+  const range = view.value.state.selection.main
+  view.value.dispatch({
+    changes: { from: range.from, to: range.to, insert: text },
+    selection: { anchor: range.from + text.length },
+  })
+  view.value.focus()
+}
+
+function insertForFile(file) {
+  const stem = file.name.replace(/\.[^.]+$/, '')
+  const ext = file.name.split('.').pop().toLowerCase()
+  if (['png', 'jpg', 'jpeg', 'pdf', 'eps'].includes(ext)) {
+    insertAtCursor(`\\includegraphics[width=\\linewidth]{${file.name}}`)
+  } else if (ext === 'tex') {
+    insertAtCursor(`\\input{${stem}}`)
+  } else if (ext === 'sty') {
+    insertAtCursor(`\\usepackage{${stem}}`)
+  }
+}
+
+async function renameProjectFile(file) {
+  const newName = window.prompt('Rename file', file.name)
+  if (!newName?.trim() || newName === file.name) return
+  try {
+    await api(`/api/manuscripts/${props.id}/files/${encodeURIComponent(file.name)}`, {
+      method: 'PATCH',
+      body: { new_name: newName.trim() },
+    })
+    projectFiles.value = await api(`/api/manuscripts/${props.id}/files`)
+  } catch (e) {
+    fileError.value = e.message
+  }
 }
 
 async function uploadProjectFiles(fileList) {
@@ -222,14 +252,16 @@ async function rename() {
 <template>
   <div v-if="manuscript" class="manuscript">
     <header class="ms-bar">
-      <button class="btn btn-ghost btn-icon" aria-label="Back" @click="$router.push('/')">←</button>
+      <button class="btn btn-ghost btn-icon" aria-label="Back"
+        @click="$router.push(manuscript.project_id ? `/projects/${manuscript.project_id}?tab=write` : '/')">←</button>
       <button class="ms-title display" title="Rename" @click="rename">{{ manuscript.name }}</button>
       <span class="muted small save-state" aria-live="polite">
         {{ saveState === 'saved' ? 'Saved' : saveState === 'unsaved' ? 'Saving…' : saveState === 'error' ? 'Save failed' : '' }}
       </span>
       <div class="ms-actions">
         <button class="btn" @click="openCite">❝ Cite</button>
-        <button class="btn" @click="openFiles">🗎 Files</button>
+        <button class="btn" :class="{ 'panel-toggle-active': showFiles }"
+          @click="showFiles = !showFiles">🗎 Files</button>
         <button class="btn" :class="{ 'panel-toggle-active': showLog }" @click="showLog = !showLog">Log</button>
         <button class="btn btn-primary" :disabled="compiling || engineMissing" @click="compile">
           {{ compiling ? 'Compiling…' : '▸ Compile' }}
@@ -244,6 +276,38 @@ async function rename() {
     <p v-else-if="compileError" class="error-text small ms-note">{{ compileError }}</p>
 
     <div class="ms-body">
+      <aside v-if="showFiles" class="file-rail">
+        <h3 class="rail-title">Files</h3>
+        <ul class="rail-list">
+          <li class="rail-file rail-main"><span class="mono">main.tex</span>
+            <span class="badge">editor</span></li>
+          <li v-if="!projectFiles.some((f) => f.name === 'references.bib')"
+            class="rail-file rail-main">
+            <span class="mono">references.bib</span>
+            <span class="badge" title="Generated from your libraries at compile time">auto</span>
+          </li>
+          <li v-for="f in projectFiles" :key="f.name" class="rail-file">
+            <button class="rail-name mono" :title="'Insert reference to ' + f.name"
+              @click="insertForFile(f)">{{ f.name }}</button>
+            <span class="rail-actions">
+              <button class="btn btn-ghost btn-icon" :aria-label="`Rename ${f.name}`"
+                @click="renameProjectFile(f)">✎</button>
+              <button class="btn btn-ghost btn-icon" :aria-label="`Delete ${f.name}`"
+                @click="removeProjectFile(f)">✕</button>
+            </span>
+          </li>
+        </ul>
+        <button class="btn rail-upload" :disabled="fileBusy" @click="fileInput?.click()">
+          {{ fileBusy ? 'Uploading…' : '⤒ Upload' }}
+        </button>
+        <input ref="fileInput" type="file" multiple class="hidden-input"
+          @change="uploadProjectFiles($event.target.files)" />
+        <p v-if="fileError" class="error-text small">{{ fileError }}</p>
+        <p class="muted small rail-hint">
+          Figures, .sty/.cls, extra .tex, or your own references.bib. Click a
+          file to insert it at the cursor.
+        </p>
+      </aside>
       <div ref="editorHost" class="editor-pane"></div>
       <div class="preview-pane">
         <pre v-if="showLog" class="log mono">{{ log || 'No compile log yet.' }}</pre>
@@ -255,34 +319,6 @@ async function rename() {
         </div>
       </div>
     </div>
-
-    <Modal v-if="showFiles" title="Project files" @close="showFiles = false">
-      <p class="muted small files-intro">
-        Files that join the compile next to <span class="mono">main.tex</span>:
-        figures (<span class="mono">\includegraphics{fig.png}</span>), custom
-        <span class="mono">.sty</span>/<span class="mono">.cls</span>, extra
-        <span class="mono">.tex</span> includes — or your own
-        <span class="mono">references.bib</span>, which replaces the generated
-        one. LaTeX packages themselves come from the server's TeX install
-        (tectonic fetches any package automatically).
-      </p>
-      <ul v-if="projectFiles.length" class="files-list">
-        <li v-for="f in projectFiles" :key="f.name">
-          <span class="mono">{{ f.name }}</span>
-          <span class="files-side">
-            <span class="muted small">{{ formatSize(f.size) }}</span>
-            <button class="btn btn-ghost btn-icon" :aria-label="`Delete ${f.name}`"
-              @click="removeProjectFile(f)">✕</button>
-          </span>
-        </li>
-      </ul>
-      <button class="btn" :disabled="fileBusy" @click="fileInput?.click()">
-        {{ fileBusy ? 'Uploading…' : '⤒ Upload files' }}
-      </button>
-      <input ref="fileInput" type="file" multiple class="hidden-input"
-        @change="uploadProjectFiles($event.target.files)" />
-      <p v-if="fileError" class="error-text small">{{ fileError }}</p>
-    </Modal>
 
     <Modal v-if="showCite" title="Cite from your shelf" @close="showCite = false">
       <div class="cite-controls">
@@ -365,10 +401,39 @@ async function rename() {
   .editor-pane { border-right: 0; border-bottom: 1px solid var(--border); }
 }
 
-.files-intro { margin-bottom: 12px; line-height: 1.6; }
-.files-list { list-style: none; padding: 0; margin: 0 0 14px; display: flex; flex-direction: column; gap: 8px; }
-.files-list li { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
-.files-side { display: flex; align-items: center; gap: 8px; }
+.file-rail {
+  width: 200px;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  background: var(--bg);
+  border-right: 1px solid var(--border);
+  overflow-y: auto;
+}
+.rail-title { font-size: 11.5px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-2); }
+.rail-list { list-style: none; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.rail-file { display: flex; align-items: center; justify-content: space-between; gap: 6px; min-width: 0; font-size: 12.5px; }
+.rail-main { padding: 3px 0; color: var(--text-2); }
+.rail-name {
+  color: var(--text);
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+  font-size: 12.5px;
+  padding: 3px 0;
+}
+.rail-name:hover { color: var(--accent-text); }
+.rail-actions { display: flex; flex: none; }
+.rail-actions .btn-icon { min-height: 22px; min-width: 22px; padding: 1px; font-size: 10px; }
+.rail-upload { margin-top: 4px; }
+.rail-hint { line-height: 1.5; }
+@media (max-width: 800px) {
+  .file-rail { width: 100%; border-right: 0; border-bottom: 1px solid var(--border); max-height: 30dvh; }
+}
 .hidden-input { display: none; }
 
 .cite-controls { display: flex; gap: 8px; margin-bottom: 12px; }

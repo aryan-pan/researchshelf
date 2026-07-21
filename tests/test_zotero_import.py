@@ -165,3 +165,60 @@ def test_zotero_import_requires_valid_dir(
         headers=auth(admin_token),
     )
     assert resp.status_code == 400
+
+
+def test_zotero_auto_sync(client: TestClient, admin_token: str, tmp_path: Path):
+    from conftest import wait_job
+
+    from researchshelf import sync as sync_module
+
+    zotero_dir = build_zotero_dir(tmp_path)
+    folder = tmp_path / "papers"
+    folder.mkdir()
+    library = client.post(
+        "/api/libraries",
+        json={"name": "Synced", "folder_path": str(folder)},
+        headers=auth(admin_token),
+    ).json()
+
+    # Bad path is rejected with guidance.
+    resp = client.put(
+        f"/api/libraries/{library['id']}/sync",
+        json={"zotero_dir": str(tmp_path / "nope")},
+        headers=auth(admin_token),
+    )
+    assert resp.status_code == 422
+
+    configured = client.put(
+        f"/api/libraries/{library['id']}/sync",
+        json={"zotero_dir": str(zotero_dir), "interval_minutes": 30},
+        headers=auth(admin_token),
+    ).json()
+    assert configured["interval_minutes"] == 30
+
+    job = client.post(
+        f"/api/libraries/{library['id']}/sync/run", headers=auth(admin_token)
+    )
+    assert job.status_code == 202
+    report = wait_job(client, admin_token, job.json())
+    assert report["imported"] >= 1
+
+    info = client.get(f"/api/libraries/{library['id']}/sync", headers=auth(admin_token)).json()
+    assert info["last_synced_at"] is not None
+
+    # The scheduler pass respects the interval: nothing is due right now.
+    assert sync_module.run_due_syncs(client.app.state.sessionmaker) == 0
+
+    # A second manual run is idempotent — everything counts as duplicate.
+    job = client.post(
+        f"/api/libraries/{library['id']}/sync/run", headers=auth(admin_token)
+    ).json()
+    report = wait_job(client, admin_token, job)
+    assert report["imported"] == 0
+    assert report["duplicates"] >= 1
+
+    client.delete(f"/api/libraries/{library['id']}/sync", headers=auth(admin_token))
+    assert (
+        client.get(f"/api/libraries/{library['id']}/sync", headers=auth(admin_token)).json()
+        is None
+    )

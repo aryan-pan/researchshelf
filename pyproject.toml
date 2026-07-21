@@ -32,6 +32,11 @@ tts = [
     "kokoro>=0.9",
     "numpy",
 ]
+docs = [
+    "sphinx",
+    "myst-parser",
+    "furo",
+]
 dev = [
     "pytest>=8.0",
     "mcp>=1.2",

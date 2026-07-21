@@ -12,7 +12,8 @@ const project = ref(null)
 const papers = ref([])
 const suggestions = ref([])
 const initialTab = useRoute().query.tab
-const tab = ref(['inbox', 'graph'].includes(initialTab) ? initialTab : 'papers')
+const tab = ref(['inbox', 'graph', 'write'].includes(initialTab) ? initialTab : 'papers')
+const manuscripts = ref([])
 const router = useRouter()
 const graph = ref(null)
 const citationsBusy = ref(false)
@@ -35,6 +36,10 @@ const newFeedUrl = ref('')
 const feedBusy = ref(false)
 const feedError = ref('')
 
+const showBrief = ref(false)
+const briefText = ref('')
+const briefCopied = ref(false)
+
 const STALE_MS = 6 * 60 * 60 * 1000
 
 const sources = computed(() => [...new Set(suggestions.value.map((s) => s.source))])
@@ -54,16 +59,28 @@ onMounted(async () => {
 })
 
 async function load() {
-  const [proj, projPapers, pending, projFeeds] = await Promise.all([
+  const [proj, projPapers, pending, projFeeds, allManuscripts] = await Promise.all([
     api(`/api/projects/${props.id}`),
     api(`/api/projects/${props.id}/papers`),
     api(`/api/projects/${props.id}/suggestions`),
     api(`/api/projects/${props.id}/feeds`),
+    api('/api/manuscripts'),
   ])
   project.value = proj
   papers.value = projPapers
   suggestions.value = pending
   feeds.value = projFeeds
+  manuscripts.value = allManuscripts.filter((m) => m.project_id === Number(props.id))
+}
+
+async function createManuscript() {
+  const name = window.prompt('Manuscript name', `${project.value.name} draft`)
+  if (!name?.trim()) return
+  const created = await api('/api/manuscripts', {
+    method: 'POST',
+    body: { name: name.trim(), project_id: Number(props.id) },
+  })
+  router.push(`/manuscripts/${created.id}`)
 }
 
 async function addFeed() {
@@ -196,6 +213,18 @@ async function addPaper(paper) {
   pickerResults.value = pickerResults.value.filter((p) => p.id !== paper.id)
   graph.value = null
 }
+
+async function openBrief() {
+  showBrief.value = true
+  briefText.value = ''
+  briefText.value = await api(`/api/projects/${props.id}/brief`, { raw: true })
+}
+
+async function copyBrief() {
+  await navigator.clipboard.writeText(briefText.value)
+  briefCopied.value = true
+  setTimeout(() => (briefCopied.value = false), 1400)
+}
 </script>
 
 <template>
@@ -208,8 +237,8 @@ async function addPaper(paper) {
       </div>
       <div class="actions">
         <button class="btn" @click="openSettings">Brief & keywords</button>
-        <a class="btn" :href="`/api/projects/${project.id}/brief`" target="_blank" rel="noopener"
-           title="Markdown view of this project for LLM agents">Agent brief ↗</a>
+        <button class="btn" title="What an LLM agent sees when it works this project"
+          @click="openBrief">Agent brief</button>
       </div>
     </header>
 
@@ -223,6 +252,9 @@ async function addPaper(paper) {
         Inbox <span class="count" :class="{ highlight: suggestions.length }">{{ suggestions.length }}</span>
       </button>
       <button class="chip" :class="{ active: tab === 'graph' }" @click="setTab('graph')">⌬ Graph</button>
+      <button class="chip" :class="{ active: tab === 'write' }" @click="setTab('write')">
+        ✍ Write <span v-if="manuscripts.length" class="count">{{ manuscripts.length }}</span>
+      </button>
     </div>
 
     <section v-if="tab === 'papers'">
@@ -258,6 +290,32 @@ async function addPaper(paper) {
           <span class="glyph">⌬</span>Add papers to the project to see how they relate.
         </div>
       </template>
+    </section>
+
+    <section v-else-if="tab === 'write'">
+      <div class="toolbar-line">
+        <p class="muted small">
+          LaTeX manuscripts for this project — the editor cites straight from
+          your libraries, and the bibliography is generated at compile time.
+        </p>
+        <button class="btn btn-primary" @click="createManuscript">+ New manuscript</button>
+      </div>
+      <ul v-if="manuscripts.length" class="ms-list">
+        <li v-for="ms in manuscripts" :key="ms.id">
+          <router-link :to="`/manuscripts/${ms.id}`" class="card ms-row">
+            <span class="display">{{ ms.name }}</span>
+            <span class="ms-side">
+              <span v-if="ms.has_pdf" class="badge read">PDF ✓</span>
+              <span class="muted small">updated {{ new Date(ms.updated_at + 'Z').toLocaleDateString() }}</span>
+            </span>
+          </router-link>
+        </li>
+      </ul>
+      <div v-else class="empty card">
+        <span class="glyph">✍️</span>
+        Write the paper where its sources live — drafts created here stay
+        attached to this project.
+      </div>
     </section>
 
     <section v-else>
@@ -329,6 +387,20 @@ async function addPaper(paper) {
       </div>
     </section>
 
+    <Modal v-if="showBrief" title="Agent brief" @close="showBrief = false">
+      <p class="muted small brief-intro">
+        This is the Markdown an LLM agent receives for this project — the
+        brief, keywords, collected papers, and your notes — followed by
+        instructions for posting suggestions back. Connect an agent (MCP or
+        API key) under <router-link to="/settings">Settings → Connect an
+        agent</router-link>.
+      </p>
+      <div class="brief-actions">
+        <button class="btn" @click="copyBrief">{{ briefCopied ? 'Copied ✓' : 'Copy Markdown' }}</button>
+      </div>
+      <pre class="brief-preview mono">{{ briefText || 'Loading…' }}</pre>
+    </Modal>
+
     <Modal v-if="showSettings" title="Brief & keywords" @close="showSettings = false">
       <form class="modal-form" @submit.prevent="saveSettings">
         <div>
@@ -396,6 +468,31 @@ async function addPaper(paper) {
 
 .toolbar-line { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 14px; }
 .inbox-search { max-width: 280px; }
+
+.ms-list { list-style: none; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.ms-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 13px 16px;
+  color: var(--text);
+}
+.ms-row:hover { text-decoration: none; border-color: var(--border-strong); }
+.ms-side { display: flex; align-items: center; gap: 10px; flex: none; }
+
+.brief-intro { margin-bottom: 12px; line-height: 1.6; }
+.brief-actions { margin-bottom: 10px; }
+.brief-preview {
+  background: var(--surface-2);
+  border-radius: var(--radius-sm);
+  padding: 12px 14px;
+  max-height: 50vh;
+  overflow: auto;
+  font-size: 12px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+}
 
 .feeds-box { margin-top: 16px; padding: 16px; display: flex; flex-direction: column; gap: 10px; }
 .feeds-title { font-size: 13px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-2); }

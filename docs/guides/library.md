@@ -1,0 +1,52 @@
+# Libraries
+
+A library is a folder of PDFs plus a team. The filesystem stays the
+source of truth: metadata lives in the database, but your files stay
+portable — deleting ResearchShelf leaves a folder of PDFs.
+
+## Getting papers in
+
+- **Scan** — index every PDF in the library folder (sha256-deduplicated;
+  title/author from PDF metadata; DOI/arXiv detection; optional Crossref
+  enrichment). Runs as a background job.
+- **Upload** — button or drag-and-drop; same pipeline as a scan.
+- **Fetch paper** — paste a DOI, arXiv id, or a link containing one.
+  Metadata comes from arXiv/Crossref (with optional publisher-API
+  fallbacks); the PDF is downloaded from legal open-access sources only
+  (arXiv, Unpaywall). Paywalled papers can be kept as **metadata-only
+  entries** ("Add without PDF") and get their file later — from the
+  [browser connector](zotero.md#capture-from-the-browser) or one click on
+  the paper page.
+- **Zotero** — [import, sync, or capture](zotero.md).
+
+## Organizing
+
+- **Tags** with one-click filtering; **collections** (nestable, a paper
+  can be in several); **saved searches** — keep any query + filter combo
+  as a named chip.
+- **Full-text search**: the search box matches metadata *and* the text
+  inside the PDFs, with snippets.
+- **Duplicates** finds entries sharing a DOI, arXiv id, or title (the
+  preprint-vs-published case) and merges them — notes, highlights, tags,
+  collections, and reading progress all move to the kept entry; a
+  distinct PDF survives as an attachment.
+- **Attachments** on any paper: supplements, slides, data, code.
+
+## Understanding
+
+- **Insights**: papers-per-year, top venues/authors, team reading
+  progress.
+- **Citation graph**: references come from Semantic Scholar, from a
+  GROBID sidecar parsing the PDFs (offline), or from agents; edges are
+  resolved by DOI/arXiv match and densify as the library grows. Every
+  paper page shows its in-library connections.
+- **Team activity**: papers added, reading milestones, new highlights
+  and comments.
+
+## Getting data out
+
+**Export** offers BibTeX, CSL-JSON (pandoc/citeproc), RIS (EndNote), and
+your notes+highlights as one Markdown review document. Each paper also
+has one-click `\cite{key}` / BibTeX copy, and **⇓ Highlighted PDF**
+downloads the PDF with everyone's highlights embedded as standard PDF
+annotations.

@@ -306,6 +306,24 @@ class ProjectSuggestion(Base):
         self.authors_json = json.dumps(value)
 
 
+class LibrarySync(Base):
+    """Automatic Zotero re-import: point a library at a Zotero data
+    directory once and the server re-imports on an interval — imports are
+    idempotent, so only new items land."""
+
+    __tablename__ = "library_syncs"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    library_id: Mapped[int] = mapped_column(
+        ForeignKey("libraries.id"), unique=True, index=True
+    )
+    zotero_dir: Mapped[str] = mapped_column(Text)
+    interval_minutes: Mapped[int] = mapped_column(Integer, default=60)
+    created_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    last_synced_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    last_report: Mapped[str] = mapped_column(Text, default="")
+
+
 class SavedSearch(Base):
     """A named library search a user returns to — query plus filters."""
 
