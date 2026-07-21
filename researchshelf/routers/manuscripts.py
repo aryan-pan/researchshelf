@@ -224,6 +224,8 @@ def rename_file(
     target = directory / safe_project_filename(req.new_name)
     if not source.is_file():
         raise HTTPException(status.HTTP_404_NOT_FOUND, "File not found")
+    if target.name == "main.tex":
+        raise HTTPException(422, "main.tex is the editor's document — edit it there.")
     if target.exists():
         raise HTTPException(409, f"{target.name} already exists.")
     source.rename(target)

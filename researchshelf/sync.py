@@ -49,6 +49,9 @@ def run_sync(db, sync: LibrarySync, library: Library) -> dict:
         report = import_zotero(db, library, Path(sync.zotero_dir), sync.created_by)
     except Exception as exc:
         logger.warning("zotero sync failed for library %s: %s", library.id, exc)
+        # A mid-import DB error leaves the session needing a rollback;
+        # clear it so recording the outcome below can still commit.
+        db.rollback()
         report = {"error": str(exc)}
     sync.last_synced_at = datetime.now(timezone.utc)
     sync.last_report = json.dumps(report)
