@@ -10,6 +10,7 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from .. import fts
+from .. import sync as sync_module
 from ..bibtex import library_to_bibtex
 from ..citations import build_graph, refresh_papers
 from ..config import Settings
@@ -29,6 +30,7 @@ from ..models import (
     CollectionPaper,
     Library,
     LibraryMember,
+    LibrarySync,
     Note,
     Paper,
     PaperTag,
@@ -63,6 +65,8 @@ from ..schemas import (
     ResolveRequest,
     SavedSearchIn,
     SavedSearchOut,
+    SyncIn,
+    SyncOut,
     TagOut,
     UploadReport,
     YearCount,
@@ -825,6 +829,79 @@ def delete_saved_search(
     if search is not None and search.user_id == user.id and search.library_id == library_id:
         db.delete(search)
         db.commit()
+
+
+@router.get("/{library_id}/sync", response_model=SyncOut | None)
+def get_sync(
+    library_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    library = get_library_with_role(db, user, library_id, Role.viewer)
+    return db.scalar(select(LibrarySync).where(LibrarySync.library_id == library.id))
+
+
+@router.put("/{library_id}/sync", response_model=SyncOut)
+def put_sync(
+    library_id: int,
+    req: SyncIn,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """Keep this library in sync with a Zotero data directory: the server
+    re-imports on the interval, and imports are idempotent so only new
+    items land. The directory must be readable by the server."""
+    library = get_library_with_role(db, user, library_id, Role.owner)
+    zotero_dir = Path(req.zotero_dir).expanduser()
+    if not (zotero_dir / "zotero.sqlite").is_file():
+        raise HTTPException(
+            422,
+            f"No zotero.sqlite in {zotero_dir} — point at the Zotero data "
+            "folder on the server (mount it into the container if needed).",
+        )
+    sync_row = db.scalar(select(LibrarySync).where(LibrarySync.library_id == library.id))
+    if sync_row is None:
+        sync_row = LibrarySync(library_id=library.id, created_by=user.id)
+        db.add(sync_row)
+    sync_row.zotero_dir = str(zotero_dir.resolve())
+    sync_row.interval_minutes = req.interval_minutes
+    db.commit()
+    db.refresh(sync_row)
+    return sync_row
+
+
+@router.delete("/{library_id}/sync", status_code=204)
+def delete_sync(
+    library_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    library = get_library_with_role(db, user, library_id, Role.owner)
+    sync_row = db.scalar(select(LibrarySync).where(LibrarySync.library_id == library.id))
+    if sync_row is not None:
+        db.delete(sync_row)
+        db.commit()
+
+
+@router.post("/{library_id}/sync/run", response_model=JobOut, status_code=202)
+def run_sync_now(
+    library_id: int,
+    request: Request,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    library = get_library_with_role(db, user, library_id, Role.editor)
+    sync_row = db.scalar(select(LibrarySync).where(LibrarySync.library_id == library.id))
+    if sync_row is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "No sync configured")
+    sync_id, library_id = sync_row.id, library.id
+
+    def work(job_db: Session) -> dict:
+        job_sync = job_db.get(LibrarySync, sync_id)
+        job_library = job_db.get(Library, library_id)
+        return sync_module.run_sync(job_db, job_sync, job_library)
+
+    return request.app.state.jobs.start("zotero-sync", library.id, work)
 
 
 @router.get("/{library_id}/duplicates", response_model=list[list[PaperOut]])

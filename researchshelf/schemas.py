@@ -174,6 +174,10 @@ class ManuscriptFileOut(BaseModel):
     size: int
 
 
+class ManuscriptFileRename(BaseModel):
+    new_name: str = Field(min_length=1, max_length=150)
+
+
 class AnnotationUser(BaseModel):
     id: int
     name: str
@@ -256,6 +260,19 @@ class LibraryStats(BaseModel):
 
 class ZoteroImportRequest(BaseModel):
     zotero_dir: str = Field(min_length=1)
+
+
+class SyncIn(BaseModel):
+    zotero_dir: str = Field(min_length=1)
+    interval_minutes: int = Field(default=60, ge=5, le=24 * 60)
+
+
+class SyncOut(SyncIn):
+    id: int
+    last_synced_at: datetime | None = None
+    last_report: str = ""
+
+    model_config = {"from_attributes": True}
 
 
 class ZoteroImportReport(BaseModel):
