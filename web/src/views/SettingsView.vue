@@ -18,8 +18,13 @@ const userError = ref('')
 
 const serverSettings = ref(null)
 const serverInfo = ref(null)
+const setupStatus = ref(null)
 const jobs = ref([])
 const serverSaved = ref(false)
+
+const setupReadyCount = computed(
+  () => (setupStatus.value?.items || []).filter((i) => i.ready).length
+)
 
 const copied = ref('')
 
@@ -41,14 +46,20 @@ onMounted(async () => {
   version.value = health.version
   keys.value = keyList
   if (currentUser.value?.is_admin) {
-    ;[users.value, serverSettings.value, serverInfo.value, jobs.value] = await Promise.all([
-      api('/api/users'),
-      api('/api/server-settings'),
-      api('/api/server-info'),
-      api('/api/jobs'),
-    ])
+    ;[users.value, serverSettings.value, serverInfo.value, setupStatus.value, jobs.value] =
+      await Promise.all([
+        api('/api/users'),
+        api('/api/server-settings'),
+        api('/api/server-info'),
+        api('/api/setup-status'),
+        api('/api/jobs'),
+      ])
   }
 })
+
+async function refreshSetup() {
+  if (currentUser.value?.is_admin) setupStatus.value = await api('/api/setup-status')
+}
 
 async function saveServerSettings() {
   serverSettings.value = await api('/api/server-settings', {
@@ -57,6 +68,7 @@ async function saveServerSettings() {
   })
   serverSaved.value = true
   setTimeout(() => (serverSaved.value = false), 1600)
+  refreshSetup()
 }
 
 function formatBytes(bytes) {
@@ -80,9 +92,14 @@ async function createKey() {
     })
     newKeyName.value = ''
     keys.value = await api('/api/keys')
+    refreshSetup()
   } catch (e) {
     keyError.value = e.message
   }
+}
+
+function scrollToServer() {
+  document.getElementById('server-settings')?.scrollIntoView({ behavior: 'smooth' })
 }
 
 async function revokeKey(key) {
@@ -178,7 +195,39 @@ async function resetPassword(user) {
       <p class="muted small">Saved to your account — follows you to any device.</p>
     </section>
 
-    <section v-if="currentUser?.is_admin && serverSettings" class="card block">
+    <section v-if="currentUser?.is_admin && setupStatus" class="card block">
+      <div class="setup-head">
+        <h2 class="block-title">Setup</h2>
+        <span class="muted small">{{ setupReadyCount }} of {{ setupStatus.items.length }} ready</span>
+      </div>
+      <p class="muted small setup-intro">
+        Everything ResearchShelf can do, and whether it's switched on. Green is
+        ready; the rest are optional — each says what to do next, and the
+        controls live in <a href="#server-settings" @click.prevent="scrollToServer">Server settings</a> below.
+      </p>
+      <ul class="setup-list">
+        <li v-for="item in setupStatus.items" :key="item.key" class="setup-item">
+          <span class="setup-mark" :class="{ ready: item.ready }" aria-hidden="true">
+            {{ item.ready ? '✓' : '○' }}
+          </span>
+          <div class="setup-body">
+            <span class="setup-title">
+              {{ item.title }}
+              <span class="setup-state" :class="{ ready: item.ready }">
+                {{ item.ready ? 'Ready' : 'Optional' }}
+              </span>
+            </span>
+            <span class="muted small">{{ item.summary }}</span>
+            <span v-if="item.action" class="setup-action small">
+              {{ item.action }}
+              <a v-if="item.link" :href="item.link" target="_blank" rel="noopener">{{ item.link_text }}</a>
+            </span>
+          </div>
+        </li>
+      </ul>
+    </section>
+
+    <section v-if="currentUser?.is_admin && serverSettings" id="server-settings" class="card block">
       <h2 class="block-title">Server</h2>
       <form class="server-form" @submit.prevent="saveServerSettings">
         <div>
@@ -488,6 +537,38 @@ async function resetPassword(user) {
 .swatch-crimson { background: #be123c; }
 .swatch-forest { background: #15803d; }
 .swatch-violet { background: #7c3aed; }
+
+.setup-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
+.setup-intro { margin-bottom: 14px; line-height: 1.55; }
+.setup-list { list-style: none; padding: 0; display: flex; flex-direction: column; gap: 12px; }
+.setup-item { display: flex; gap: 11px; align-items: flex-start; }
+.setup-mark {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font-size: 12px;
+  background: var(--surface-2);
+  color: var(--text-2);
+  margin-top: 1px;
+}
+.setup-mark.ready { background: var(--accent-soft); color: var(--accent-text); }
+.setup-body { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.setup-title { font-weight: 550; display: flex; align-items: center; gap: 8px; }
+.setup-state {
+  font-size: 10.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  font-weight: 600;
+  color: var(--text-2);
+  background: var(--surface-2);
+  border-radius: 999px;
+  padding: 1px 7px;
+}
+.setup-state.ready { color: var(--accent-text); background: var(--accent-soft); }
+.setup-action { color: var(--text-2); margin-top: 2px; }
 
 .server-form { display: flex; flex-direction: column; gap: 12px; margin-bottom: 16px; }
 .key-grid { display: flex; flex-direction: column; gap: 8px; }

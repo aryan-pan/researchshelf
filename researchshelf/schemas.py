@@ -408,6 +408,20 @@ class ServerInfo(BaseModel):
     platform: str
 
 
+class SetupItem(BaseModel):
+    key: str
+    title: str
+    ready: bool
+    summary: str
+    action: str | None = None
+    link: str | None = None
+    link_text: str | None = None
+
+
+class SetupStatus(BaseModel):
+    items: list[SetupItem]
+
+
 class UserPatch(BaseModel):
     is_admin: bool | None = None
     password: str | None = Field(default=None, min_length=8)
