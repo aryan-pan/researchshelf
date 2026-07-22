@@ -1,12 +1,50 @@
 <script setup>
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
+import { useRouter } from 'vue-router'
 import { api } from '../api.js'
 import Modal from '../components/Modal.vue'
 
+const router = useRouter()
 const libraries = ref([])
 const projects = ref([])
 const reading = ref([])
 const loaded = ref(false)
+const onboardDismissed = ref(localStorage.getItem('rs_onboarded') === '1')
+
+const steps = computed(() => {
+  const hasLib = libraries.value.length > 0
+  const hasPapers = libraries.value.some((l) => l.paper_count > 0)
+  return [
+    {
+      key: 'library', label: 'Create a library', done: hasLib,
+      hint: 'A home for your PDFs — managed for you, or an existing folder.',
+      cta: 'New library', act: () => openModal('library'),
+    },
+    {
+      key: 'papers', label: 'Add papers', done: hasPapers,
+      hint: 'Drag in PDFs, fetch by DOI/arXiv, or import from Zotero.',
+      cta: hasLib ? 'Open library' : 'Create a library first',
+      act: () => (hasLib ? router.push(`/libraries/${libraries.value[0].id}`) : openModal('library')),
+    },
+    {
+      key: 'project', label: 'Start a project', done: projects.value.length > 0,
+      hint: 'Track a research question; its inbox watches arXiv for you.',
+      cta: 'New project', act: () => openModal('project'),
+    },
+    {
+      key: 'manuscript', label: 'Write a manuscript', done: manuscripts.value.length > 0,
+      hint: 'Draft in the browser and cite straight from your shelf.',
+      cta: 'New manuscript', act: () => { form.value = {}; formError.value = ''; showNewManuscript.value = true },
+    },
+  ]
+})
+const onboardDone = computed(() => steps.value.every((s) => s.done))
+const showOnboard = computed(() => loaded.value && !onboardDismissed.value && !onboardDone.value)
+
+function dismissOnboard() {
+  onboardDismissed.value = true
+  localStorage.setItem('rs_onboarded', '1')
+}
 
 const showNewLibrary = ref(false)
 const showNewProject = ref(false)
@@ -105,6 +143,26 @@ async function createProject() {
 
 <template>
   <div v-if="loaded" class="home">
+    <section v-if="showOnboard" class="card onboard">
+      <div class="onboard-head">
+        <div>
+          <h2 class="display onboard-title">Welcome to ResearchShelf</h2>
+          <p class="muted small">Read, organize, and write — all in one place. Four steps to your workflow.</p>
+        </div>
+        <button class="btn btn-ghost btn-icon" aria-label="Dismiss getting started" @click="dismissOnboard">✕</button>
+      </div>
+      <ol class="onboard-steps">
+        <li v-for="(step, i) in steps" :key="step.key" class="onboard-step" :class="{ done: step.done }">
+          <span class="onboard-mark" aria-hidden="true">{{ step.done ? '✓' : i + 1 }}</span>
+          <div class="onboard-body">
+            <span class="onboard-label">{{ step.label }}</span>
+            <span class="muted small">{{ step.hint }}</span>
+          </div>
+          <button v-if="!step.done" class="btn onboard-cta" @click="step.act">{{ step.cta }}</button>
+        </li>
+      </ol>
+    </section>
+
     <section v-if="reading.length">
       <h2 class="section-title">Continue reading</h2>
       <div class="reading-strip">
@@ -249,6 +307,33 @@ async function createProject() {
 
 <style scoped>
 .home { display: flex; flex-direction: column; gap: 34px; }
+
+.onboard { padding: 20px 22px; border-left: 3px solid var(--accent); }
+.onboard-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; margin-bottom: 16px; }
+.onboard-title { font-size: 20px; margin-bottom: 2px; }
+.onboard-steps { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 12px; }
+.onboard-step { display: flex; align-items: center; gap: 12px; }
+.onboard-mark {
+  flex: none;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font-size: 13px;
+  font-weight: 650;
+  background: var(--surface-2);
+  color: var(--text-2);
+}
+.onboard-step.done .onboard-mark { background: var(--accent-soft); color: var(--accent-text); }
+.onboard-body { display: flex; flex-direction: column; gap: 1px; min-width: 0; flex: 1; }
+.onboard-label { font-weight: 600; }
+.onboard-step.done .onboard-label { color: var(--text-2); }
+.onboard-cta { flex: none; }
+@media (max-width: 560px) {
+  .onboard-step { flex-wrap: wrap; }
+  .onboard-cta { width: 100%; margin-left: 38px; }
+}
 
 .section-title { font-size: 15px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--text-2); font-weight: 650; }
 .section-head {
