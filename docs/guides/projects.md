@@ -30,3 +30,19 @@ libraries links it into the project automatically.
 The project's citation graph shows how the collected papers relate to
 each other — same reference data as the library graph, scoped to the
 research question.
+
+## Sharing a project
+
+**Share** (on the project page, owner only) invites collaborators by
+email:
+
+- **Viewer** — follows the papers, inbox, and manuscripts read-only;
+- **Editor** — adds papers, triages the inbox, manages feeds, and
+  co-writes the project's manuscripts;
+- **Owner** — all of the above plus managing members and deleting the
+  project.
+
+Everyone shares the same papers, inbox, and manuscripts, so a shared
+project is a shared writing room: co-authors open the Write tab and edit
+the same LaTeX drafts. The creator is always an owner.
+

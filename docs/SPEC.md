@@ -504,9 +504,14 @@ per-paper attachments, background jobs, admin console (users, API keys,
 server settings, integrations, theming), MCP server for agents
 (`researchshelf-mcp`), text-to-speech narration with an embedded player
 (Kokoro local / OpenAI / ElevenLabs) with click-in-text resume,
-CSL-JSON/RIS export, native collections, duplicate merge, and the
+CSL-JSON/RIS export, native collections, duplicate merge, the
 in-browser LaTeX manuscript editor with compile/preview and
-cite-from-shelf.
+cite-from-shelf, Zotero auto-sync (a library follows a Zotero folder on
+an interval), project-bound manuscripts, a guided setup checklist and
+first-run onboarding for non-technical admins, global paper search
+(arXiv + OpenAlex) with one-click add-to-library, and shared projects
+with viewer/editor/owner roles spanning papers, the discovery inbox, and
+co-authored manuscripts.
 
 **Next — capture & reading depth**
 Watch folders; OCR fallback for scanned PDFs feeding the FTS index;
@@ -519,9 +524,9 @@ detection; optional embeddings for semantic search and RAG chat over the
 corpus with page-level citations.
 
 **Later — collaboration**
-Shared projects; reading groups with shared annotation threads;
-per-collection BibTeX with stable citekeys; public read-only shares;
-OIDC/SSO for institutional deployments.
+Reading groups with shared annotation threads; per-collection BibTeX
+with stable citekeys; public read-only shares; OIDC/SSO for
+institutional deployments.
 
 ## Stack
 

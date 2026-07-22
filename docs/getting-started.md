@@ -66,7 +66,9 @@ like narrations and compiled manuscripts).
    ResearchShelf manages one for you, or point at an existing folder of
    PDFs and hit **Scan**.
 2. **Add papers**: drag-and-drop PDFs, **Fetch paper** with a DOI/arXiv
-   id, or [import from Zotero](guides/zotero.md).
+   id, [import from Zotero](guides/zotero.md), or hit **Find papers** in
+   the top bar (or press <kbd>/</kbd>) to search arXiv and OpenAlex and
+   add results straight to a library.
 3. **Read**: open a paper → Read. Select text to highlight or start a
    comment thread — everyone in the library sees them live.
 4. **Make a project** for a research question, give it keywords, and let
