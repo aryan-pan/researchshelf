@@ -6,7 +6,17 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from .config import Settings
-from .models import ROLE_ORDER, ApiKey, AuthToken, Library, LibraryMember, Role, User
+from .models import (
+    ROLE_ORDER,
+    ApiKey,
+    AuthToken,
+    Library,
+    LibraryMember,
+    Project,
+    ProjectMember,
+    Role,
+    User,
+)
 from .security import hash_token
 
 bearer = HTTPBearer(auto_error=False)
@@ -81,3 +91,32 @@ def get_library_with_role(
     if ROLE_ORDER[membership.role] < ROLE_ORDER[minimum]:
         raise HTTPException(status.HTTP_403_FORBIDDEN, f"Requires {minimum.value} role")
     return library
+
+
+def project_role(db: Session, user: User, project: Project) -> Role:
+    """The caller's effective role on a project, or None if they have none."""
+    if user.is_admin or project.created_by == user.id:
+        return Role.owner
+    membership = db.scalar(
+        select(ProjectMember).where(
+            ProjectMember.project_id == project.id, ProjectMember.user_id == user.id
+        )
+    )
+    return membership.role if membership is not None else None
+
+
+def get_project_with_role(
+    db: Session, user: User, project_id: int, minimum: Role
+) -> Project:
+    """Load a project, enforcing the caller holds at least `minimum` role.
+    The creator and server admins hold owner rights; other collaborators come
+    from ProjectMember. Non-members get 404 so existence isn't leaked."""
+    project = db.get(Project, project_id)
+    if project is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Project not found")
+    role = project_role(db, user, project)
+    if role is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Project not found")
+    if ROLE_ORDER[role] < ROLE_ORDER[minimum]:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, f"Requires {minimum.value} role")
+    return project
