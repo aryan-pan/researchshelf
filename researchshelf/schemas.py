@@ -515,6 +515,8 @@ class ProjectOut(BaseModel):
     last_refreshed_at: datetime | None
     paper_count: int = 0
     pending_count: int = 0
+    my_role: Role | None = None
+    shared: bool = False
 
     model_config = {"from_attributes": True}
 

@@ -50,6 +50,84 @@ def test_projects_are_private(client: TestClient, admin_token: str):
     assert resp.status_code == 404
 
 
+def test_project_sharing_roles(client: TestClient, admin_token: str):
+    project = make_project(client, admin_token)
+    editor = create_member(client, admin_token, "editor@lab.edu")
+    viewer = create_member(client, admin_token, "viewer@lab.edu")
+    stranger = create_member(client, admin_token, "stranger@lab.edu")
+
+    pid = project["id"]
+    assert client.put(
+        f"/api/projects/{pid}/members",
+        json={"email": "editor@lab.edu", "role": "editor"}, headers=auth(admin_token),
+    ).status_code == 200
+    client.put(
+        f"/api/projects/{pid}/members",
+        json={"email": "viewer@lab.edu", "role": "viewer"}, headers=auth(admin_token),
+    )
+
+    # Collaborators see the project; a stranger does not.
+    assert any(p["id"] == pid for p in client.get("/api/projects", headers=auth(editor)).json())
+    assert client.get("/api/projects", headers=auth(stranger)).json() == []
+    assert client.get(f"/api/projects/{pid}", headers=auth(stranger)).status_code == 404
+
+    # Editors write the brief/keywords; viewers are read-only; strangers 404.
+    assert client.patch(
+        f"/api/projects/{pid}", json={"keywords": "x"}, headers=auth(editor)
+    ).status_code == 200
+    assert client.patch(
+        f"/api/projects/{pid}", json={"keywords": "y"}, headers=auth(viewer)
+    ).status_code == 403
+    assert client.patch(
+        f"/api/projects/{pid}", json={"keywords": "z"}, headers=auth(stranger)
+    ).status_code == 404
+
+    # Managing members and deleting are owner-only.
+    assert client.put(
+        f"/api/projects/{pid}/members",
+        json={"email": "x@lab.edu", "role": "viewer"}, headers=auth(editor),
+    ).status_code == 403
+    assert client.delete(f"/api/projects/{pid}", headers=auth(editor)).status_code == 403
+
+    got = client.get(f"/api/projects/{pid}", headers=auth(editor)).json()
+    assert got["my_role"] == "editor"
+    assert got["shared"] is True
+
+    members = client.get(f"/api/projects/{pid}/members", headers=auth(editor)).json()
+    roles = {m["user"]["email"]: m["role"] for m in members}
+    assert roles["editor@lab.edu"] == "editor"
+    assert any(m["role"] == "owner" for m in members)
+
+    viewer_id = next(m["user"]["id"] for m in members if m["user"]["email"] == "viewer@lab.edu")
+    client.delete(f"/api/projects/{pid}/members/{viewer_id}", headers=auth(admin_token))
+    assert client.get(f"/api/projects/{pid}", headers=auth(viewer)).status_code == 404
+
+
+def test_shared_project_manuscript_access(client: TestClient, admin_token: str):
+    project = make_project(client, admin_token)
+    coauthor = create_member(client, admin_token, "coauthor@lab.edu")
+    stranger = create_member(client, admin_token, "nope@lab.edu")
+    client.put(
+        f"/api/projects/{project['id']}/members",
+        json={"email": "coauthor@lab.edu", "role": "editor"}, headers=auth(admin_token),
+    )
+    ms = client.post(
+        "/api/manuscripts",
+        json={"name": "Joint paper", "project_id": project["id"]}, headers=auth(admin_token),
+    ).json()
+
+    # A co-author reads, edits, and sees it listed; a stranger cannot reach it.
+    assert client.get(f"/api/manuscripts/{ms['id']}", headers=auth(coauthor)).status_code == 200
+    assert client.patch(
+        f"/api/manuscripts/{ms['id']}",
+        json={"content": "\\documentclass{article}"}, headers=auth(coauthor),
+    ).status_code == 200
+    assert any(m["id"] == ms["id"] for m in client.get("/api/manuscripts", headers=auth(coauthor)).json())
+    assert client.get(f"/api/manuscripts/{ms['id']}", headers=auth(stranger)).status_code == 404
+    # Deleting a project manuscript is owner-only.
+    assert client.delete(f"/api/manuscripts/{ms['id']}", headers=auth(coauthor)).status_code == 403
+
+
 def test_project_papers_roundtrip(client: TestClient, admin_token: str, library_dir: Path):
     papers = seed_library(client, admin_token, library_dir, ["Alpha", "Beta"])
     project = make_project(client, admin_token)

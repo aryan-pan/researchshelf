@@ -40,6 +40,13 @@ const showBrief = ref(false)
 const briefText = ref('')
 const briefCopied = ref(false)
 
+const members = ref([])
+const showShare = ref(false)
+const newMember = ref({ email: '', role: 'editor' })
+const memberError = ref('')
+const canEdit = computed(() => ['editor', 'owner'].includes(project.value?.my_role))
+const canOwn = computed(() => project.value?.my_role === 'owner')
+
 const STALE_MS = 6 * 60 * 60 * 1000
 
 const sources = computed(() => [...new Set(suggestions.value.map((s) => s.source))])
@@ -225,6 +232,33 @@ async function copyBrief() {
   briefCopied.value = true
   setTimeout(() => (briefCopied.value = false), 1400)
 }
+
+async function openShare() {
+  showShare.value = true
+  memberError.value = ''
+  members.value = await api(`/api/projects/${props.id}/members`)
+}
+
+async function addMember() {
+  memberError.value = ''
+  try {
+    await api(`/api/projects/${props.id}/members`, {
+      method: 'PUT',
+      body: { email: newMember.value.email.trim(), role: newMember.value.role },
+    })
+    newMember.value = { email: '', role: 'editor' }
+    members.value = await api(`/api/projects/${props.id}/members`)
+    project.value = await api(`/api/projects/${props.id}`)
+  } catch (e) {
+    memberError.value = e.message
+  }
+}
+
+async function removeMember(member) {
+  await api(`/api/projects/${props.id}/members/${member.user.id}`, { method: 'DELETE' })
+  members.value = members.value.filter((m) => m.user.id !== member.user.id)
+  project.value = await api(`/api/projects/${props.id}`)
+}
 </script>
 
 <template>
@@ -233,10 +267,16 @@ async function copyBrief() {
     <header class="page-head">
       <div>
         <h1 class="display page-title">{{ project.name }}</h1>
-        <p v-if="project.keywords" class="muted small">Watching: {{ project.keywords }}</p>
+        <p class="muted small">
+          <template v-if="project.keywords">Watching: {{ project.keywords }}</template>
+          <span v-if="project.shared || project.my_role !== 'owner'" class="role-note">
+            <template v-if="project.keywords"> · </template>shared · you are {{ project.my_role }}
+          </span>
+        </p>
       </div>
       <div class="actions">
-        <button class="btn" @click="openSettings">Brief & keywords</button>
+        <button v-if="canEdit" class="btn" @click="openSettings">Brief & keywords</button>
+        <button v-if="canOwn" class="btn" @click="openShare">👥 Share</button>
         <button class="btn" title="What an LLM agent sees when it works this project"
           @click="openBrief">Agent brief</button>
       </div>
@@ -258,7 +298,7 @@ async function copyBrief() {
     </div>
 
     <section v-if="tab === 'papers'">
-      <div class="toolbar-line">
+      <div v-if="canEdit" class="toolbar-line">
         <button class="btn" @click="openAddPapers">+ Add from libraries</button>
       </div>
       <PaperList v-if="papers.length" :papers="papers" @remove="removePaper" />
@@ -270,7 +310,7 @@ async function copyBrief() {
 
     <section v-else-if="tab === 'graph'">
       <div class="toolbar-line">
-        <button class="btn" :disabled="citationsBusy" @click="fetchCitations">
+        <button v-if="canEdit" class="btn" :disabled="citationsBusy" @click="fetchCitations">
           {{ citationsBusy ? 'Fetching…' : '⇣ Fetch citations' }}
         </button>
         <span v-if="citationsNote" class="muted small">{{ citationsNote }}</span>
@@ -298,7 +338,7 @@ async function copyBrief() {
           LaTeX manuscripts for this project — the editor cites straight from
           your libraries, and the bibliography is generated at compile time.
         </p>
-        <button class="btn btn-primary" @click="createManuscript">+ New manuscript</button>
+        <button v-if="canEdit" class="btn btn-primary" @click="createManuscript">+ New manuscript</button>
       </div>
       <ul v-if="manuscripts.length" class="ms-list">
         <li v-for="ms in manuscripts" :key="ms.id">
@@ -328,7 +368,7 @@ async function copyBrief() {
             :class="{ active: sourceFilter === s }" @click="sourceFilter = s"
           >{{ s }}</button>
         </div>
-        <button class="btn" :disabled="refreshing" @click="refresh">
+        <button v-if="canEdit" class="btn" :disabled="refreshing" @click="refresh">
           {{ refreshing ? 'Checking…' : '⟳ Check for new papers' }}
         </button>
       </div>
@@ -350,7 +390,7 @@ async function copyBrief() {
               <a v-else-if="s.doi" :href="`https://doi.org/${s.doi}`" target="_blank" rel="noopener">doi ↗</a>
             </span>
           </div>
-          <div class="suggestion-actions">
+          <div v-if="canEdit" class="suggestion-actions">
             <button class="btn btn-primary" @click="decide(s, 'accepted')">Accept</button>
             <button class="btn btn-ghost" @click="decide(s, 'dismissed')">Dismiss</button>
           </div>
@@ -375,17 +415,47 @@ async function copyBrief() {
               <span>{{ f.title || 'Untitled feed' }}</span>
               <span class="muted small mono feed-url">{{ f.url }}</span>
             </span>
-            <button class="btn btn-ghost btn-icon" :aria-label="`Remove feed ${f.title || f.url}`"
+            <button v-if="canEdit" class="btn btn-ghost btn-icon" :aria-label="`Remove feed ${f.title || f.url}`"
               @click="removeFeed(f)">✕</button>
           </li>
         </ul>
-        <form class="feed-form" @submit.prevent="addFeed">
+        <form v-if="canEdit" class="feed-form" @submit.prevent="addFeed">
           <input v-model="newFeedUrl" type="url" required placeholder="https://journal.example/rss" class="mono" />
           <button class="btn" :disabled="feedBusy">{{ feedBusy ? 'Adding…' : 'Subscribe' }}</button>
         </form>
         <p v-if="feedError" class="error-text small">{{ feedError }}</p>
       </div>
     </section>
+
+    <Modal v-if="showShare" title="Share project" @close="showShare = false">
+      <p class="muted small share-intro">
+        Collaborators share this project's papers, inbox, and manuscripts.
+        Editors can add papers, triage the inbox, and co-write; viewers follow along.
+      </p>
+      <ul class="member-list">
+        <li v-for="m in members" :key="m.user.id">
+          <span class="member-cell">
+            {{ m.user.name }}
+            <span class="muted small">{{ m.user.email }}</span>
+          </span>
+          <span class="member-tail">
+            <span class="badge">{{ m.role }}</span>
+            <button v-if="m.role !== 'owner'" class="btn btn-ghost btn-icon"
+              :aria-label="`Remove ${m.user.name}`" @click="removeMember(m)">✕</button>
+          </span>
+        </li>
+      </ul>
+      <form class="share-form" @submit.prevent="addMember">
+        <input v-model="newMember.email" type="email" required placeholder="collaborator@lab.edu" />
+        <select v-model="newMember.role" aria-label="Role">
+          <option value="viewer">Viewer</option>
+          <option value="editor">Editor</option>
+          <option value="owner">Owner</option>
+        </select>
+        <button class="btn btn-primary">Add</button>
+      </form>
+      <p v-if="memberError" class="error-text small">{{ memberError }}</p>
+    </Modal>
 
     <Modal v-if="showBrief" title="Agent brief" @close="showBrief = false">
       <p class="muted small brief-intro">
@@ -481,6 +551,15 @@ async function copyBrief() {
 .ms-row:hover { text-decoration: none; border-color: var(--border-strong); }
 .ms-side { display: flex; align-items: center; gap: 10px; flex: none; }
 
+.role-note { color: var(--text-2); }
+.share-intro { margin-bottom: 12px; line-height: 1.6; }
+.member-list { list-style: none; padding: 0; margin: 0 0 14px; display: flex; flex-direction: column; gap: 10px; }
+.member-list li { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+.member-cell { display: flex; flex-direction: column; min-width: 0; }
+.member-tail { display: flex; align-items: center; gap: 8px; flex: none; }
+.share-form { display: flex; gap: 8px; border-top: 1px solid var(--border); padding-top: 14px; }
+.share-form input { flex: 1; }
+.share-form select { width: 110px; flex: none; }
 .brief-intro { margin-bottom: 12px; line-height: 1.6; }
 .brief-actions { margin-bottom: 10px; }
 .brief-preview {
