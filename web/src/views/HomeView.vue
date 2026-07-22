@@ -38,6 +38,7 @@ const steps = computed(() => {
     },
   ]
 })
+const projectName = computed(() => Object.fromEntries(projects.value.map((p) => [p.id, p.name])))
 const onboardDone = computed(() => steps.value.every((s) => s.done))
 const showOnboard = computed(() => loaded.value && !onboardDismissed.value && !onboardDone.value)
 
@@ -216,6 +217,7 @@ async function createProject() {
             <span class="display tile-name">{{ ms.name }}</span>
             <span v-if="ms.has_pdf" class="badge read">PDF ✓</span>
           </div>
+          <span v-if="ms.project_id && projectName[ms.project_id]" class="badge project-badge">◧ {{ projectName[ms.project_id] }}</span>
           <span class="muted small">LaTeX · updated {{ new Date(ms.updated_at + 'Z').toLocaleDateString() }}</span>
         </router-link>
       </div>
@@ -391,6 +393,7 @@ section > .section-title { margin-bottom: 12px; }
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.project-badge { align-self: flex-start; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 .modal-form { display: flex; flex-direction: column; gap: 14px; }
 .hint { margin-top: 4px; }
