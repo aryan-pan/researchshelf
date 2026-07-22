@@ -397,6 +397,20 @@ class PaperCreate(BaseModel):
     tags: list[str] = []
 
 
+class SearchResult(BaseModel):
+    """A paper found by external search (arXiv/OpenAlex), ready to add."""
+
+    title: str
+    authors: list[str] = []
+    year: int | None = None
+    venue: str | None = None
+    doi: str | None = None
+    arxiv_id: str | None = None
+    abstract: str | None = None
+    url: str | None = None
+    source: str
+
+
 class ServerInfo(BaseModel):
     version: str
     data_dir: str

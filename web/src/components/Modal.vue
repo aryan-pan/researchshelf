@@ -1,5 +1,5 @@
 <script setup>
-defineProps({ title: String })
+defineProps({ title: String, wide: Boolean })
 const emit = defineEmits(['close'])
 </script>
 
@@ -7,7 +7,7 @@ const emit = defineEmits(['close'])
   <Teleport to="body">
     <Transition name="fade" appear>
       <div class="modal-backdrop" @click.self="emit('close')">
-        <div class="modal" role="dialog" aria-modal="true">
+        <div class="modal" :class="{ wide }" role="dialog" aria-modal="true">
           <div class="modal-head">
             <h2>{{ title }}</h2>
             <button class="btn btn-ghost btn-icon" @click="emit('close')" aria-label="Close">✕</button>
@@ -27,4 +27,5 @@ const emit = defineEmits(['close'])
   margin-bottom: 4px;
 }
 .modal-head h2 { margin-bottom: 0; }
+.modal.wide { max-width: 720px; }
 </style>
