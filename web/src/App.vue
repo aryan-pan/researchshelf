@@ -47,8 +47,8 @@ onUnmounted(() => window.removeEventListener('keydown', onKey))
       </router-link>
       <div class="topbar-right" v-if="currentUser">
         <button class="btn btn-ghost find-btn" @click="showFind = true"
-          title="Search arXiv & OpenAlex (press / or ⌘K)">
-          🔍 <span class="find-label">Find papers</span>
+          title="Search your shelf and arXiv/OpenAlex (press / or ⌘K)">
+          🔍 <span class="find-label">Search</span>
         </button>
         <span class="muted small user-name">{{ currentUser.name }}</span>
         <router-link to="/settings" class="btn btn-ghost btn-icon" title="Settings" aria-label="Settings">⚙</router-link>

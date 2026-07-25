@@ -411,6 +411,18 @@ class SearchResult(BaseModel):
     source: str
 
 
+class MineHit(BaseModel):
+    """One match from the user's own shelf — a paper, note, highlight,
+    project, or manuscript — with the SPA route that opens it."""
+
+    kind: str
+    id: int
+    title: str
+    subtitle: str = ""
+    snippet: str = ""
+    path: str
+
+
 class ServerInfo(BaseModel):
     version: str
     data_dir: str

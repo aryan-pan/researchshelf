@@ -1,5 +1,9 @@
+from pathlib import Path
+
 from conftest import auth
 from fastapi.testclient import TestClient
+from test_api import create_member
+from test_workflow import seed_library
 
 from researchshelf import discovery
 
@@ -67,3 +71,72 @@ def test_search_result_can_be_added_to_library(client: TestClient, admin_token: 
     )
     assert added.status_code == 201
     assert added.json()["title"] == "Mamba"
+
+
+def test_search_mine_spans_the_whole_shelf(
+    client: TestClient, admin_token: str, library_dir: Path
+):
+    """One box finds papers, notes, highlights, projects, and manuscripts."""
+    papers = seed_library(client, admin_token, library_dir, ["Ionospheric Drift Models"])
+    paper_id = papers[0]["id"]
+    client.put(
+        f"/api/papers/{paper_id}/note",
+        json={"content_md": "Key insight: drift correlates with solar wind."},
+        headers=auth(admin_token),
+    )
+    client.post(
+        f"/api/papers/{paper_id}/annotations",
+        json={"page": 3, "rects": [[0.1, 0.1, 0.5, 0.2]], "quote": "drift velocity peaks at dusk"},
+        headers=auth(admin_token),
+    )
+    client.post(
+        "/api/projects",
+        json={"name": "Drift study", "keywords": "ionosphere"},
+        headers=auth(admin_token),
+    )
+    client.post(
+        "/api/manuscripts", json={"name": "Drift paper draft"}, headers=auth(admin_token)
+    )
+
+    def kinds(q):
+        hits = client.get("/api/search/mine", params={"q": q}, headers=auth(admin_token)).json()
+        return {h["kind"] for h in hits}, hits
+
+    found, hits = kinds("drift")
+    assert {"paper", "note", "highlight", "project", "manuscript"} <= found
+    # Every hit carries a route the UI can open.
+    assert all(h["path"].startswith("/") for h in hits)
+    highlight = next(h for h in hits if h["kind"] == "highlight")
+    assert "page 3" in highlight["subtitle"]
+    assert highlight["path"].endswith("page=3")
+
+    # Matching only a project keyword returns just that project.
+    found, _ = kinds("ionosphere")
+    assert "project" in found
+
+
+def test_search_mine_respects_access(client: TestClient, admin_token: str, library_dir: Path):
+    """A non-member sees nothing from a library or project they can't access."""
+    seed_library(client, admin_token, library_dir, ["Secret Cavity Resonance"])
+    client.post(
+        "/api/projects",
+        json={"name": "Secret project", "keywords": "cavity"},
+        headers=auth(admin_token),
+    )
+    outsider = create_member(client, admin_token, "outsider@lab.edu")
+    assert client.get(
+        "/api/search/mine", params={"q": "Secret"}, headers=auth(outsider)
+    ).json() == []
+    # The owner still finds both.
+    mine = client.get(
+        "/api/search/mine", params={"q": "Secret"}, headers=auth(admin_token)
+    ).json()
+    assert {h["kind"] for h in mine} == {"paper", "project"}
+
+
+def test_search_mine_ignores_one_character_queries(client: TestClient, admin_token: str):
+    assert client.get("/api/search/mine", params={"q": "a"}, headers=auth(admin_token)).json() == []
+
+
+def test_search_mine_requires_auth(client: TestClient):
+    assert client.get("/api/search/mine", params={"q": "drift"}).status_code == 401
