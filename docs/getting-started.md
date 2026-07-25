@@ -66,15 +66,24 @@ like narrations and compiled manuscripts).
    ResearchShelf manages one for you, or point at an existing folder of
    PDFs and hit **Scan**.
 2. **Add papers**: drag-and-drop PDFs, **Fetch paper** with a DOI/arXiv
-   id, [import from Zotero](guides/zotero.md), or hit **Find papers** in
-   the top bar (or press <kbd>/</kbd>) to search arXiv and OpenAlex and
-   add results straight to a library.
+   id, [import from Zotero](guides/zotero.md), or hit **Search** in the
+   top bar (or press <kbd>/</kbd>) to find new papers on arXiv and
+   OpenAlex and add them straight to a library.
 3. **Read**: open a paper → Read. Select text to highlight or start a
    comment thread — everyone in the library sees them live.
 4. **Make a project** for a research question, give it keywords, and let
    the inbox surface new arXiv/OpenAlex matches.
 5. **Write**: the project's Write tab opens a LaTeX editor that cites
    straight from your shelf.
+
+## One box for everything
+
+**Search** in the top bar — or <kbd>/</kbd> or <kbd>⌘K</kbd> from
+anywhere — searches your whole shelf at once: papers (metadata *and* full
+text), your notes, your highlights (jumping straight to the page),
+projects, and manuscript drafts. The same box also surfaces new papers
+from arXiv and OpenAlex you can add in one click, so finding something
+never means guessing which page to visit.
 
 ## Backup
 
