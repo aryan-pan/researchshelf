@@ -3,7 +3,7 @@ from typing import Literal
 
 from pydantic import BaseModel, EmailStr, Field
 
-from .models import ReadingStatus, Role, SuggestionStatus
+from .models import ReadingStatus, Role, ShareScope, SuggestionStatus
 
 
 class RegisterRequest(BaseModel):
@@ -620,6 +620,29 @@ class PaperOcrOut(BaseModel):
     model_config = {"from_attributes": True}
 
 
+class ShareCreate(BaseModel):
+    scope: ShareScope
+    target_id: int
+    label: str = Field(default="", max_length=255)
+    allow_downloads: bool = False
+    expires_in_days: int | None = Field(default=None, ge=1, le=3650)
+
+
+class ShareOut(BaseModel):
+    id: int
+    scope: ShareScope
+    target_id: int
+    label: str
+    allow_downloads: bool
+    created_at: datetime
+    expires_at: datetime | None
+    last_viewed_at: datetime | None
+    view_count: int
+    paper_count: int = 0
+
+    model_config = {"from_attributes": True}
+
+
 class OcrStatusOut(BaseModel):
     has_text: bool
     ocr: PaperOcrOut | None = None
@@ -645,3 +668,34 @@ class PublishedUpdateOut(BaseModel):
     checked_at: datetime
 
     model_config = {"from_attributes": True}
+
+
+class ShareCreated(ShareOut):
+    """The plaintext token and its path, returned only at creation."""
+
+    token: str
+    path: str
+
+
+class PublicPaperOut(BaseModel):
+    """Bibliographic metadata only — no file paths, hashes, library ids,
+    tags, notes, highlights, or reading state ever cross a share."""
+
+    id: int
+    title: str
+    authors: list[str]
+    year: int | None
+    venue: str | None
+    doi: str | None
+    arxiv_id: str | None
+    abstract: str | None
+    has_file: bool
+
+
+class PublicShareOut(BaseModel):
+    title: str
+    kind: ShareScope
+    label: str
+    allow_downloads: bool
+    paper_count: int
+    papers: list[PublicPaperOut]

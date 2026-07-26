@@ -3,6 +3,7 @@ import { token } from './api.js'
 
 const routes = [
   { path: '/login', component: () => import('./views/LoginView.vue'), meta: { public: true, bare: true } },
+  { path: '/s/:token', component: () => import('./views/ShareView.vue'), props: true, meta: { public: true, bare: true } },
   { path: '/', component: () => import('./views/HomeView.vue') },
   { path: '/libraries/:id', component: () => import('./views/LibraryView.vue'), props: true },
   { path: '/projects/:id', component: () => import('./views/ProjectView.vue'), props: true },

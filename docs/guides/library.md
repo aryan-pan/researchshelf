@@ -79,3 +79,45 @@ system packages — `tesseract-ocr` and `poppler-utils` (Debian/Ubuntu
 names; e.g. `apt install tesseract-ocr poppler-utils`). Without them, the
 **Run OCR** button explains exactly what's missing instead of failing
 silently; nothing else in ResearchShelf is affected.
+
+
+Pick a collection in the toolbar and Export adds **BibTeX for that
+collection alone**. Its citekeys are identical to the ones in the
+library-wide file, so a `\cite{...}` written against either keeps
+resolving — narrowing the scope never renumbers a key. Projects have the
+same **↓ BibTeX** button on their Papers tab.
+
+## Sharing outside ResearchShelf
+
+**🔗 Share** (library owners) mints a public read-only link to the whole
+library or to one collection; projects have the same button. Send the
+link to a student, a collaborator, or a reviewer and they see a plain
+reading-list page — no account, no password, no login prompt.
+
+What the recipient can see is exactly the papers in that one library,
+collection, or project: title, authors, year, venue, abstract,
+DOI/arXiv link, and a BibTeX download of the list. What they cannot see
+is everything else on the server — your other libraries, anyone's notes,
+highlights, comments, tags, or reading progress, and the names of the
+library's members.
+
+Two settings, both conservative by default:
+
+- **Let visitors download the PDFs** is *off*. Metadata is bibliographic
+  fact and safe to pass around; the PDF files themselves are frequently
+  licensed to you rather than to whoever you forward the link to. Turn it
+  on deliberately, for preprints and open-access material.
+- **Expires** defaults to never, with 7/30/90/365-day options. An expired
+  link stops working on its own.
+
+The link is shown once, when you create it — only its fingerprint is
+stored, so copy it then. Treat it like a password: anyone who has it, or
+who is forwarded it, can open the page. The panel lists every live link
+with its scope, whether PDFs are allowed, when it expires, and how many
+times it has been opened; **Revoke** kills a link immediately, and
+visitors then get a "not valid" page. If you lose a link, revoke it and
+make a new one.
+
+Links retire themselves along with the access behind them: delete the
+collection, library, or project and its links stop working, as they do
+if you lose owner rights or your account is removed.
