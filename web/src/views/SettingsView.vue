@@ -256,6 +256,15 @@ async function resetPassword(user) {
           />
           Project inbox discovery (external calls to arXiv and OpenAlex when projects refresh)
         </label>
+        <label class="toggle-row">
+          <input
+            type="checkbox" :checked="serverSettings.research_integrity_enabled !== '0'"
+            @change="serverSettings.research_integrity_enabled = $event.target.checked ? '1' : '0'"
+          />
+          Research integrity checks (retraction watch, preprint→published detection, and
+          cited-by counts — on-demand calls to Crossref and OpenAlex from a library's
+          Integrity panel)
+        </label>
         <div>
           <label for="srv-email">Contact email</label>
           <input

@@ -298,6 +298,11 @@ class PaperOut(BaseModel):
     file_size: int
     metadata_source: str
     added_at: datetime
+    retracted: bool = False
+    retraction_source_url: str | None = None
+    retraction_checked_at: datetime | None = None
+    cited_by_count: int | None = None
+    cited_by_checked_at: datetime | None = None
 
     model_config = {"from_attributes": True}
 
@@ -356,6 +361,7 @@ class ServerSettingsModel(BaseModel):
     registration_open: str = "0"
     crossref_enabled: str = ""
     discovery_enabled: str = "1"
+    research_integrity_enabled: str = "1"
     contact_email: str = ""
     grobid_url: str = ""
     elsevier_api_key: str = ""
@@ -494,6 +500,8 @@ class GraphNode(BaseModel):
     year: int | None
     reading_status: str
     has_references: bool
+    retracted: bool = False
+    cited_by_count: int | None = None
 
 
 class GraphEdge(BaseModel):
@@ -617,3 +625,17 @@ class LibraryOcrReport(BaseModel):
     processed: int
     skipped: int
     errors: list[str] = []
+
+
+class PublishedUpdateOut(BaseModel):
+    """A detected peer-reviewed version of an arXiv preprint, waiting on the
+    user's decision — never applied without it."""
+
+    doi: str
+    venue: str | None = None
+    year: int | None = None
+    source: str
+    status: SuggestionStatus
+    checked_at: datetime
+
+    model_config = {"from_attributes": True}

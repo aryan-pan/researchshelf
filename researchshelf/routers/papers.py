@@ -5,7 +5,7 @@ from fastapi.responses import FileResponse, PlainTextResponse
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
-from .. import fts, ocr, tts
+from .. import fts, integrity, ocr, tts
 from ..annotated_pdf import annotated_pdf
 from ..bibtex import paper_to_bibtex
 from ..citations import replace_references
@@ -35,7 +35,9 @@ from ..models import (
     PaperReference,
     PaperTag,
     ReadingState,
+    RetractionStatus,
     Role,
+    SuggestionStatus,
     Tag,
     User,
 )
@@ -50,6 +52,7 @@ from ..schemas import (
     PaperOcrOut,
     PaperOut,
     PaperPatch,
+    PublishedUpdateOut,
     ReadingStateIn,
     ReadingStateOut,
     ReferenceIn,
@@ -69,13 +72,30 @@ def _get_paper(db: Session, user: User, paper_id: int, minimum: Role) -> Paper:
     return paper
 
 
+def _paper_out(db: Session, paper: Paper) -> PaperOut:
+    """PaperOut plus the cached research-integrity signals (retraction
+    status, external cited-by count) for this one paper."""
+    out = PaperOut.model_validate(paper)
+    retraction = integrity.retractions_for(db, [paper.id]).get(paper.id)
+    if retraction is not None:
+        out.retracted = retraction.status == RetractionStatus.retracted
+        out.retraction_source_url = retraction.source_url
+        out.retraction_checked_at = retraction.checked_at
+    metric = integrity.citation_metrics_for(db, [paper.id]).get(paper.id)
+    if metric is not None:
+        out.cited_by_count = metric.cited_by_count
+        out.cited_by_checked_at = metric.checked_at
+    return out
+
+
 @router.get("/{paper_id}", response_model=PaperOut)
 def get_paper(
     paper_id: int,
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    return _get_paper(db, user, paper_id, Role.viewer)
+    paper = _get_paper(db, user, paper_id, Role.viewer)
+    return _paper_out(db, paper)
 
 
 @router.patch("/{paper_id}", response_model=PaperOut)
@@ -618,3 +638,56 @@ def get_reading_state(
             ReadingState.user_id == user.id, ReadingState.paper_id == paper_id
         )
     )
+
+
+@router.get("/{paper_id}/published-update", response_model=PublishedUpdateOut | None)
+def get_published_update(
+    paper_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """A detected peer-reviewed version of this arXiv paper, if the
+    library's preprint sweep found one and it hasn't been accepted or
+    dismissed."""
+    _get_paper(db, user, paper_id, Role.viewer)
+    update = integrity.published_update_for(db, paper_id)
+    if update is None or update.status != SuggestionStatus.pending:
+        return None
+    return update
+
+
+@router.post("/{paper_id}/published-update/accept", response_model=PaperOut)
+def accept_published_update(
+    paper_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """Fill in the detected DOI/venue/year — an explicit, user-initiated
+    write, never automatic."""
+    paper = _get_paper(db, user, paper_id, Role.editor)
+    update = integrity.published_update_for(db, paper_id)
+    if update is None or update.status != SuggestionStatus.pending:
+        raise HTTPException(404, "No pending published-version update for this paper.")
+    paper.doi = update.doi
+    if update.venue:
+        paper.venue = update.venue
+    if update.year:
+        paper.year = update.year
+    paper.metadata_source = "manual"
+    update.status = SuggestionStatus.accepted
+    db.commit()
+    db.refresh(paper)
+    return _paper_out(db, paper)
+
+
+@router.post("/{paper_id}/published-update/dismiss", status_code=204)
+def dismiss_published_update(
+    paper_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    _get_paper(db, user, paper_id, Role.editor)
+    update = integrity.published_update_for(db, paper_id)
+    if update is not None:
+        update.status = SuggestionStatus.dismissed
+        db.commit()

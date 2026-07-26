@@ -42,6 +42,15 @@ export async function api(path, { method = 'GET', body, raw = false } = {}) {
   return raw ? resp.text() : resp.json()
 }
 
+export async function pollJob(job, intervalMs = 1500) {
+  for (;;) {
+    const current = await api(`/api/jobs/${job.id}`)
+    if (current.status === 'done') return current.report
+    if (current.status === 'failed') throw new ApiError(0, current.error || 'Job failed')
+    await new Promise((resolve) => setTimeout(resolve, intervalMs))
+  }
+}
+
 export async function loadCurrentUser() {
   if (!token.value) return null
   try {
