@@ -489,3 +489,57 @@ class PaperOcr(Base):
     file_path: Mapped[str] = mapped_column(Text)  # relative to the data directory
     char_count: Mapped[int] = mapped_column(Integer, default=0)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class RetractionStatus(str, enum.Enum):
+    clear = "clear"
+    retracted = "retracted"
+
+
+class PaperRetraction(Base):
+    """The result of checking a paper's DOI against retraction data
+    (Crossref's update-to relationships, which also carry the Retraction
+    Watch dataset). One row per paper, refreshed by a library-wide sweep
+    job — never deleted, so the check history (source + timestamp) is
+    always visible next to the badge."""
+
+    __tablename__ = "paper_retractions"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    paper_id: Mapped[int] = mapped_column(ForeignKey("papers.id"), unique=True, index=True)
+    status: Mapped[RetractionStatus] = mapped_column(Enum(RetractionStatus))
+    source: Mapped[str] = mapped_column(String(32), default="crossref")
+    source_url: Mapped[str | None] = mapped_column(Text, nullable=True)
+    checked_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class PaperPublishedUpdate(Base):
+    """A detected peer-reviewed version of an arXiv preprint (matched by
+    title against Crossref), offered to the user as an update to accept —
+    the paper's DOI/venue/year are never overwritten without consent."""
+
+    __tablename__ = "paper_published_updates"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    paper_id: Mapped[int] = mapped_column(ForeignKey("papers.id"), unique=True, index=True)
+    doi: Mapped[str] = mapped_column(String(255))
+    venue: Mapped[str | None] = mapped_column(Text, nullable=True)
+    year: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    source: Mapped[str] = mapped_column(String(32), default="crossref")
+    status: Mapped[SuggestionStatus] = mapped_column(
+        Enum(SuggestionStatus), default=SuggestionStatus.pending
+    )
+    checked_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class PaperCitationMetric(Base):
+    """Cached external cited-by count (OpenAlex), refreshed on demand — never
+    fetched on ordinary page loads."""
+
+    __tablename__ = "paper_citation_metrics"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    paper_id: Mapped[int] = mapped_column(ForeignKey("papers.id"), unique=True, index=True)
+    cited_by_count: Mapped[int] = mapped_column(Integer, default=0)
+    source: Mapped[str] = mapped_column(String(32), default="openalex")
+    checked_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)

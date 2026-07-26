@@ -53,6 +53,15 @@ portable — deleting ResearchShelf leaves a folder of PDFs.
   paper page shows its in-library connections.
 - **Team activity**: papers added, reading milestones, new highlights
   and comments.
+- **Research integrity** (**⚑ Integrity**): three on-demand sweeps —
+  **retraction watch** flags papers retracted per Crossref's data (which
+  also carries the Retraction Watch dataset) with an unmissable badge and
+  a link to the notice; **preprint → published** matches DOI-less arXiv
+  papers to a peer-reviewed version by title on Crossref and offers to
+  fill in the DOI/venue/year (nothing is written until you accept it);
+  **cited-by counts** caches each paper's OpenAlex citation count. None of
+  these run automatically — trigger them from the panel, and they cache
+  their result with a source and timestamp.
 
 ## Getting data out
 

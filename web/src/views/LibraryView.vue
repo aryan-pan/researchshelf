@@ -1,7 +1,7 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import { api, apiForm, currentUser, downloadText } from '../api.js'
+import { api, apiForm, currentUser, downloadText, pollJob } from '../api.js'
 import { prefs } from '../prefs.js'
 import CitationGraph from '../components/CitationGraph.vue'
 import LibraryInsights from '../components/LibraryInsights.vue'
@@ -71,6 +71,15 @@ const watchNote = ref('')
 const watchInterval = ref(15)
 const ocrBusy = ref(false)
 const ocrNote = ref('')
+
+
+const showIntegrity = ref(false)
+const retractionBusy = ref(false)
+const retractionNote = ref('')
+const preprintBusy = ref(false)
+const preprintNote = ref('')
+const citationMetricsBusy = ref(false)
+const citationMetricsNote = ref('')
 let jobTimer = null
 
 onBeforeUnmount(() => clearInterval(jobTimer))
@@ -280,6 +289,60 @@ async function fetchCitations() {
     citationsNote.value = e.message
   } finally {
     citationsBusy.value = false
+  }
+}
+
+async function refreshSignals() {
+  await Promise.all([loadPapers(), loadInsights()])
+  if (graph.value) await loadGraph()
+}
+
+async function checkRetractions() {
+  retractionBusy.value = true
+  retractionNote.value = ''
+  try {
+    const job = await api(`/api/libraries/${props.id}/retractions/check`, { method: 'POST' })
+    const report = await pollJob(job)
+    retractionNote.value = `Checked ${report.checked} papers with a DOI — ` +
+      `${report.retracted} flagged as retracted` +
+      (report.failed ? `, ${report.failed} lookups failed` : '') + '.'
+    await refreshSignals()
+  } catch (e) {
+    retractionNote.value = e.message
+  } finally {
+    retractionBusy.value = false
+  }
+}
+
+async function checkPreprints() {
+  preprintBusy.value = true
+  preprintNote.value = ''
+  try {
+    const job = await api(`/api/libraries/${props.id}/preprints/check`, { method: 'POST' })
+    const report = await pollJob(job)
+    preprintNote.value = `Checked ${report.checked} preprints — ` +
+      `${report.found} may now have a published version.`
+    await refreshSignals()
+  } catch (e) {
+    preprintNote.value = e.message
+  } finally {
+    preprintBusy.value = false
+  }
+}
+
+async function refreshCitationMetrics() {
+  citationMetricsBusy.value = true
+  citationMetricsNote.value = ''
+  try {
+    const job = await api(`/api/libraries/${props.id}/citation-metrics/refresh`, { method: 'POST' })
+    const report = await pollJob(job)
+    citationMetricsNote.value = `Refreshed ${report.updated} of ${report.checked} papers` +
+      (report.failed ? ` (${report.failed} lookups failed)` : '') + '.'
+    await refreshSignals()
+  } catch (e) {
+    citationMetricsNote.value = e.message
+  } finally {
+    citationMetricsBusy.value = false
   }
 }
 
@@ -585,6 +648,9 @@ function timeAgo(iso) {
         <button v-if="canEdit" class="btn" :disabled="ocrBusy" @click="ocrLibrary">
           {{ ocrBusy ? 'Running OCR…' : '🔎 OCR scanned PDFs' }}
         </button>
+
+
+        <button v-if="canEdit" class="btn" @click="showIntegrity = true">⚑ Integrity</button>
         <button v-if="canOwn" class="btn" @click="showMembers = true">Members</button>
         <button v-if="canOwn" class="btn" @click="openEdit">Edit</button>
         <button class="btn" @click="showActivity = !showActivity">
@@ -904,6 +970,55 @@ function timeAgo(iso) {
       <p v-if="mergeError" class="error-text small">{{ mergeError }}</p>
     </Modal>
 
+    <Modal v-if="showIntegrity" title="Research integrity" @close="showIntegrity = false">
+      <p class="muted small">
+        On-demand sweeps — nothing here runs automatically or on page load.
+        Each checks papers in this library against an external source and
+        caches the result.
+      </p>
+      <div class="integrity-row">
+        <div class="integrity-info">
+          <strong>Retraction watch</strong>
+          <p class="muted small">
+            Checks every paper with a DOI against Crossref's retraction data
+            (which also carries the Retraction Watch dataset). Retracted
+            papers get an unmissable badge — verify before citing.
+          </p>
+          <p v-if="retractionNote" class="small integrity-result">{{ retractionNote }}</p>
+        </div>
+        <button class="btn" :disabled="retractionBusy" @click="checkRetractions">
+          {{ retractionBusy ? 'Checking…' : 'Check retractions' }}
+        </button>
+      </div>
+      <div class="integrity-row">
+        <div class="integrity-info">
+          <strong>Preprint → published</strong>
+          <p class="muted small">
+            Looks for a peer-reviewed version of DOI-less arXiv papers, matched
+            by title on Crossref. Matches wait on the paper page for you to
+            accept or dismiss — nothing is filled in automatically.
+          </p>
+          <p v-if="preprintNote" class="small integrity-result">{{ preprintNote }}</p>
+        </div>
+        <button class="btn" :disabled="preprintBusy" @click="checkPreprints">
+          {{ preprintBusy ? 'Checking…' : 'Check for published versions' }}
+        </button>
+      </div>
+      <div class="integrity-row">
+        <div class="integrity-info">
+          <strong>Cited-by counts</strong>
+          <p class="muted small">
+            Refreshes OpenAlex citation counts for papers with a DOI or arXiv
+            id — cached and shown on paper pages, lists, and graph nodes.
+          </p>
+          <p v-if="citationMetricsNote" class="small integrity-result">{{ citationMetricsNote }}</p>
+        </div>
+        <button class="btn" :disabled="citationMetricsBusy" @click="refreshCitationMetrics">
+          {{ citationMetricsBusy ? 'Refreshing…' : 'Refresh citation counts' }}
+        </button>
+      </div>
+    </Modal>
+
     <Modal v-if="showCollections" title="Collections" @close="showCollections = false">
       <ul v-if="collections.length" class="collection-list">
         <li v-for="c in collections" :key="c.id">
@@ -1040,6 +1155,20 @@ function timeAgo(iso) {
 .dup-info { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
 .dup-title { font-weight: 550; }
 .merge-btn { align-self: flex-start; }
+
+.integrity-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 12px 0;
+  border-top: 1px solid var(--border);
+}
+.integrity-row:first-of-type { border-top: none; padding-top: 4px; }
+.integrity-info { min-width: 0; }
+.integrity-info p { margin-top: 3px; }
+.integrity-result { color: var(--read); }
+.integrity-row .btn { flex: none; }
 
 .collection-list { list-style: none; padding: 0; margin: 0 0 14px; display: flex; flex-direction: column; gap: 8px; }
 .collection-list li { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
