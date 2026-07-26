@@ -583,3 +583,37 @@ class ReadingStateOut(ReadingStateIn):
     updated_at: datetime
 
     model_config = {"from_attributes": True}
+
+
+class WatchIn(BaseModel):
+    enabled: bool = True
+    interval_minutes: int = Field(default=15, ge=1, le=24 * 60)
+
+
+class WatchOut(WatchIn):
+    id: int
+    last_scanned_at: datetime | None = None
+    last_report: str = ""
+
+    model_config = {"from_attributes": True}
+
+
+class PaperOcrOut(BaseModel):
+    paper_id: int
+    char_count: int
+    created_at: datetime
+
+    model_config = {"from_attributes": True}
+
+
+class OcrStatusOut(BaseModel):
+    has_text: bool
+    ocr: PaperOcrOut | None = None
+    available: bool
+    reason: str = ""
+
+
+class LibraryOcrReport(BaseModel):
+    processed: int
+    skipped: int
+    errors: list[str] = []

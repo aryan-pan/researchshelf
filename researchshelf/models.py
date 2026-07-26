@@ -456,3 +456,36 @@ class ReadingState(Base):
     )
     page: Mapped[int] = mapped_column(Integer, default=0)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
+
+
+class LibraryWatch(Base):
+    """Automatic folder watching: rescan a library's folder on an interval
+    so PDFs dropped in appear without pressing Scan. Reuses the same
+    idempotent scan a manual scan runs, so nothing duplicates."""
+
+    __tablename__ = "library_watches"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    library_id: Mapped[int] = mapped_column(
+        ForeignKey("libraries.id"), unique=True, index=True
+    )
+    enabled: Mapped[bool] = mapped_column(default=True)
+    interval_minutes: Mapped[int] = mapped_column(Integer, default=15)
+    created_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    last_scanned_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    last_report: Mapped[str] = mapped_column(Text, default="")
+
+
+class PaperOcr(Base):
+    """OCR record for a paper whose PDF carried no extractable text. The
+    recognized text is written to a sidecar file under the server's data
+    directory (derived data, removed with this row) and fed into the FTS
+    index the same way born-digital text is."""
+
+    __tablename__ = "paper_ocr"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    paper_id: Mapped[int] = mapped_column(ForeignKey("papers.id"), unique=True, index=True)
+    file_path: Mapped[str] = mapped_column(Text)  # relative to the data directory
+    char_count: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)

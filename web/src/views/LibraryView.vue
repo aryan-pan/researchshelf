@@ -64,6 +64,13 @@ const savedSearches = ref([])
 const syncInfo = ref(null)
 const syncBusy = ref(false)
 const syncNote = ref('')
+const showWatch = ref(false)
+const watchInfo = ref(null)
+const watchBusy = ref(false)
+const watchNote = ref('')
+const watchInterval = ref(15)
+const ocrBusy = ref(false)
+const ocrNote = ref('')
 let jobTimer = null
 
 onBeforeUnmount(() => clearInterval(jobTimer))
@@ -87,6 +94,8 @@ watch([query, statusFilter, collectionFilter, tagFilter], loadPapers)
 
 async function load() {
   library.value = await api(`/api/libraries/${props.id}`)
+  watchInfo.value = await api(`/api/libraries/${props.id}/watch`)
+  if (watchInfo.value) watchInterval.value = watchInfo.value.interval_minutes
   await Promise.all([loadPapers(), loadActivity(), loadCollections(), loadInsights(), loadSearches()])
   if (viewMode.value === 'graph' && !graph.value) await loadGraph()
   // Resume tracking a scan/import that kept running while we were away.
@@ -113,19 +122,34 @@ function trackJob(job) {
   }, 1500)
 }
 
+const JOB_LABELS = {
+  scan: 'Scan',
+  'watch-scan': 'Watch scan',
+  'zotero-sync': 'Zotero sync',
+  'ocr-library': 'OCR',
+}
+
 function applyJobState(job) {
-  const label = job.kind === 'scan' ? 'Scan' : job.kind === 'zotero-sync' ? 'Zotero sync' : 'Zotero import'
-  if (job.kind === 'scan') scanning.value = job.status === 'running'
+  const label = JOB_LABELS[job.kind] || 'Zotero import'
+  if (job.kind === 'scan' || job.kind === 'watch-scan') scanning.value = job.status === 'running'
+  else if (job.kind === 'ocr-library') ocrBusy.value = job.status === 'running'
   else importBusy.value = job.status === 'running'
   if (job.status === 'running') {
     jobBanner.value = `${label} running — you can leave this page, it continues in the background.`
   } else if (job.status === 'failed') {
     jobBanner.value = `${label} failed: ${job.error}`
-    if (job.kind !== 'scan') importError.value = job.error
-  } else if (job.kind === 'scan') {
+    if (job.kind !== 'scan' && job.kind !== 'watch-scan' && job.kind !== 'ocr-library') {
+      importError.value = job.error
+    }
+  } else if (job.kind === 'scan' || job.kind === 'watch-scan') {
     const r = job.report
-    jobBanner.value = `Scan complete — ${r.added} added, ${r.skipped} already indexed` +
+    jobBanner.value = `${label} complete — ${r.added} added, ${r.skipped} already indexed` +
       (r.errors?.length ? `, ${r.errors.length} unreadable.` : '.')
+    if (job.kind === 'watch-scan') watchInfo.value = { ...watchInfo.value, last_report: JSON.stringify(r) }
+  } else if (job.kind === 'ocr-library') {
+    const r = job.report
+    jobBanner.value = `OCR complete — ${r.processed} recognized, ${r.skipped} already had text` +
+      (r.errors?.length ? `, ${r.errors.length} failed.` : '.')
   } else if (job.report?.error) {
     jobBanner.value = `${label} failed: ${job.report.error}`
   } else {
@@ -332,6 +356,53 @@ async function disableSync() {
   syncInfo.value = null
 }
 
+function openWatch() {
+  showWatch.value = true
+  watchNote.value = ''
+}
+
+async function enableWatch() {
+  watchBusy.value = true
+  watchNote.value = ''
+  try {
+    watchInfo.value = await api(`/api/libraries/${props.id}/watch`, {
+      method: 'PUT',
+      body: { enabled: true, interval_minutes: Number(watchInterval.value) || 15 },
+    })
+  } catch (e) {
+    watchNote.value = e.message
+  } finally {
+    watchBusy.value = false
+  }
+}
+
+async function watchScanNow() {
+  watchBusy.value = true
+  try {
+    trackJob(await api(`/api/libraries/${props.id}/watch/run`, { method: 'POST' }))
+  } catch (e) {
+    watchNote.value = e.message
+  } finally {
+    watchBusy.value = false
+  }
+}
+
+async function disableWatch() {
+  await api(`/api/libraries/${props.id}/watch`, { method: 'DELETE' })
+  watchInfo.value = null
+}
+
+async function ocrLibrary() {
+  ocrBusy.value = true
+  ocrNote.value = ''
+  try {
+    trackJob(await api(`/api/libraries/${props.id}/ocr`, { method: 'POST' }))
+  } catch (e) {
+    ocrNote.value = e.message
+    ocrBusy.value = false
+  }
+}
+
 async function importZotero() {
   importBusy.value = true
   importError.value = ''
@@ -504,10 +575,16 @@ function timeAgo(iso) {
         <button v-if="canEdit" class="btn" :disabled="scanning" @click="scan">
           {{ scanning ? 'Scanning…' : '⟳ Scan folder' }}
         </button>
+        <button v-if="canOwn" class="btn" @click="openWatch">
+          {{ watchInfo?.enabled ? '👁 Watching' : '👁 Watch folder' }}
+        </button>
         <button v-if="canEdit" class="btn" @click="openFetch">＋ Fetch paper</button>
         <button v-if="canEdit" class="btn" @click="openImport">Import Zotero</button>
         <button class="btn" @click="showExport = true">↓ Export</button>
         <button v-if="canEdit" class="btn" @click="openDuplicates">⧉ Duplicates</button>
+        <button v-if="canEdit" class="btn" :disabled="ocrBusy" @click="ocrLibrary">
+          {{ ocrBusy ? 'Running OCR…' : '🔎 OCR scanned PDFs' }}
+        </button>
         <button v-if="canOwn" class="btn" @click="showMembers = true">Members</button>
         <button v-if="canOwn" class="btn" @click="openEdit">Edit</button>
         <button class="btn" @click="showActivity = !showActivity">
@@ -517,11 +594,12 @@ function timeAgo(iso) {
     </header>
 
     <p v-if="jobBanner" class="small scan-report" :class="{ 'error-text': jobBanner.includes('failed') }">
-      <span v-if="scanning || importBusy" class="job-spinner"></span>{{ jobBanner }}
+      <span v-if="scanning || importBusy || ocrBusy" class="job-spinner"></span>{{ jobBanner }}
     </p>
     <p v-if="uploadNote" class="small scan-report" :class="{ 'error-text': uploadNote.includes('failed') }">
       {{ uploadNote }}
     </p>
+    <p v-if="ocrNote" class="small scan-report error-text">{{ ocrNote }}</p>
 
     <LibraryInsights v-if="stats && stats.paper_count > 0" :stats="stats" />
 
@@ -746,6 +824,39 @@ function timeAgo(iso) {
           {{ importBusy ? 'Importing…' : 'Import' }}
         </button>
       </form>
+    </Modal>
+
+    <Modal v-if="showWatch" title="Watch folder" @close="showWatch = false">
+      <div class="import-form">
+        <p class="muted small">
+          Follow this library's folder: the server rescans it on an interval
+          and ingests anything new automatically — drop a PDF in and it
+          appears here without pressing Scan. Uses the same idempotent scan,
+          so nothing duplicates.
+        </p>
+        <template v-if="watchInfo?.enabled">
+          <p class="small">
+            👁 Watching every {{ watchInfo.interval_minutes }} min<template
+              v-if="watchInfo.last_scanned_at">; last scan {{ timeAgo(watchInfo.last_scanned_at) }}</template>.
+          </p>
+          <div class="sync-actions">
+            <button type="button" class="btn" :disabled="watchBusy" @click="watchScanNow">Scan now</button>
+            <button type="button" class="btn btn-ghost" @click="disableWatch">Stop watching</button>
+          </div>
+        </template>
+        <template v-else>
+          <div class="edit-row">
+            <div>
+              <label for="watch-interval">Check every (minutes)</label>
+              <input id="watch-interval" v-model="watchInterval" type="number" min="1" max="1440" />
+            </div>
+          </div>
+          <button type="button" class="btn btn-primary" :disabled="watchBusy" @click="enableWatch">
+            👁 Start watching
+          </button>
+        </template>
+        <p v-if="watchNote" class="error-text small">{{ watchNote }}</p>
+      </div>
     </Modal>
 
     <Modal v-if="showExport" title="Export" @close="showExport = false">
