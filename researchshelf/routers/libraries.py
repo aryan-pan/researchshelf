@@ -9,8 +9,9 @@ from fastapi.responses import PlainTextResponse
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
-from .. import fts
+from .. import fts, ocr
 from .. import sync as sync_module
+from .. import watch as watch_module
 from ..bibtex import library_to_bibtex
 from ..citations import build_graph, refresh_papers
 from ..config import Settings
@@ -31,6 +32,7 @@ from ..models import (
     Library,
     LibraryMember,
     LibrarySync,
+    LibraryWatch,
     Note,
     Paper,
     PaperTag,
@@ -69,6 +71,8 @@ from ..schemas import (
     SyncOut,
     TagOut,
     UploadReport,
+    WatchIn,
+    WatchOut,
     YearCount,
     ZoteroImportRequest,
 )
@@ -902,6 +906,98 @@ def run_sync_now(
         return sync_module.run_sync(job_db, job_sync, job_library)
 
     return request.app.state.jobs.start("zotero-sync", library.id, work)
+
+
+@router.get("/{library_id}/watch", response_model=WatchOut | None)
+def get_watch(
+    library_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    library = get_library_with_role(db, user, library_id, Role.viewer)
+    return db.scalar(select(LibraryWatch).where(LibraryWatch.library_id == library.id))
+
+
+@router.put("/{library_id}/watch", response_model=WatchOut)
+def put_watch(
+    library_id: int,
+    req: WatchIn,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """Follow this library's folder: the server rescans it on an interval
+    so PDFs dropped in appear without pressing Scan. Idempotent, like a
+    manual scan — nothing duplicates."""
+    library = get_library_with_role(db, user, library_id, Role.owner)
+    watch = db.scalar(select(LibraryWatch).where(LibraryWatch.library_id == library.id))
+    if watch is None:
+        watch = LibraryWatch(library_id=library.id, created_by=user.id)
+        db.add(watch)
+    watch.enabled = req.enabled
+    watch.interval_minutes = req.interval_minutes
+    db.commit()
+    db.refresh(watch)
+    return watch
+
+
+@router.delete("/{library_id}/watch", status_code=204)
+def delete_watch(
+    library_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    library = get_library_with_role(db, user, library_id, Role.owner)
+    watch = db.scalar(select(LibraryWatch).where(LibraryWatch.library_id == library.id))
+    if watch is not None:
+        db.delete(watch)
+        db.commit()
+
+
+@router.post("/{library_id}/watch/run", response_model=JobOut, status_code=202)
+def run_watch_now(
+    library_id: int,
+    request: Request,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+    settings: Settings = Depends(get_settings_dep),
+):
+    """Scan now, outside the watch's own interval; also updates the
+    watch's last-run info like a scheduled run would."""
+    library = get_library_with_role(db, user, library_id, Role.editor)
+    watch = db.scalar(select(LibraryWatch).where(LibraryWatch.library_id == library.id))
+    if watch is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "No watch configured")
+    watch_id, library_id = watch.id, library.id
+
+    def work(job_db: Session) -> dict:
+        job_watch = job_db.get(LibraryWatch, watch_id)
+        job_library = job_db.get(Library, library_id)
+        return watch_module.run_watch(job_db, job_watch, job_library, settings)
+
+    return request.app.state.jobs.start("watch-scan", library.id, work)
+
+
+@router.post("/{library_id}/ocr", response_model=JobOut, status_code=202)
+def ocr_library(
+    library_id: int,
+    request: Request,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+    settings: Settings = Depends(get_settings_dep),
+):
+    """OCR every paper in the library that has a PDF but no searchable
+    text yet, as a background job; poll GET /api/jobs/{id}."""
+    library = get_library_with_role(db, user, library_id, Role.editor)
+    available, reason = ocr.ocr_available()
+    if not available:
+        raise HTTPException(422, reason)
+    library_id = library.id
+    data_dir = settings.data_dir
+
+    def work(job_db: Session) -> dict:
+        return ocr.run_library_ocr(job_db, library_id, data_dir)
+
+    return request.app.state.jobs.start("ocr-library", library_id, work)
 
 
 @router.get("/{library_id}/duplicates", response_model=list[list[PaperOut]])

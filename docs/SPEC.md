@@ -396,7 +396,22 @@ first-class for metadata, tags, notes, BibTeX, and graphs;
 `POST /api/papers/{id}/file` attaches the PDF later, indexing it for
 full-text search.
 
-Next: OCR fallback (ocrmypdf) for scanned papers, watch-folder auto-import.
+**Watch folders**: `PUT /api/libraries/{id}/watch` turns on background
+rescanning at an admin-set interval (a daemon thread polls every 60s and
+runs any due watch, modeled on the Zotero auto-sync scheduler); disabled
+by default, opt-in per library, owner-only to configure.
+`POST /api/libraries/{id}/watch/run` scans immediately as a job.
+
+**OCR fallback**: scanned PDFs carry no extractable text and are
+invisible to full-text search. `POST /api/papers/{id}/ocr` rasterizes the
+PDF and runs Tesseract (`researchshelf[ocr]` extra, plus the
+`tesseract-ocr`/`poppler-utils` system packages) as a background job; the
+recognized text is written to a sidecar file under the data directory and
+indexed through the same `fts` helpers as born-digital text, so search
+and snippets behave identically either way.
+`POST /api/libraries/{id}/ocr` runs it over every text-less paper in a
+library in one job. Both endpoints fail with a specific, actionable
+message (never a stack trace) when the OCR pieces aren't installed.
 
 ## API surface
 
@@ -511,13 +526,14 @@ an interval), project-bound manuscripts, a guided setup checklist and
 first-run onboarding for non-technical admins, one search box over the
 whole shelf (papers, full text, notes, highlights, projects, drafts)
 alongside external search (arXiv + OpenAlex) with one-click
-add-to-library, and shared projects
-with viewer/editor/owner roles spanning papers, the discovery inbox, and
-co-authored manuscripts.
+add-to-library, shared projects with viewer/editor/owner roles spanning
+papers, the discovery inbox, and co-authored manuscripts, watch folders
+(background rescan on an interval so dropped-in PDFs appear without a
+manual scan), and an OCR fallback (Tesseract, optional extra) for
+scanned PDFs feeding the FTS index, per-paper or library-wide.
 
-**Next — capture & reading depth**
-Watch folders; OCR fallback for scanned PDFs feeding the FTS index;
-citation refresh as a background job for large libraries.
+**Next — reading depth**
+Citation refresh as a background job for large libraries.
 
 **Then — research intelligence**
 More discovery sources (OpenAlex author alerts, Crossref); external
