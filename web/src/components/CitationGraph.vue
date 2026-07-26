@@ -145,10 +145,14 @@ function edgeLine(edge) {
         </template>
       </g>
       <g v-for="(node, i) in nodes" :key="node.id"
-         class="node" :transform="`translate(${layout.positions[i].x}, ${layout.positions[i].y})`"
+         class="node" :class="{ retracted: node.retracted }"
+         :transform="`translate(${layout.positions[i].x}, ${layout.positions[i].y})`"
          @click="emit('select', node.id)">
         <circle :r="radius(node)" :class="`status-${node.reading_status}`" />
-        <title>{{ node.title }}{{ node.year ? ` (${node.year})` : '' }}</title>
+        <title>{{ node.title }}{{ node.year ? ` (${node.year})` : '' }}{{
+          node.retracted ? ' — marked as retracted, verify before citing' : '' }}{{
+          node.cited_by_count != null ? ` · ${node.cited_by_count} citations (OpenAlex)` : '' }}</title>
+        <text v-if="node.retracted" :y="-radius(node) - 6" text-anchor="middle" class="retracted-mark">⚠</text>
         <text :y="radius(node) + 16" text-anchor="middle" class="label">{{ shortTitle(node.title) }}</text>
         <text v-if="node.year" :y="radius(node) + 30" text-anchor="middle" class="year">{{ node.year }}</text>
       </g>
@@ -157,6 +161,7 @@ function edgeLine(edge) {
       <span><span class="dot"></span> inbox</span>
       <span><span class="dot reading"></span> reading</span>
       <span><span class="dot read"></span> read</span>
+      <span><span class="dot retracted-dot"></span> retracted</span>
       <span class="legend-note">arrows point at the cited paper · node size = citations within this set</span>
     </div>
   </div>
@@ -183,6 +188,9 @@ function edgeLine(edge) {
 .node:hover circle { opacity: 0.75; }
 .node circle.status-reading { fill: var(--reading); }
 .node circle.status-read { fill: var(--read); }
+.node.retracted circle { stroke: var(--danger); stroke-width: 3; }
+.retracted-mark { font-size: 13px; fill: var(--danger); }
+.dot.retracted-dot { background: var(--danger); }
 
 .label {
   font-size: 12px;

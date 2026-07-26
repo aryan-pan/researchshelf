@@ -30,9 +30,17 @@ function authorsLine(paper) {
           <span v-if="paper.snippet" class="snippet small">…{{ paper.snippet }}…</span>
         </span>
         <span class="paper-side">
+          <span
+            v-if="paper.retracted" class="badge retracted-badge"
+            title="Marked as retracted — verify before citing"
+          >⚠ Retracted</span>
           <span v-if="paper.file_path === ''" class="badge" title="Metadata-only — attach the PDF from the paper page">no PDF</span>
           <span v-if="paper.has_note" class="badge accent" title="You have notes">✎</span>
           <span v-if="paper.reading_status === 'reading'" class="badge reading">p.{{ paper.reading_page }}</span>
+          <span
+            v-if="paper.cited_by_count !== null && paper.cited_by_count !== undefined"
+            class="badge" :title="`${paper.cited_by_count} citations (OpenAlex)`"
+          >❞ {{ paper.cited_by_count }}</span>
           <button
             v-if="$attrs.onRemove"
             class="btn btn-ghost btn-icon remove"
@@ -89,4 +97,5 @@ function authorsLine(paper) {
 }
 .paper-side { display: flex; align-items: center; gap: 8px; flex: none; }
 .remove { min-height: 30px; min-width: 30px; padding: 4px; }
+.retracted-badge { color: var(--danger); background: var(--danger-soft); }
 </style>

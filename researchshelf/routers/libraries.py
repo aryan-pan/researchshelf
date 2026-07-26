@@ -9,7 +9,7 @@ from fastapi.responses import PlainTextResponse
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
-from .. import fts, ocr
+from .. import fts, integrity, ocr
 from .. import sync as sync_module
 from .. import watch as watch_module
 from ..bibtex import library_to_bibtex
@@ -38,6 +38,7 @@ from ..models import (
     PaperTag,
     ReadingState,
     ReadingStatus,
+    RetractionStatus,
     Role,
     SavedSearch,
     Tag,
@@ -536,7 +537,10 @@ def list_papers(
         query = query.where(ReadingState.status == status)
 
     rows = db.execute(query.order_by(Paper.added_at.desc())).all()
-    tags_by_paper = _tags_for_papers(db, [paper.id for paper, _, _ in rows])
+    paper_ids = [paper.id for paper, _, _ in rows]
+    tags_by_paper = _tags_for_papers(db, paper_ids)
+    retractions = integrity.retractions_for(db, paper_ids)
+    metrics = integrity.citation_metrics_for(db, paper_ids)
     items = []
     for paper, state, note_id in rows:
         item = PaperListItem.model_validate(paper)
@@ -546,6 +550,15 @@ def list_papers(
         item.has_note = note_id is not None
         item.tags = tags_by_paper.get(paper.id, [])
         item.snippet = fts_hits.get(paper.id)
+        retraction = retractions.get(paper.id)
+        if retraction is not None:
+            item.retracted = retraction.status == RetractionStatus.retracted
+            item.retraction_source_url = retraction.source_url
+            item.retraction_checked_at = retraction.checked_at
+        metric = metrics.get(paper.id)
+        if metric is not None:
+            item.cited_by_count = metric.cited_by_count
+            item.cited_by_checked_at = metric.checked_at
         items.append(item)
     return items
 
@@ -787,6 +800,80 @@ def refresh_citations(
     library = get_library_with_role(db, user, library_id, Role.editor)
     papers = db.scalars(select(Paper).where(Paper.library_id == library.id)).all()
     return refresh_papers(db, papers, grobid_url=get_setting(db, "grobid_url"))
+
+
+def _require_integrity_enabled(db: Session) -> None:
+    if all_settings(db).get("research_integrity_enabled") == "0":
+        raise HTTPException(
+            422,
+            "Research integrity checks are disabled by the admin. An admin can "
+            "turn them back on under Settings → Server.",
+        )
+
+
+@router.post("/{library_id}/retractions/check", response_model=JobOut, status_code=202)
+def check_retractions(
+    library_id: int,
+    request: Request,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """Sweep every paper with a DOI against Crossref's retraction data
+    (which also carries the Retraction Watch dataset) and flag any that
+    have been retracted. Background job; poll GET /api/jobs/{id}."""
+    library = get_library_with_role(db, user, library_id, Role.editor)
+    _require_integrity_enabled(db)
+    library_id = library.id
+
+    def work(job_db: Session) -> dict:
+        papers = job_db.scalars(select(Paper).where(Paper.library_id == library_id)).all()
+        return integrity.sweep_retractions(job_db, papers)
+
+    return request.app.state.jobs.start("retraction-check", library_id, work)
+
+
+@router.post("/{library_id}/preprints/check", response_model=JobOut, status_code=202)
+def check_preprints(
+    library_id: int,
+    request: Request,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """Sweep DOI-less arXiv papers for a peer-reviewed version, matched by
+    title against Crossref. Results wait on the paper page for the user to
+    accept or dismiss — nothing is overwritten automatically. Background
+    job; poll GET /api/jobs/{id}."""
+    library = get_library_with_role(db, user, library_id, Role.editor)
+    _require_integrity_enabled(db)
+    library_id = library.id
+
+    def work(job_db: Session) -> dict:
+        papers = job_db.scalars(select(Paper).where(Paper.library_id == library_id)).all()
+        return integrity.sweep_published_updates(job_db, papers)
+
+    return request.app.state.jobs.start("preprint-check", library_id, work)
+
+
+@router.post("/{library_id}/citation-metrics/refresh", response_model=JobOut, status_code=202)
+def refresh_citation_metrics(
+    library_id: int,
+    request: Request,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """Refresh OpenAlex cited-by counts for papers with a DOI or arXiv id.
+    Cached, not fetched on ordinary page loads — this is the on-demand
+    refresh. Background job; poll GET /api/jobs/{id}."""
+    library = get_library_with_role(db, user, library_id, Role.editor)
+    _require_integrity_enabled(db)
+    email = get_setting(db, "contact_email")
+    library_id = library.id
+
+    def work(job_db: Session) -> dict:
+        papers = job_db.scalars(select(Paper).where(Paper.library_id == library_id)).all()
+        return integrity.refresh_citation_metrics(job_db, papers, email=email)
+
+    return request.app.state.jobs.start("citation-metrics-refresh", library_id, work)
 
 
 @router.get("/{library_id}/searches", response_model=list[SavedSearchOut])

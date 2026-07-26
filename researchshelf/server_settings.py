@@ -14,6 +14,7 @@ DEFAULTS = {
     "registration_open": "0",  # "1" → anyone can self-register (as non-admin)
     "crossref_enabled": "",  # ""/unset → follow env; "0"/"1" override
     "discovery_enabled": "1",  # arXiv/OpenAlex project-inbox discovery
+    "research_integrity_enabled": "1",  # retraction watch, preprint→published, cited-by counts
     "contact_email": "",  # sent to Unpaywall/OpenAlex polite pools
     "grobid_url": "",  # e.g. http://localhost:8070 — offline reference extraction
     "elsevier_api_key": "",  # publisher metadata fallbacks for the resolver
