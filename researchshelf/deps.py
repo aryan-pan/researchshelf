@@ -12,6 +12,7 @@ from .models import (
     AuthToken,
     Library,
     LibraryMember,
+    Paper,
     Project,
     ProjectMember,
     Role,
@@ -70,27 +71,55 @@ def require_admin(user: User = Depends(get_current_user)) -> User:
     return user
 
 
-def get_library_with_role(
-    db: Session, user: User, library_id: int, minimum: Role
-) -> Library:
-    """Load a library, enforcing the caller holds at least `minimum` role.
-    Server admins implicitly hold owner rights everywhere. Non-members get
-    404 (not 403) so library existence isn't leaked."""
-    library = db.get(Library, library_id)
-    if library is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "Library not found")
+def library_role(db: Session, user: User, library_id: int) -> Role | None:
+    """The caller's effective role on a library, or None if they have none.
+    Server admins implicitly hold owner rights everywhere. This is the single
+    definition — both the enforcement below and the `my_role` the API reports
+    go through it, so what a client is told always matches what it may do."""
     if user.is_admin:
-        return library
+        return Role.owner
     membership = db.scalar(
         select(LibraryMember).where(
             LibraryMember.library_id == library_id, LibraryMember.user_id == user.id
         )
     )
-    if membership is None:
+    return membership.role if membership is not None else None
+
+
+def get_library_with_role(
+    db: Session, user: User, library_id: int, minimum: Role
+) -> Library:
+    """Load a library, enforcing the caller holds at least `minimum` role.
+    Non-members get 404 (not 403) so library existence isn't leaked."""
+    library = db.get(Library, library_id)
+    if library is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Library not found")
-    if ROLE_ORDER[membership.role] < ROLE_ORDER[minimum]:
+    role = library_role(db, user, library_id)
+    if role is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Library not found")
+    if ROLE_ORDER[role] < ROLE_ORDER[minimum]:
         raise HTTPException(status.HTTP_403_FORBIDDEN, f"Requires {minimum.value} role")
     return library
+
+
+def get_paper_with_role(db: Session, user: User, paper_id: int, minimum: Role) -> Paper:
+    """Load a paper, enforcing the caller's role on its library. Mirrors
+    `get_library_with_role` so paper access has one definition rather than a
+    copy per router."""
+    paper = db.get(Paper, paper_id)
+    if paper is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Paper not found")
+    get_library_with_role(db, user, paper.library_id, minimum)
+    return paper
+
+
+def accessible_project_ids(db: Session, user: User):
+    """Subquery of the projects the caller owns or collaborates on — the one
+    rule deciding which projects their lists, manuscripts, and search see."""
+    member_ids = select(ProjectMember.project_id).where(ProjectMember.user_id == user.id)
+    return select(Project.id).where(
+        (Project.created_by == user.id) | Project.id.in_(member_ids)
+    )
 
 
 def project_role(db: Session, user: User, project: Project) -> Role:

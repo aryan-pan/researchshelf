@@ -9,6 +9,7 @@ from .. import discovery
 from ..bibtex import scoped_bibtex
 from ..citations import build_graph, refresh_papers
 from ..deps import (
+    accessible_project_ids,
     get_current_user,
     get_db,
     get_library_with_role,
@@ -46,6 +47,7 @@ from ..schemas import (
     SuggestionStatusIn,
 )
 from ..server_settings import discovery_enabled, get_setting
+from .libraries import _tags_for_papers
 
 router = APIRouter(prefix="/api/projects", tags=["projects"])
 
@@ -89,13 +91,58 @@ def _keywords(project: Project) -> list[str]:
 
 @router.get("", response_model=list[ProjectOut])
 def list_projects(db: Session = Depends(get_db), user: User = Depends(get_current_user)):
-    member_ids = select(ProjectMember.project_id).where(ProjectMember.user_id == user.id)
     projects = db.scalars(
         select(Project)
-        .where((Project.created_by == user.id) | Project.id.in_(member_ids))
+        .where(Project.id.in_(accessible_project_ids(db, user)))
         .order_by(Project.created_at.desc())
     ).all()
-    return [_project_out(db, p, user) for p in projects]
+    ids = [p.id for p in projects]
+    if not ids:
+        return []
+    papers = dict(
+        db.execute(
+            select(ProjectPaper.project_id, func.count(ProjectPaper.id))
+            .where(ProjectPaper.project_id.in_(ids))
+            .group_by(ProjectPaper.project_id)
+        ).all()
+    )
+    pending = dict(
+        db.execute(
+            select(ProjectSuggestion.project_id, func.count(ProjectSuggestion.id))
+            .where(
+                ProjectSuggestion.project_id.in_(ids),
+                ProjectSuggestion.status == SuggestionStatus.pending,
+            )
+            .group_by(ProjectSuggestion.project_id)
+        ).all()
+    )
+    member_counts = dict(
+        db.execute(
+            select(ProjectMember.project_id, func.count(ProjectMember.id))
+            .where(ProjectMember.project_id.in_(ids))
+            .group_by(ProjectMember.project_id)
+        ).all()
+    )
+    my_roles = dict(
+        db.execute(
+            select(ProjectMember.project_id, ProjectMember.role).where(
+                ProjectMember.project_id.in_(ids), ProjectMember.user_id == user.id
+            )
+        ).all()
+    )
+    out = []
+    for project in projects:
+        item = ProjectOut.model_validate(project)
+        item.paper_count = papers.get(project.id, 0)
+        item.pending_count = pending.get(project.id, 0)
+        item.shared = member_counts.get(project.id, 0) > 0
+        item.my_role = (
+            Role.owner
+            if user.is_admin or project.created_by == user.id
+            else my_roles.get(project.id)
+        )
+        out.append(item)
+    return out
 
 
 @router.post("", response_model=ProjectOut, status_code=201)
@@ -244,6 +291,9 @@ def list_project_papers(
             item.reading_page = state.page
         item.has_note = note_id is not None
         items.append(item)
+    tags_by_paper = _tags_for_papers(db, [item.id for item in items])
+    for item in items:
+        item.tags = tags_by_paper.get(item.id, [])
     return items
 
 
