@@ -11,9 +11,10 @@ the paper is lost.
 import re
 from pathlib import Path
 
-from sqlalchemy import select, text
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from . import fts
 from .models import (
     Annotation,
     CollectionPaper,
@@ -72,6 +73,20 @@ def find_duplicates(db: Session, library_id: int) -> list[list[Paper]]:
     for paper in papers:
         groups.setdefault(find(paper.id), []).append(paper)
     return [group for group in groups.values() if len(group) > 1]
+
+
+def _move_or_drop(db: Session, model, key_attr: str, keep_id: int, merged_id: int) -> None:
+    """Re-point a set-like link table at the keeper, dropping rows whose key
+    the keeper already holds. `key_attr` is what makes a link unique next to
+    its paper — a tag, a collection, a project, a file hash."""
+    keep_keys = set(
+        db.scalars(select(getattr(model, key_attr)).where(model.paper_id == keep_id))
+    )
+    for link in db.scalars(select(model).where(model.paper_id == merged_id)):
+        if getattr(link, key_attr) in keep_keys:
+            db.delete(link)
+        else:
+            link.paper_id = keep_id
 
 
 def merge_papers(
@@ -144,40 +159,10 @@ def _merge_one(db: Session, keep: Paper, merged: Paper, data_dir: Path) -> None:
         suggestion.paper_id = keep.id
 
     # Set-like links: move unless the keeper already has them.
-    keep_tags = set(db.scalars(select(PaperTag.tag_id).where(PaperTag.paper_id == keep.id)))
-    for link in db.scalars(select(PaperTag).where(PaperTag.paper_id == merged.id)):
-        if link.tag_id in keep_tags:
-            db.delete(link)
-        else:
-            link.paper_id = keep.id
-    keep_cols = set(
-        db.scalars(
-            select(CollectionPaper.collection_id).where(CollectionPaper.paper_id == keep.id)
-        )
-    )
-    for link in db.scalars(
-        select(CollectionPaper).where(CollectionPaper.paper_id == merged.id)
-    ):
-        if link.collection_id in keep_cols:
-            db.delete(link)
-        else:
-            link.paper_id = keep.id
-    keep_projects = set(
-        db.scalars(select(ProjectPaper.project_id).where(ProjectPaper.paper_id == keep.id))
-    )
-    for link in db.scalars(select(ProjectPaper).where(ProjectPaper.paper_id == merged.id)):
-        if link.project_id in keep_projects:
-            db.delete(link)
-        else:
-            link.paper_id = keep.id
-    keep_files = set(
-        db.scalars(select(PaperFile.file_sha256).where(PaperFile.paper_id == keep.id))
-    )
-    for attachment in db.scalars(select(PaperFile).where(PaperFile.paper_id == merged.id)):
-        if attachment.file_sha256 in keep_files:
-            db.delete(attachment)
-        else:
-            attachment.paper_id = keep.id
+    _move_or_drop(db, PaperTag, "tag_id", keep.id, merged.id)
+    _move_or_drop(db, CollectionPaper, "collection_id", keep.id, merged.id)
+    _move_or_drop(db, ProjectPaper, "project_id", keep.id, merged.id)
+    _move_or_drop(db, PaperFile, "file_sha256", keep.id, merged.id)
 
     # References: keep the keeper's list if it has one.
     keep_has_refs = (
@@ -197,6 +182,6 @@ def _merge_one(db: Session, keep: Paper, merged: Paper, data_dir: Path) -> None:
         audio_file.with_suffix(".txt").unlink(missing_ok=True)
         db.delete(audio)
 
-    db.execute(text("DELETE FROM paper_fts WHERE paper_id = :p"), {"p": merged.id})
+    fts.remove(db, merged.id)
     db.flush()
     db.delete(merged)

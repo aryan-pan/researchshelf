@@ -76,6 +76,12 @@ def index_pdf(db: Session, paper_id: int, pdf_path: Path) -> None:
         logger.warning("fts: could not index paper %s: %s", paper_id, exc)
 
 
+def remove(db: Session, paper_id: int) -> None:
+    """Drop a paper's indexed text. Deleting a paper anywhere must go
+    through here rather than reaching into the FTS table directly."""
+    db.execute(text("DELETE FROM paper_fts WHERE paper_id = :p"), {"p": paper_id})
+
+
 def indexed_paper_ids(db: Session) -> set[int]:
     return {row[0] for row in db.execute(text("SELECT paper_id FROM paper_fts"))}
 

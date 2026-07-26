@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 
 from ..config import Settings
 from ..deps import (
+    accessible_project_ids,
     get_current_user,
     get_db,
     get_project_with_role,
@@ -25,7 +26,7 @@ from ..latex import (
     files_dir,
     safe_project_filename,
 )
-from ..models import ROLE_ORDER, Manuscript, Project, ProjectMember, Role, User
+from ..models import ROLE_ORDER, Manuscript, Project, Role, User
 from ..richtext import (
     DOCX_MISSING,
     MODE_RICH,
@@ -89,14 +90,11 @@ def list_manuscripts(
     user: User = Depends(get_current_user),
     settings: Settings = Depends(get_settings_dep),
 ):
-    member_projects = select(ProjectMember.project_id).where(ProjectMember.user_id == user.id)
-    created_projects = select(Project.id).where(Project.created_by == user.id)
     manuscripts = db.scalars(
         select(Manuscript)
         .where(
             (Manuscript.owner_id == user.id)
-            | Manuscript.project_id.in_(member_projects)
-            | Manuscript.project_id.in_(created_projects)
+            | Manuscript.project_id.in_(accessible_project_ids(db, user))
         )
         .order_by(Manuscript.updated_at.desc())
     ).all()

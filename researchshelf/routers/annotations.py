@@ -2,7 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
-from ..deps import get_current_user, get_db, get_library_with_role
+from ..deps import get_current_user, get_db, get_paper_with_role
 from ..models import Annotation, AnnotationComment, Paper, Role, User
 from ..schemas import (
     AnnotationCommentIn,
@@ -16,20 +16,32 @@ router = APIRouter(prefix="/api/annotations", tags=["annotations"])
 
 
 def _check_paper_access(db: Session, user: User, paper_id: int) -> Paper:
-    paper = db.get(Paper, paper_id)
-    if paper is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "Paper not found")
-    get_library_with_role(db, user, paper.library_id, Role.viewer)
-    return paper
+    return get_paper_with_role(db, user, paper_id, Role.viewer)
 
 
-def _annotation_out(db: Session, annotation: Annotation) -> AnnotationOut:
-    comments = db.scalars(
+def _comments_for(db: Session, annotation_ids: list[int]) -> dict[int, list[AnnotationComment]]:
+    """Comments grouped by annotation, in one query — a reader opening a
+    heavily-highlighted paper would otherwise issue one query per highlight."""
+    if not annotation_ids:
+        return {}
+    grouped: dict[int, list[AnnotationComment]] = {}
+    for comment in db.scalars(
         select(AnnotationComment)
         .options(selectinload(AnnotationComment.user))
-        .where(AnnotationComment.annotation_id == annotation.id)
+        .where(AnnotationComment.annotation_id.in_(annotation_ids))
         .order_by(AnnotationComment.created_at, AnnotationComment.id)
-    ).all()
+    ):
+        grouped.setdefault(comment.annotation_id, []).append(comment)
+    return grouped
+
+
+def _annotation_out(
+    db: Session,
+    annotation: Annotation,
+    comments: list[AnnotationComment] | None = None,
+) -> AnnotationOut:
+    if comments is None:
+        comments = _comments_for(db, [annotation.id]).get(annotation.id, [])
     out = AnnotationOut.model_validate(annotation)
     out.rects = annotation.rects
     out.comments = [AnnotationCommentOut.model_validate(c) for c in comments]
@@ -51,7 +63,8 @@ def list_annotations(
         .where(Annotation.paper_id == paper_id)
         .order_by(Annotation.page, Annotation.id)
     ).all()
-    return [_annotation_out(db, a) for a in annotations]
+    by_annotation = _comments_for(db, [a.id for a in annotations])
+    return [_annotation_out(db, a, by_annotation.get(a.id, [])) for a in annotations]
 
 
 @paper_router.post(

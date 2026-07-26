@@ -4,6 +4,7 @@ ResearchShelf — the one workflow step that used to mean leaving for a
 publisher or Google Scholar tab. External calls fail soft (empty list)."""
 
 import re
+from concurrent.futures import ThreadPoolExecutor
 from itertools import zip_longest
 
 from fastapi import APIRouter, Depends
@@ -11,7 +12,7 @@ from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from .. import discovery, fts
-from ..deps import get_current_user, get_db
+from ..deps import accessible_project_ids, get_current_user, get_db
 from ..models import (
     Annotation,
     LibraryMember,
@@ -19,7 +20,6 @@ from ..models import (
     Note,
     Paper,
     Project,
-    ProjectMember,
     User,
 )
 from ..schemas import MineHit, SearchResult
@@ -140,11 +140,11 @@ def search_mine(
                 )
             )
 
-    member_projects = select(ProjectMember.project_id).where(ProjectMember.user_id == user.id)
+    my_projects = accessible_project_ids(db, user)
     projects = db.scalars(
         select(Project)
         .where(
-            (Project.created_by == user.id) | Project.id.in_(member_projects),
+            Project.id.in_(my_projects),
             or_(
                 Project.name.ilike(pattern),
                 Project.keywords.ilike(pattern),
@@ -162,13 +162,10 @@ def search_mine(
             )
         )
 
-    created_projects = select(Project.id).where(Project.created_by == user.id)
     manuscripts = db.scalars(
         select(Manuscript)
         .where(
-            (Manuscript.owner_id == user.id)
-            | Manuscript.project_id.in_(member_projects)
-            | Manuscript.project_id.in_(created_projects),
+            (Manuscript.owner_id == user.id) | Manuscript.project_id.in_(my_projects),
             or_(Manuscript.name.ilike(pattern), Manuscript.content.ilike(pattern)),
         )
         .order_by(Manuscript.updated_at.desc())
@@ -197,8 +194,15 @@ def search_papers(
     if len(q) < 3:
         return []
     email = get_setting(db, "contact_email")
-    arxiv = discovery.fetch_arxiv([q], max_results=12)
-    openalex = discovery.fetch_openalex([q], email=email, max_results=12)
+    # Independent services: searching them back-to-back doubles the wait on
+    # the most interactive action in the app.
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        arxiv_future = pool.submit(discovery.fetch_arxiv, [q], max_results=12)
+        openalex_future = pool.submit(
+            discovery.fetch_openalex, [q], email=email, max_results=12
+        )
+        arxiv = arxiv_future.result()
+        openalex = openalex_future.result()
 
     seen: set[str] = set()
     merged: list[dict] = []

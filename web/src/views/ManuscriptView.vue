@@ -6,7 +6,8 @@ import { StreamLanguage } from '@codemirror/language'
 import { keymap } from '@codemirror/view'
 import { stex } from '@codemirror/legacy-modes/mode/stex'
 import { markdown } from '@codemirror/lang-markdown'
-import { api } from '../api.js'
+import { api, apiForm } from '../api.js'
+import { formatSize } from '../format.js'
 import { renderMarkdown, wordCount } from '../markdown.js'
 import Modal from '../components/Modal.vue'
 
@@ -323,13 +324,7 @@ async function uploadProjectFiles(fileList) {
   try {
     const form = new FormData()
     for (const file of fileList) form.append('files', file)
-    const resp = await fetch(`/api/manuscripts/${props.id}/files`, {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${localStorage.getItem('rs_token')}` },
-      body: form,
-    })
-    if (!resp.ok) throw new Error((await resp.json()).detail || 'Upload failed')
-    projectFiles.value = await resp.json()
+    projectFiles.value = await apiForm(`/api/manuscripts/${props.id}/files`, form)
   } catch (e) {
     fileError.value = e.message
   } finally {
@@ -343,12 +338,6 @@ async function removeProjectFile(file) {
     method: 'DELETE',
   })
   projectFiles.value = projectFiles.value.filter((f) => f.name !== file.name)
-}
-
-function formatSize(bytes) {
-  if (bytes >= 1 << 20) return `${(bytes / (1 << 20)).toFixed(1)} MB`
-  if (bytes >= 1 << 10) return `${Math.round(bytes / (1 << 10))} KB`
-  return `${bytes} B`
 }
 
 async function rename() {

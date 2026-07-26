@@ -104,13 +104,22 @@ onMounted(load)
 watch([query, statusFilter, collectionFilter, tagFilter], loadPapers)
 
 async function load() {
-  library.value = await api(`/api/libraries/${props.id}`)
-  watchInfo.value = await api(`/api/libraries/${props.id}/watch`)
+  // Nothing below reads library.value, so none of it needs to wait for it.
+  const [lib, watch, , , , , , jobs] = await Promise.all([
+    api(`/api/libraries/${props.id}`),
+    api(`/api/libraries/${props.id}/watch`),
+    loadPapers(),
+    loadActivity(),
+    loadCollections(),
+    loadInsights(),
+    loadSearches(),
+    api(`/api/libraries/${props.id}/jobs`),
+  ])
+  library.value = lib
+  watchInfo.value = watch
   if (watchInfo.value) watchInterval.value = watchInfo.value.interval_minutes
-  await Promise.all([loadPapers(), loadActivity(), loadCollections(), loadInsights(), loadSearches()])
   if (viewMode.value === 'graph' && !graph.value) await loadGraph()
   // Resume tracking a scan/import that kept running while we were away.
-  const jobs = await api(`/api/libraries/${props.id}/jobs`)
   const running = jobs.find((j) => j.status === 'running')
   if (running) trackJob(running)
 }
