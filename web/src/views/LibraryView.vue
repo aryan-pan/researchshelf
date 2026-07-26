@@ -7,6 +7,7 @@ import CitationGraph from '../components/CitationGraph.vue'
 import LibraryInsights from '../components/LibraryInsights.vue'
 import Modal from '../components/Modal.vue'
 import PaperList from '../components/PaperList.vue'
+import SharePanel from '../components/SharePanel.vue'
 
 const props = defineProps({ id: String })
 
@@ -57,6 +58,7 @@ const duplicateGroups = ref(null)
 const mergeKeep = ref({})
 const mergeBusy = ref(false)
 const mergeError = ref('')
+const showShare = ref(false)
 const showCollections = ref(false)
 const newCollection = ref('')
 const collectionError = ref('')
@@ -498,6 +500,19 @@ async function loadSearches() {
   savedSearches.value = await api(`/api/libraries/${props.id}/searches`)
 }
 
+const selectedCollection = computed(() =>
+  collections.value.find((c) => String(c.id) === String(collectionFilter.value))
+)
+
+const shareTargets = computed(() => [
+  { scope: 'library', id: Number(props.id), label: `Whole library — ${library.value?.name}` },
+  ...collections.value.map((c) => ({
+    scope: 'collection',
+    id: c.id,
+    label: `Collection — ${c.name} (${c.paper_count} papers)`,
+  })),
+])
+
 const hasActiveFilters = computed(() =>
   Boolean(query.value || statusFilter.value || tagFilter.value || collectionFilter.value)
 )
@@ -648,9 +663,8 @@ function timeAgo(iso) {
         <button v-if="canEdit" class="btn" :disabled="ocrBusy" @click="ocrLibrary">
           {{ ocrBusy ? 'Running OCR…' : '🔎 OCR scanned PDFs' }}
         </button>
-
-
         <button v-if="canEdit" class="btn" @click="showIntegrity = true">⚑ Integrity</button>
+        <button v-if="canOwn" class="btn" @click="showShare = true">🔗 Share</button>
         <button v-if="canOwn" class="btn" @click="showMembers = true">Members</button>
         <button v-if="canOwn" class="btn" @click="openEdit">Edit</button>
         <button class="btn" @click="showActivity = !showActivity">
@@ -930,6 +944,14 @@ function timeAgo(iso) {
         <button class="btn" @click="downloadText(`/api/libraries/${id}/export.bib`, `${library.name}.bib`)">
           BibTeX <span class="muted small">— LaTeX, pandoc</span>
         </button>
+        <button
+          v-if="selectedCollection"
+          class="btn"
+          @click="downloadText(`/api/collections/${selectedCollection.id}/export.bib`, `${selectedCollection.name}.bib`)"
+        >
+          BibTeX — “{{ selectedCollection.name }}” only
+          <span class="muted small">— same citekeys as the full library</span>
+        </button>
         <button class="btn" @click="downloadText(`/api/libraries/${id}/export.csl.json`, `${library.name}.csl.json`)">
           CSL-JSON <span class="muted small">— pandoc/citeproc, Zotero</span>
         </button>
@@ -940,6 +962,10 @@ function timeAgo(iso) {
           My notes & highlights <span class="muted small">— Markdown review document</span>
         </button>
       </div>
+    </Modal>
+
+    <Modal v-if="showShare" title="Public share links" @close="showShare = false">
+      <SharePanel scope="library" :target-id="id" :targets="shareTargets" />
     </Modal>
 
     <Modal v-if="showDuplicates" title="Duplicates" @close="showDuplicates = false">

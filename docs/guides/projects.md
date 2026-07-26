@@ -31,9 +31,9 @@ The project's citation graph shows how the collected papers relate to
 each other — same reference data as the library graph, scoped to the
 research question.
 
-## Sharing a project
+## Working on a project together
 
-**Share** (on the project page, owner only) invites collaborators by
+**👥 Collaborators** (on the project page, owner only) invites people by
 email:
 
 - **Viewer** — follows the papers, inbox, and manuscripts read-only;
@@ -44,5 +44,18 @@ email:
 
 Everyone shares the same papers, inbox, and manuscripts, so a shared
 project is a shared writing room: co-authors open the Write tab and edit
-the same LaTeX drafts. The creator is always an owner.
+the same drafts. The creator is always an owner.
 
+## Getting the papers out, and sharing them
+
+**↓ BibTeX** on the Papers tab exports the project's papers with the same
+citekeys their libraries' exports use, so `\cite{...}` keys stay stable
+however you slice the shelf.
+
+**🔗 Share** mints a public read-only link to the project's papers — a
+reading list a supervisor or collaborator can open with no account. It
+needs no ResearchShelf account, unlike the collaborator roles above. PDF
+downloads are off unless you allow them, expiry is optional, and revoking
+the link cuts access immediately. See
+[sharing outside ResearchShelf](library.md#sharing-outside-researchshelf)
+for exactly what a link does and does not expose.

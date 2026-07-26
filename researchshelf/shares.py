@@ -1,0 +1,127 @@
+"""Public read-only share links.
+
+A share token is a capability, never an identity. It is deliberately kept
+off the ``deps.resolve_token`` path that mints user sessions: resolving a
+share yields a :class:`Share` row and nothing else, so a share request can
+only ever read the papers of its own scope. Everything a visitor sees is
+assembled here, from bibliographic metadata alone — no notes, highlights,
+reading states, tags, members, file paths, or server settings.
+
+Unknown, revoked, and expired tokens all answer 404, the same way
+non-membership does, so a link never reveals that it once existed.
+"""
+
+from datetime import datetime, timezone
+
+from fastapi import HTTPException, status
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from .deps import get_library_with_role
+from .models import (
+    Collection,
+    CollectionPaper,
+    Paper,
+    Project,
+    ProjectPaper,
+    Role,
+    Share,
+    ShareScope,
+    User,
+)
+from .schemas import PublicPaperOut
+from .security import hash_token
+
+NOT_FOUND = "This share link is not valid (it may have been revoked or expired)."
+
+
+def authorize_target(db: Session, user: User, scope: ShareScope, target_id: int) -> str:
+    """Only someone who owns the thing may publish it. Returns the target's
+    display name; missing or inaccessible targets answer 404."""
+    if scope == ShareScope.library:
+        return get_library_with_role(db, user, target_id, Role.owner).name
+    if scope == ShareScope.collection:
+        collection = db.get(Collection, target_id)
+        if collection is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "Collection not found")
+        get_library_with_role(db, user, collection.library_id, Role.owner)
+        return collection.name
+    project = db.get(Project, target_id)
+    if project is None or project.created_by != user.id:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Project not found")
+    return project.name
+
+
+def resolve_share(db: Session, token: str) -> Share:
+    """The share behind a raw token. Unknown, malformed, and expired tokens
+    are indistinguishable to the caller."""
+    share = None
+    if token:
+        share = db.scalar(select(Share).where(Share.token_hash == hash_token(token)))
+    if share is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, NOT_FOUND)
+    if share.expires_at is not None:
+        expires = share.expires_at
+        if expires.tzinfo is None:
+            expires = expires.replace(tzinfo=timezone.utc)
+        if expires < datetime.now(timezone.utc):
+            raise HTTPException(status.HTTP_404_NOT_FOUND, NOT_FOUND)
+    return share
+
+
+def target_name(db: Session, share: Share) -> str | None:
+    """The shared thing's name, or None if the link is no longer legitimate.
+
+    A share lives exactly as long as its creator's ownership of the target:
+    the same check that gated minting is re-run on every read. So a deleted
+    account, a revoked owner role, or a deleted target all kill the link —
+    and an id that SQLite later hands to a different library's collection
+    cannot revive it, because the creator does not own that one.
+    """
+    author = db.get(User, share.created_by)
+    if author is None:
+        return None
+    try:
+        return authorize_target(db, author, share.scope, share.target_id)
+    except HTTPException:
+        return None
+
+
+def share_papers(db: Session, share: Share) -> list[Paper]:
+    """Exactly the papers in the share's scope, in a stable order."""
+    if share.scope == ShareScope.library:
+        query = select(Paper).where(Paper.library_id == share.target_id)
+    elif share.scope == ShareScope.collection:
+        query = (
+            select(Paper)
+            .join(CollectionPaper, CollectionPaper.paper_id == Paper.id)
+            .where(CollectionPaper.collection_id == share.target_id)
+        )
+    else:
+        query = (
+            select(Paper)
+            .join(ProjectPaper, ProjectPaper.paper_id == Paper.id)
+            .where(ProjectPaper.project_id == share.target_id)
+        )
+    return db.scalars(query.order_by(Paper.library_id, Paper.id)).all()
+
+
+def public_paper(paper: Paper) -> PublicPaperOut:
+    return PublicPaperOut(
+        id=paper.id,
+        title=paper.title,
+        authors=paper.authors,
+        year=paper.year,
+        venue=paper.venue,
+        doi=paper.doi,
+        arxiv_id=paper.arxiv_id,
+        abstract=paper.abstract,
+        has_file=bool(paper.file_path),
+    )
+
+
+def record_view(db: Session, share: Share) -> None:
+    """So the owner can see whether a link has actually been opened."""
+    share.view_count += 1
+    share.last_viewed_at = datetime.now(timezone.utc)
+    db.commit()

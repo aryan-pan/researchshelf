@@ -561,3 +561,34 @@ class ManuscriptFormat(Base):
     manuscript_id: Mapped[int] = mapped_column(ForeignKey("manuscripts.id"), index=True)
     mode: Mapped[str] = mapped_column(String(16), default="latex")
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
+
+
+class ShareScope(str, enum.Enum):
+    library = "library"
+    collection = "collection"
+    project = "project"
+
+
+class Share(Base):
+    """A public read-only link to one library, collection, or project.
+
+    The token is a capability, not an identity: it never resolves to a user
+    account, so it reaches nothing beyond the papers in its own scope. Only
+    the token's sha256 is stored (as with ApiKey) and the link is shown once
+    at creation. Shares are off until minted, revoked by deleting the row,
+    and PDF downloads are opt-in per share.
+    """
+
+    __tablename__ = "shares"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    scope: Mapped[ShareScope] = mapped_column(Enum(ShareScope))
+    target_id: Mapped[int] = mapped_column(Integer, index=True)
+    label: Mapped[str] = mapped_column(String(255), default="")
+    allow_downloads: Mapped[bool] = mapped_column(default=False)
+    created_by: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    last_viewed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    view_count: Mapped[int] = mapped_column(Integer, default=0)

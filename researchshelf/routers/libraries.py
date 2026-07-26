@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 from .. import fts, integrity, ocr
 from .. import sync as sync_module
 from .. import watch as watch_module
-from ..bibtex import library_to_bibtex
+from ..bibtex import library_to_bibtex, scoped_bibtex
 from ..citations import build_graph, refresh_papers
 from ..config import Settings
 from ..dedupe import find_duplicates, merge_papers
@@ -1209,6 +1209,25 @@ def remove_paper_from_collection(
     if link is not None:
         db.delete(link)
         db.commit()
+
+
+@collections_router.get("/{collection_id}/export.bib", response_class=PlainTextResponse)
+def export_collection_bibtex(
+    collection_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """BibTeX for one collection. Citekeys match the library-wide export —
+    narrowing the scope never shifts a key, so \\cite stays resolvable."""
+    collection = _get_collection(db, user, collection_id, Role.viewer)
+    paper_ids = db.scalars(
+        select(CollectionPaper.paper_id).where(
+            CollectionPaper.collection_id == collection.id
+        )
+    ).all()
+    return PlainTextResponse(
+        scoped_bibtex(db, paper_ids), media_type="application/x-bibtex"
+    )
 
 
 @router.get("/{library_id}/export.bib", response_class=PlainTextResponse)
