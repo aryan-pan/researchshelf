@@ -33,6 +33,12 @@ def ensure_fts(engine: Engine) -> None:
         )
 
 
+def scrub(content: str) -> str:
+    """Strip characters SQLite can't store and cap length. Any text headed
+    into the FTS index (extracted or OCR'd) must go through this."""
+    return _UNSTORABLE.sub("", content)[:MAX_CHARS]
+
+
 def extract_text(pdf_path: Path) -> str:
     try:
         reader = PdfReader(pdf_path)
@@ -50,7 +56,7 @@ def extract_text(pdf_path: Path) -> str:
         total += len(chunk)
         if total >= MAX_CHARS:
             break
-    return _UNSTORABLE.sub("", "\n".join(chunks))[:MAX_CHARS]
+    return scrub("\n".join(chunks))
 
 
 def index_paper(db: Session, paper_id: int, content: str) -> None:
