@@ -1,6 +1,10 @@
 """Minimal BibTeX generation for library export."""
 
 import re
+from collections.abc import Iterable
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
 
 from .models import Paper
 
@@ -47,3 +51,35 @@ def paper_to_bibtex(paper: Paper, used_keys: set[str]) -> str:
 def library_to_bibtex(papers: list[Paper]) -> str:
     used_keys: set[str] = set()
     return "\n\n".join(paper_to_bibtex(p, used_keys) for p in papers) + "\n"
+
+
+def subset_to_bibtex(papers: list[Paper], include_ids: set[int]) -> str:
+    """BibTeX for a subset of `papers`, with citekeys still assigned by
+    walking the whole list. Narrowing an export must never shift a key: the
+    collision suffixes depend on everything seen before, so the papers left
+    out still consume their keys."""
+    used_keys: set[str] = set()
+    entries = []
+    for paper in papers:
+        entry = paper_to_bibtex(paper, used_keys)
+        if paper.id in include_ids:
+            entries.append(entry)
+    return "\n\n".join(entries) + "\n"
+
+
+def scoped_bibtex(db: Session, paper_ids: Iterable[int]) -> str:
+    """BibTeX for exactly these papers, with the citekeys they get in their
+    libraries' full export — computed over every paper of the libraries
+    involved, in the canonical (library_id, id) order."""
+    wanted = set(paper_ids)
+    if not wanted:
+        return "\n"
+    library_ids = set(
+        db.scalars(select(Paper.library_id).where(Paper.id.in_(wanted))).all()
+    )
+    papers = db.scalars(
+        select(Paper)
+        .where(Paper.library_id.in_(library_ids))
+        .order_by(Paper.library_id, Paper.id)
+    ).all()
+    return subset_to_bibtex(papers, wanted)

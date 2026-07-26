@@ -59,6 +59,33 @@ Zotero-adjacent, but built around four things Zotero can't do well:
 - **Projects are personal** to their creator today; shared projects are on
   the roadmap.
 
+### Public share links
+
+Handing a reading list to a student, a collaborator, or a reviewer should
+not require giving them an account. An owner can mint an unguessable link
+to one **library, collection, or project**; anyone holding it gets a
+chrome-less read-only page with no login.
+
+A share is a *capability*, not an identity. The token never resolves to a
+user, so it carries no role and reaches nothing but the papers of its own
+scope: no other library, no writes, no admin or account endpoints, and none
+of the per-user layer (notes, highlights, comments, tags, reading state,
+member names) that belongs to people who never opted in. Only bibliographic
+metadata crosses the boundary.
+
+Defaults are conservative: sharing is off until a link is minted, **PDF
+downloads are opt-in per share** (titles and abstracts are bibliographic
+facts; the PDF files themselves are often licensed to the sharer alone),
+expiry is optional, and revoking a link deletes it — the token stops
+resolving on the next request. Only the token's sha256 is stored, so the
+link is shown once at creation; the owner sees each live link with its
+scope, download setting, expiry, and how many times it has been opened.
+Invalid, revoked, and expired tokens are answered identically with 404.
+
+A link also lives only as long as the ownership that minted it: the check
+that gated creation is re-run on every read, so deleting the target,
+demoting its creator, or deleting their account all retire the link.
+
 ## Projects and the discovery inbox
 
 A project carries:
@@ -391,6 +418,7 @@ across both entry points.
 | `paper_retractions` | one row per checked paper: retracted/clear, source, source URL, checked_at |
 | `paper_published_updates` | detected peer-reviewed version of an arXiv paper: DOI/venue/year, status pending/accepted/dismissed |
 | `paper_citation_metrics` | cached OpenAlex cited-by count per paper, checked_at |
+| `shares` | public read-only links: token sha256, scope (library/collection/project), target id, downloads flag, optional expiry, view counter |
 
 Papers are deduplicated within a library by file sha256; DOI/arXiv id are the
 cross-version identity keys used by enrichment, suggestion dedup, and
@@ -525,6 +553,7 @@ POST /api/libraries/{id}/duplicates/merge    editor: merge into one entry
 POST /api/libraries/{id}/collections         editor: create collection
 PATCH/DELETE /api/collections/{id}           editor: rename / delete (children move up)
 PUT/DELETE /api/collections/{id}/papers/{pid}  editor: collection membership
+GET  /api/collections/{id}/export.bib        one collection's BibTeX (same citekeys)
 GET  /api/libraries/{id}/notes/export.md     my notes as a review document
 
 GET    /api/papers/{id}
@@ -559,6 +588,15 @@ POST /api/projects/{id}/suggestions/{sid}/status
 POST /api/projects/{id}/refresh              built-in arXiv + OpenAlex discovery
 
 GET/POST/DELETE /api/projects/{id}/feeds     RSS/Atom subscriptions → inbox
+GET  /api/projects/{id}/export.bib           project BibTeX (same citekeys)
+
+GET  /api/shares?scope=&target_id=           owner: live share links on a target
+POST /api/shares                             owner: mint a link (token shown once)
+DELETE /api/shares/{id}                      owner: revoke a link
+
+GET  /api/public/shares/{token}              no auth: the shared reading list
+GET  /api/public/shares/{token}/export.bib   no auth: that list as BibTeX
+GET  /api/public/shares/{token}/papers/{pid}/file   no auth: PDF, if allowed
 
 GET/POST /api/manuscripts                    my manuscripts (mode: rich|latex)
 GET/PATCH/DELETE /api/manuscripts/{id}
@@ -602,6 +640,8 @@ server settings, integrations, theming), MCP server for agents
 (Kokoro local / OpenAI / ElevenLabs) with click-in-text resume,
 CSL-JSON/RIS export, native collections, duplicate merge, the
 in-browser LaTeX manuscript editor with compile/preview and
+CSL-JSON/RIS export, native collections, duplicate merge, the
+in-browser LaTeX manuscript editor with compile/preview and
 cite-from-shelf, Zotero auto-sync (a library follows a Zotero folder on
 an interval), project-bound manuscripts, a guided setup checklist and
 first-run onboarding for non-technical admins, one search box over the
@@ -620,7 +660,9 @@ fallback (Tesseract, optional extra) for scanned PDFs feeding the FTS
 index, research integrity signals (retraction watch,
 preprint→published detection, external OpenAlex cited-by counts), and
 in-browser writing in both LaTeX and rich text (Markdown) with
-compile/preview, cite-from-shelf, and PDF/Word export.
+compile/preview, cite-from-shelf, and PDF/Word export, and public
+read-only share links (library, collection, or project) with scoped
+BibTeX export.
 
 **Next — reading depth**
 Citation refresh as a background job for large libraries.
@@ -631,8 +673,7 @@ embeddings for semantic search and RAG chat over the corpus with
 page-level citations.
 
 **Later — collaboration**
-Reading groups with shared annotation threads; per-collection BibTeX
-with stable citekeys; public read-only shares; OIDC/SSO for
+Reading groups with shared annotation threads; OIDC/SSO for
 institutional deployments.
 
 ## Stack

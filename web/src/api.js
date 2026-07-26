@@ -51,6 +51,21 @@ export async function pollJob(job, intervalMs = 1500) {
   }
 }
 
+export async function publicApi(path) {
+  // Share pages are anonymous: never attach the visitor's own token, and
+  // never let a 404 here sign them out of their account.
+  const resp = await fetch(path)
+  if (!resp.ok) {
+    let detail = resp.statusText
+    try {
+      const data = await resp.json()
+      if (typeof data.detail === 'string') detail = data.detail
+    } catch {}
+    throw new ApiError(resp.status, detail)
+  }
+  return resp.json()
+}
+
 export async function loadCurrentUser() {
   if (!token.value) return null
   try {

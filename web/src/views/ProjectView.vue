@@ -1,10 +1,11 @@
 <script setup>
 import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { api } from '../api.js'
+import { api, downloadText } from '../api.js'
 import CitationGraph from '../components/CitationGraph.vue'
 import Modal from '../components/Modal.vue'
 import PaperList from '../components/PaperList.vue'
+import SharePanel from '../components/SharePanel.vue'
 
 const props = defineProps({ id: String })
 
@@ -40,12 +41,13 @@ const newFeedUrl = ref('')
 const feedBusy = ref(false)
 const feedError = ref('')
 
+const showShare = ref(false)
 const showBrief = ref(false)
 const briefText = ref('')
 const briefCopied = ref(false)
 
 const members = ref([])
-const showShare = ref(false)
+const showCollaborators = ref(false)
 const newMember = ref({ email: '', role: 'editor' })
 const memberError = ref('')
 const canEdit = computed(() => ['editor', 'owner'].includes(project.value?.my_role))
@@ -251,8 +253,8 @@ async function copyBrief() {
   setTimeout(() => (briefCopied.value = false), 1400)
 }
 
-async function openShare() {
-  showShare.value = true
+async function openCollaborators() {
+  showCollaborators.value = true
   memberError.value = ''
   members.value = await api(`/api/projects/${props.id}/members`)
 }
@@ -294,7 +296,8 @@ async function removeMember(member) {
       </div>
       <div class="actions">
         <button v-if="canEdit" class="btn" @click="openSettings">Brief & keywords</button>
-        <button v-if="canOwn" class="btn" @click="openShare">👥 Share</button>
+        <button v-if="canOwn" class="btn" @click="openCollaborators">👥 Collaborators</button>
+        <button v-if="canOwn" class="btn" @click="showShare = true">🔗 Share</button>
         <button class="btn" title="What an LLM agent sees when it works this project"
           @click="openBrief">Agent brief</button>
       </div>
@@ -318,6 +321,10 @@ async function removeMember(member) {
     <section v-if="tab === 'papers'">
       <div v-if="canEdit" class="toolbar-line">
         <button class="btn" @click="openAddPapers">+ Add from libraries</button>
+        <button
+          v-if="papers.length" class="btn"
+          @click="downloadText(`/api/projects/${id}/export.bib`, `${project.name}.bib`)"
+        >↓ BibTeX</button>
       </div>
       <PaperList v-if="papers.length" :papers="papers" @remove="removePaper" />
       <div v-else class="empty card">
@@ -447,7 +454,7 @@ async function removeMember(member) {
       </div>
     </section>
 
-    <Modal v-if="showShare" title="Share project" @close="showShare = false">
+    <Modal v-if="showCollaborators" title="Project collaborators" @close="showCollaborators = false">
       <p class="muted small share-intro">
         Collaborators share this project's papers, inbox, and manuscripts.
         Editors can add papers, triage the inbox, and co-write; viewers follow along.
@@ -475,6 +482,13 @@ async function removeMember(member) {
         <button class="btn btn-primary">Add</button>
       </form>
       <p v-if="memberError" class="error-text small">{{ memberError }}</p>
+    </Modal>
+
+    <Modal v-if="showShare" title="Public share links" @close="showShare = false">
+      <SharePanel
+        scope="project" :target-id="id"
+        :targets="[{ scope: 'project', id: Number(id), label: project.name }]"
+      />
     </Modal>
 
     <Modal v-if="showBrief" title="Agent brief" @close="showBrief = false">

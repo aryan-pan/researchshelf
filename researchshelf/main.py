@@ -20,6 +20,7 @@ from .routers import (
     papers,
     projects,
     search,
+    shares,
 )
 
 STATIC_DIR = (Path(__file__).parent / "static").resolve()
@@ -72,6 +73,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(projects.router)
     app.include_router(manuscripts.router)
     app.include_router(search.router)
+    app.include_router(shares.router)
+    app.include_router(shares.public_router)
 
     @app.get("/api/health", tags=["meta"])
     def health() -> dict:
