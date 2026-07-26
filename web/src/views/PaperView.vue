@@ -32,8 +32,12 @@ const audioBusy = ref(false)
 const audioError = ref('')
 const audioPlayer = ref(null)
 const playbackRate = ref(1)
+const ocrStatus = ref(null)
+const ocrBusy = ref(false)
+const ocrError = ref('')
 let audioJobTimer = null
 let audioPosTimer = 0
+let ocrJobTimer = null
 
 const RATES = [1, 1.25, 1.5, 2]
 const audioSrc = computed(() =>
@@ -77,6 +81,7 @@ onMounted(async () => {
   tags.value = paperTags
   links.value = paperLinks
   audio.value = paperAudio
+  if (paper.value.file_path) ocrStatus.value = await api(`/api/papers/${props.id}/ocr`)
   ;[collections.value, myCollections.value] = await Promise.all([
     api(`/api/libraries/${paper.value.library_id}/collections`),
     api(`/api/papers/${props.id}/collections`),
@@ -167,9 +172,41 @@ function formatSize(bytes) {
 onBeforeUnmount(() => {
   clearTimeout(noteTimer)
   clearInterval(audioJobTimer)
+  clearInterval(ocrJobTimer)
   saveAudioPosition()
   if (note.value !== savedNote) saveNote()
 })
+
+/* ---------- search text (OCR for scanned PDFs) ---------- */
+
+async function runOcr() {
+  ocrBusy.value = true
+  ocrError.value = ''
+  try {
+    const job = await api(`/api/papers/${props.id}/ocr`, { method: 'POST' })
+    ocrJobTimer = setInterval(async () => {
+      try {
+        const current = await api(`/api/jobs/${job.id}`)
+        if (current.status === 'running') return
+        clearInterval(ocrJobTimer)
+        ocrBusy.value = false
+        if (current.status === 'failed') ocrError.value = current.error
+        else ocrStatus.value = await api(`/api/papers/${props.id}/ocr`)
+      } catch {
+        clearInterval(ocrJobTimer)
+        ocrBusy.value = false
+      }
+    }, 1500)
+  } catch (e) {
+    ocrError.value = e.message
+    ocrBusy.value = false
+  }
+}
+
+async function removeOcr() {
+  await api(`/api/papers/${props.id}/ocr`, { method: 'DELETE' })
+  ocrStatus.value = await api(`/api/papers/${props.id}/ocr`)
+}
 
 /* ---------- listen (text-to-speech narration) ---------- */
 
@@ -429,6 +466,35 @@ async function saveEdit() {
         <p v-else class="muted small">No narration yet — an editor can generate one.</p>
       </template>
       <p v-if="audioError" class="error-text small listen-error">{{ audioError }}</p>
+    </section>
+
+    <section
+      v-if="paper.file_path && ocrStatus && (!ocrStatus.has_text || ocrStatus.ocr)"
+      class="card block"
+    >
+      <h2 class="block-title">Search text</h2>
+      <template v-if="ocrStatus.ocr">
+        <p class="muted small">
+          OCR recognized {{ ocrStatus.ocr.char_count.toLocaleString() }} characters
+          of text from this scan — it's now included in full-text search.
+        </p>
+        <button v-if="canEdit" class="btn btn-ghost" @click="removeOcr">Remove OCR text</button>
+      </template>
+      <template v-else>
+        <p class="muted small">
+          No extractable text was found in this PDF — it's probably a scanned
+          document, so it won't turn up in full-text search yet.
+        </p>
+        <template v-if="ocrStatus.available">
+          <button v-if="canEdit" class="btn btn-primary" :disabled="ocrBusy" @click="runOcr">
+            <span v-if="ocrBusy" class="job-spinner"></span>
+            {{ ocrBusy ? 'Running OCR… you can leave this page' : '🔎 Run OCR' }}
+          </button>
+          <p v-else class="muted small">An editor can run OCR to make it searchable.</p>
+        </template>
+        <p v-else class="muted small">{{ ocrStatus.reason }}</p>
+      </template>
+      <p v-if="ocrError" class="error-text small listen-error">{{ ocrError }}</p>
     </section>
 
     <section

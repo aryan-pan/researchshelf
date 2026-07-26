@@ -5,7 +5,7 @@ from fastapi.responses import FileResponse, PlainTextResponse
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
-from .. import tts
+from .. import fts, ocr, tts
 from ..annotated_pdf import annotated_pdf
 from ..bibtex import paper_to_bibtex
 from ..citations import replace_references
@@ -31,6 +31,7 @@ from ..models import (
     Paper,
     PaperAudio,
     PaperFile,
+    PaperOcr,
     PaperReference,
     PaperTag,
     ReadingState,
@@ -42,9 +43,11 @@ from ..schemas import (
     JobOut,
     NoteIn,
     NoteOut,
+    OcrStatusOut,
     PaperAudioOut,
     PaperFileOut,
     PaperLinks,
+    PaperOcrOut,
     PaperOut,
     PaperPatch,
     ReadingStateIn,
@@ -258,6 +261,62 @@ def delete_audio(
         file_path.with_suffix(".txt").unlink(missing_ok=True)
         db.delete(audio)
         db.commit()
+
+
+@router.get("/{paper_id}/ocr", response_model=OcrStatusOut)
+def get_ocr_status(
+    paper_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """Whether this paper has searchable text yet, and whether OCR can
+    run on this server if not."""
+    paper = _get_paper(db, user, paper_id, Role.viewer)
+    has_text = paper.id in fts.indexed_paper_ids(db)
+    record = db.scalar(select(PaperOcr).where(PaperOcr.paper_id == paper.id))
+    available, reason = ocr.ocr_available()
+    return OcrStatusOut(
+        has_text=has_text,
+        ocr=PaperOcrOut.model_validate(record) if record else None,
+        available=available,
+        reason=reason,
+    )
+
+
+@router.post("/{paper_id}/ocr", response_model=JobOut, status_code=202)
+def run_ocr(
+    paper_id: int,
+    request: Request,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+    settings: Settings = Depends(get_settings_dep),
+):
+    """Recognize text in a scanned PDF and index it for search, as a
+    background job; poll GET /api/jobs/{id}."""
+    paper = _get_paper(db, user, paper_id, Role.editor)
+    available, reason = ocr.ocr_available()
+    if not available:
+        raise HTTPException(422, reason)
+    if not paper.file_path:
+        raise HTTPException(422, "This paper has no PDF to OCR.")
+    data_dir = settings.data_dir
+
+    def work(job_db: Session) -> dict:
+        job_paper = job_db.get(Paper, paper_id)
+        return ocr.run_ocr(job_db, job_paper, data_dir)
+
+    return request.app.state.jobs.start("ocr", paper.library_id, work)
+
+
+@router.delete("/{paper_id}/ocr", status_code=204)
+def delete_ocr(
+    paper_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+    settings: Settings = Depends(get_settings_dep),
+):
+    paper = _get_paper(db, user, paper_id, Role.editor)
+    ocr.delete_ocr(db, paper, settings.data_dir)
 
 
 attachments_router = APIRouter(prefix="/api/attachments", tags=["papers"])
