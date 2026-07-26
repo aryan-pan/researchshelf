@@ -6,6 +6,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from .. import discovery
+from ..bibtex import scoped_bibtex
 from ..citations import build_graph, refresh_papers
 from ..deps import (
     get_current_user,
@@ -537,6 +538,21 @@ def refresh_project_citations(
     project = _get_project(db, user, project_id, Role.editor)
     return refresh_papers(
         db, _project_papers(db, project), grobid_url=get_setting(db, "grobid_url")
+    )
+
+
+@router.get("/{project_id}/export.bib", response_class=PlainTextResponse)
+def export_project_bibtex(
+    project_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """BibTeX for this project's papers, with the citekeys their libraries'
+    exports give them — a scoped export never shifts a \\cite key."""
+    project = _get_project(db, user, project_id)
+    paper_ids = [p.id for p in _project_papers(db, project)]
+    return PlainTextResponse(
+        scoped_bibtex(db, paper_ids), media_type="application/x-bibtex"
     )
 
 
