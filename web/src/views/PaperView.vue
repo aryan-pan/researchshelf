@@ -1,6 +1,7 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { api, apiForm, currentUser, downloadBlob, token } from '../api.js'
+import { formatSize } from '../format.js'
 
 const props = defineProps({ id: String })
 
@@ -56,7 +57,8 @@ const canEdit = computed(() =>
   library.value && (['editor', 'owner'].includes(library.value.my_role) || currentUser.value?.is_admin)
 )
 const citekey = computed(() => {
-  const match = bibtex.value.match(/@article\{([^,]+),/)
+  // Any entry type, not just @article — the backend is free to emit others.
+  const match = bibtex.value.match(/@\w+\{([^,]+),/)
   return match ? match[1] : ''
 })
 const citeCommand = computed(() => '\\cite{' + citekey.value + '}')
@@ -170,12 +172,6 @@ async function addAttachments(fileList) {
 async function removeAttachment(attachment) {
   await api(`/api/attachments/${attachment.id}`, { method: 'DELETE' })
   attachments.value = attachments.value.filter((a) => a.id !== attachment.id)
-}
-
-function formatSize(bytes) {
-  if (bytes >= 1 << 20) return `${(bytes / (1 << 20)).toFixed(1)} MB`
-  if (bytes >= 1 << 10) return `${Math.round(bytes / (1 << 10))} KB`
-  return `${bytes} B`
 }
 
 onBeforeUnmount(() => {

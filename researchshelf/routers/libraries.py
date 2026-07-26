@@ -1,3 +1,4 @@
+import json
 import re
 import shutil
 import tempfile
@@ -21,6 +22,7 @@ from ..deps import (
     get_db,
     get_library_with_role,
     get_settings_dep,
+    library_role,
 )
 from ..exports import library_to_csl_json, library_to_ris
 from ..ingest import create_fileless, ingest_pdf, set_paper_tags
@@ -83,19 +85,22 @@ from ..zotero import import_zotero
 router = APIRouter(prefix="/api/libraries", tags=["libraries"])
 
 
+def _export(db: Session, user: User, library_id: int, formatter, media_type: str):
+    """Every whole-library export reads the same papers in the same order;
+    only the formatter differs."""
+    library = get_library_with_role(db, user, library_id, Role.viewer)
+    papers = db.scalars(
+        select(Paper).where(Paper.library_id == library.id).order_by(Paper.id)
+    ).all()
+    return PlainTextResponse(formatter(papers), media_type=media_type)
+
+
 def _paper_count(db: Session, library_id: int) -> int:
     return db.scalar(select(func.count(Paper.id)).where(Paper.library_id == library_id)) or 0
 
 
 def _my_role(db: Session, user: User, library_id: int) -> Role | None:
-    membership = db.scalar(
-        select(LibraryMember).where(
-            LibraryMember.library_id == library_id, LibraryMember.user_id == user.id
-        )
-    )
-    if membership:
-        return membership.role
-    return Role.owner if user.is_admin else None
+    return library_role(db, user, library_id)
 
 
 @router.get("", response_model=list[LibraryOut])
@@ -108,13 +113,29 @@ def list_libraries(db: Session = Depends(get_db), user: User = Depends(get_curre
             .join(LibraryMember)
             .where(LibraryMember.user_id == user.id)
         ).all()
+    library_ids = [lib.id for lib in libraries]
+    counts = dict(
+        db.execute(
+            select(Paper.library_id, func.count(Paper.id))
+            .where(Paper.library_id.in_(library_ids))
+            .group_by(Paper.library_id)
+        ).all()
+    ) if library_ids else {}
+    roles = dict(
+        db.execute(
+            select(LibraryMember.library_id, LibraryMember.role).where(
+                LibraryMember.library_id.in_(library_ids),
+                LibraryMember.user_id == user.id,
+            )
+        ).all()
+    ) if library_ids else {}
     return [
         LibraryOut(
             id=lib.id,
             name=lib.name,
             folder_path=lib.folder_path,
-            paper_count=_paper_count(db, lib.id),
-            my_role=_my_role(db, user, lib.id),
+            paper_count=counts.get(lib.id, 0),
+            my_role=Role.owner if user.is_admin else roles.get(lib.id),
         )
         for lib in libraries
     ]
@@ -601,20 +622,35 @@ def library_stats(
     user: User = Depends(get_current_user),
 ):
     library = get_library_with_role(db, user, library_id, Role.viewer)
-    papers = db.scalars(select(Paper).where(Paper.library_id == library.id)).all()
-
-    years: dict[int, int] = {}
-    venues: dict[str, int] = {}
+    # Year and venue histograms are aggregates SQLite can do itself; only the
+    # author lists have to come back row by row, and just that one column.
+    paper_count = (
+        db.scalar(select(func.count(Paper.id)).where(Paper.library_id == library.id)) or 0
+    )
+    years = {
+        year: count
+        for year, count in db.execute(
+            select(Paper.year, func.count(Paper.id))
+            .where(Paper.library_id == library.id, Paper.year.is_not(None))
+            .group_by(Paper.year)
+        )
+    }
+    venues = {
+        venue: count
+        for venue, count in db.execute(
+            select(Paper.venue, func.count(Paper.id))
+            .where(Paper.library_id == library.id, Paper.venue.is_not(None))
+            .group_by(Paper.venue)
+        )
+    }
     authors: dict[str, int] = {}
-    for paper in papers:
-        if paper.year:
-            years[paper.year] = years.get(paper.year, 0) + 1
-        if paper.venue:
-            venues[paper.venue] = venues.get(paper.venue, 0) + 1
-        for author in paper.authors:
+    for (authors_json,) in db.execute(
+        select(Paper.authors_json).where(Paper.library_id == library.id)
+    ):
+        for author in json.loads(authors_json or "[]"):
             authors[author] = authors.get(author, 0) + 1
 
-    reading = ReadingBreakdown(unread=len(papers))
+    reading = ReadingBreakdown(unread=paper_count)
     for status_value, count in db.execute(
         select(ReadingState.status, func.count(ReadingState.id))
         .join(Paper, Paper.id == ReadingState.paper_id)
@@ -633,7 +669,7 @@ def library_stats(
         for name, count in sorted(counter.items(), key=lambda kv: (-kv[1], kv[0]))[:n]
     ]
     return LibraryStats(
-        paper_count=len(papers),
+        paper_count=paper_count,
         papers_by_year=[
             YearCount(year=year, count=count) for year, count in sorted(years.items())
         ],
@@ -1236,13 +1272,7 @@ def export_bibtex(
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    library = get_library_with_role(db, user, library_id, Role.viewer)
-    papers = db.scalars(
-        select(Paper).where(Paper.library_id == library.id).order_by(Paper.id)
-    ).all()
-    return PlainTextResponse(
-        library_to_bibtex(papers), media_type="application/x-bibtex"
-    )
+    return _export(db, user, library_id, library_to_bibtex, "application/x-bibtex")
 
 
 @router.get("/{library_id}/export.csl.json", response_class=PlainTextResponse)
@@ -1252,11 +1282,7 @@ def export_csl_json(
     user: User = Depends(get_current_user),
 ):
     """CSL-JSON — for pandoc/citeproc and anything that formats citations."""
-    library = get_library_with_role(db, user, library_id, Role.viewer)
-    papers = db.scalars(
-        select(Paper).where(Paper.library_id == library.id).order_by(Paper.id)
-    ).all()
-    return PlainTextResponse(library_to_csl_json(papers), media_type="application/json")
+    return _export(db, user, library_id, library_to_csl_json, "application/json")
 
 
 @router.get("/{library_id}/export.ris", response_class=PlainTextResponse)
@@ -1266,10 +1292,6 @@ def export_ris(
     user: User = Depends(get_current_user),
 ):
     """RIS — the import format EndNote and most reference managers accept."""
-    library = get_library_with_role(db, user, library_id, Role.viewer)
-    papers = db.scalars(
-        select(Paper).where(Paper.library_id == library.id).order_by(Paper.id)
-    ).all()
-    return PlainTextResponse(
-        library_to_ris(papers), media_type="application/x-research-info-systems"
+    return _export(
+        db, user, library_id, library_to_ris, "application/x-research-info-systems"
     )

@@ -1,6 +1,7 @@
 <script setup>
 import { computed, onMounted, ref } from 'vue'
 import { api, currentUser } from '../api.js'
+import { formatSize } from '../format.js'
 import { prefs, savePrefs } from '../prefs.js'
 
 const THEMES = ['auto', 'light', 'dark']
@@ -69,12 +70,6 @@ async function saveServerSettings() {
   serverSaved.value = true
   setTimeout(() => (serverSaved.value = false), 1600)
   refreshSetup()
-}
-
-function formatBytes(bytes) {
-  if (bytes >= 1 << 30) return `${(bytes / (1 << 30)).toFixed(1)} GB`
-  if (bytes >= 1 << 20) return `${(bytes / (1 << 20)).toFixed(1)} MB`
-  return `${Math.max(1, Math.round(bytes / 1024))} KB`
 }
 
 function jobLine(job) {
@@ -359,7 +354,7 @@ async function resetPassword(user) {
       <div v-if="serverInfo" class="server-info">
         <div class="info-grid">
           <span class="muted small">Data directory</span><code class="mono small">{{ serverInfo.data_dir }}</code>
-          <span class="muted small">Database</span><span class="small">{{ formatBytes(serverInfo.database_bytes) }}</span>
+          <span class="muted small">Database</span><span class="small">{{ formatSize(serverInfo.database_bytes) }}</span>
           <span class="muted small">Contents</span>
           <span class="small">{{ serverInfo.libraries }} libraries · {{ serverInfo.papers }} papers ·
             {{ serverInfo.annotations }} highlights · {{ serverInfo.users }} users</span>
