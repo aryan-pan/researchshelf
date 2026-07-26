@@ -1,0 +1,214 @@
+"""Global paper search: query arXiv and OpenAlex by free text and return
+combined results to add to a library. This keeps discovery inside
+ResearchShelf — the one workflow step that used to mean leaving for a
+publisher or Google Scholar tab. External calls fail soft (empty list)."""
+
+import re
+from itertools import zip_longest
+
+from fastapi import APIRouter, Depends
+from sqlalchemy import or_, select
+from sqlalchemy.orm import Session
+
+from .. import discovery, fts
+from ..deps import get_current_user, get_db
+from ..models import (
+    Annotation,
+    LibraryMember,
+    Manuscript,
+    Note,
+    Paper,
+    Project,
+    ProjectMember,
+    User,
+)
+from ..schemas import MineHit, SearchResult
+from ..server_settings import get_setting
+
+router = APIRouter(prefix="/api", tags=["search"])
+
+_NORM = re.compile(r"[^a-z0-9]")
+MINE_PER_KIND = 6
+
+
+def _key(result: dict) -> str:
+    if result.get("arxiv_id"):
+        return f"arxiv:{result['arxiv_id']}"
+    if result.get("doi"):
+        return f"doi:{result['doi'].lower()}"
+    return "title:" + _NORM.sub("", (result.get("title") or "").lower())[:60]
+
+
+def _accessible_library_ids(db: Session, user: User) -> list[int] | None:
+    """Library ids the user can read, or None for an admin (meaning all)."""
+    if user.is_admin:
+        return None
+    return list(
+        db.scalars(select(LibraryMember.library_id).where(LibraryMember.user_id == user.id))
+    )
+
+
+def _trim(value: str, limit: int = 160) -> str:
+    value = " ".join((value or "").split())
+    return value if len(value) <= limit else value[: limit - 1] + "…"
+
+
+@router.get("/search/mine", response_model=list[MineHit])
+def search_mine(
+    q: str,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """Search everything the caller owns or can see — papers (metadata and
+    full text), their own notes, highlights, projects, and manuscripts — so
+    one box finds anything on the shelf. Scoped by the same access rules as
+    the individual endpoints."""
+    q = q.strip()
+    if len(q) < 2:
+        return []
+    pattern = f"%{q}%"
+    library_ids = _accessible_library_ids(db, user)
+    hits: list[MineHit] = []
+
+    papers = select(Paper)
+    if library_ids is not None:
+        if not library_ids:
+            papers = None
+        else:
+            papers = papers.where(Paper.library_id.in_(library_ids))
+    if papers is not None:
+        fts_hits = fts.search(db, q)
+        rows = db.scalars(
+            papers.where(
+                or_(
+                    Paper.title.ilike(pattern),
+                    Paper.authors_json.ilike(pattern),
+                    Paper.venue.ilike(pattern),
+                    Paper.doi.ilike(pattern),
+                    Paper.id.in_(fts_hits.keys()) if fts_hits else False,
+                )
+            )
+            .order_by(Paper.added_at.desc())
+            .limit(MINE_PER_KIND)
+        ).all()
+        for paper in rows:
+            hits.append(
+                MineHit(
+                    kind="paper", id=paper.id, title=paper.title,
+                    subtitle=_trim(", ".join(paper.authors[:3]) or paper.venue or "", 90),
+                    snippet=_trim(fts_hits.get(paper.id, "")),
+                    path=f"/papers/{paper.id}",
+                )
+            )
+
+        notes = db.execute(
+            select(Note, Paper.title)
+            .join(Paper, Paper.id == Note.paper_id)
+            .where(
+                Note.user_id == user.id,
+                Note.content_md.ilike(pattern),
+                *([] if library_ids is None else [Paper.library_id.in_(library_ids)]),
+            )
+            .order_by(Note.updated_at.desc())
+            .limit(MINE_PER_KIND)
+        ).all()
+        for note, paper_title in notes:
+            hits.append(
+                MineHit(
+                    kind="note", id=note.paper_id, title=f"Note on {paper_title}",
+                    snippet=_trim(note.content_md), path=f"/papers/{note.paper_id}",
+                )
+            )
+
+        highlights = db.execute(
+            select(Annotation, Paper.title)
+            .join(Paper, Paper.id == Annotation.paper_id)
+            .where(
+                Annotation.quote.ilike(pattern),
+                *([] if library_ids is None else [Paper.library_id.in_(library_ids)]),
+            )
+            .order_by(Annotation.created_at.desc())
+            .limit(MINE_PER_KIND)
+        ).all()
+        for annotation, paper_title in highlights:
+            hits.append(
+                MineHit(
+                    kind="highlight", id=annotation.paper_id,
+                    title=_trim(annotation.quote, 90) or "Highlight",
+                    subtitle=f"{paper_title} · page {annotation.page}",
+                    path=f"/papers/{annotation.paper_id}/read?page={annotation.page}",
+                )
+            )
+
+    member_projects = select(ProjectMember.project_id).where(ProjectMember.user_id == user.id)
+    projects = db.scalars(
+        select(Project)
+        .where(
+            (Project.created_by == user.id) | Project.id.in_(member_projects),
+            or_(
+                Project.name.ilike(pattern),
+                Project.keywords.ilike(pattern),
+                Project.description_md.ilike(pattern),
+            ),
+        )
+        .order_by(Project.created_at.desc())
+        .limit(MINE_PER_KIND)
+    ).all()
+    for project in projects:
+        hits.append(
+            MineHit(
+                kind="project", id=project.id, title=project.name,
+                subtitle=_trim(project.keywords, 90), path=f"/projects/{project.id}",
+            )
+        )
+
+    created_projects = select(Project.id).where(Project.created_by == user.id)
+    manuscripts = db.scalars(
+        select(Manuscript)
+        .where(
+            (Manuscript.owner_id == user.id)
+            | Manuscript.project_id.in_(member_projects)
+            | Manuscript.project_id.in_(created_projects),
+            or_(Manuscript.name.ilike(pattern), Manuscript.content.ilike(pattern)),
+        )
+        .order_by(Manuscript.updated_at.desc())
+        .limit(MINE_PER_KIND)
+    ).all()
+    for manuscript in manuscripts:
+        hits.append(
+            MineHit(
+                kind="manuscript", id=manuscript.id, title=manuscript.name,
+                subtitle="manuscript", path=f"/manuscripts/{manuscript.id}",
+            )
+        )
+    return hits
+
+
+@router.get("/search", response_model=list[SearchResult])
+def search_papers(
+    q: str,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """Search arXiv and OpenAlex; interleave and de-duplicate by identifier
+    or title so both sources show near the top. Short queries return
+    nothing rather than flooding the services."""
+    q = q.strip()
+    if len(q) < 3:
+        return []
+    email = get_setting(db, "contact_email")
+    arxiv = discovery.fetch_arxiv([q], max_results=12)
+    openalex = discovery.fetch_openalex([q], email=email, max_results=12)
+
+    seen: set[str] = set()
+    merged: list[dict] = []
+    for pair in zip_longest(arxiv, openalex):
+        for result in pair:
+            if result is None or not result.get("title"):
+                continue
+            key = _key(result)
+            if key in seen:
+                continue
+            seen.add(key)
+            merged.append(result)
+    return merged[:24]

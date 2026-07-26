@@ -397,6 +397,32 @@ class PaperCreate(BaseModel):
     tags: list[str] = []
 
 
+class SearchResult(BaseModel):
+    """A paper found by external search (arXiv/OpenAlex), ready to add."""
+
+    title: str
+    authors: list[str] = []
+    year: int | None = None
+    venue: str | None = None
+    doi: str | None = None
+    arxiv_id: str | None = None
+    abstract: str | None = None
+    url: str | None = None
+    source: str
+
+
+class MineHit(BaseModel):
+    """One match from the user's own shelf — a paper, note, highlight,
+    project, or manuscript — with the SPA route that opens it."""
+
+    kind: str
+    id: int
+    title: str
+    subtitle: str = ""
+    snippet: str = ""
+    path: str
+
+
 class ServerInfo(BaseModel):
     version: str
     data_dir: str
@@ -406,6 +432,20 @@ class ServerInfo(BaseModel):
     papers: int
     annotations: int
     platform: str
+
+
+class SetupItem(BaseModel):
+    key: str
+    title: str
+    ready: bool
+    summary: str
+    action: str | None = None
+    link: str | None = None
+    link_text: str | None = None
+
+
+class SetupStatus(BaseModel):
+    items: list[SetupItem]
 
 
 class UserPatch(BaseModel):
@@ -487,6 +527,8 @@ class ProjectOut(BaseModel):
     last_refreshed_at: datetime | None
     paper_count: int = 0
     pending_count: int = 0
+    my_role: Role | None = None
+    shared: bool = False
 
     model_config = {"from_attributes": True}
 

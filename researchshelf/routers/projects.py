@@ -7,13 +7,20 @@ from sqlalchemy.orm import Session
 
 from .. import discovery
 from ..citations import build_graph, refresh_papers
-from ..deps import get_current_user, get_db, get_library_with_role
+from ..deps import (
+    get_current_user,
+    get_db,
+    get_library_with_role,
+    get_project_with_role,
+    project_role,
+)
 from ..models import (
     LibraryMember,
     Note,
     Paper,
     Project,
     ProjectFeed,
+    ProjectMember,
     ProjectPaper,
     ProjectSuggestion,
     ReadingState,
@@ -26,6 +33,8 @@ from ..schemas import (
     FeedCreate,
     FeedOut,
     GraphOut,
+    MemberOut,
+    MemberUpsert,
     PaperListItem,
     ProjectCreate,
     ProjectOut,
@@ -40,14 +49,13 @@ from ..server_settings import discovery_enabled, get_setting
 router = APIRouter(prefix="/api/projects", tags=["projects"])
 
 
-def _get_project(db: Session, user: User, project_id: int) -> Project:
-    project = db.get(Project, project_id)
-    if project is None or project.created_by != user.id:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "Project not found")
-    return project
+def _get_project(
+    db: Session, user: User, project_id: int, minimum: Role = Role.viewer
+) -> Project:
+    return get_project_with_role(db, user, project_id, minimum)
 
 
-def _project_out(db: Session, project: Project) -> ProjectOut:
+def _project_out(db: Session, project: Project, user: User) -> ProjectOut:
     out = ProjectOut.model_validate(project)
     out.paper_count = (
         db.scalar(
@@ -64,6 +72,13 @@ def _project_out(db: Session, project: Project) -> ProjectOut:
         )
         or 0
     )
+    out.my_role = project_role(db, user, project)
+    out.shared = (
+        db.scalar(
+            select(func.count(ProjectMember.id)).where(ProjectMember.project_id == project.id)
+        )
+        or 0
+    ) > 0
     return out
 
 
@@ -73,10 +88,13 @@ def _keywords(project: Project) -> list[str]:
 
 @router.get("", response_model=list[ProjectOut])
 def list_projects(db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    member_ids = select(ProjectMember.project_id).where(ProjectMember.user_id == user.id)
     projects = db.scalars(
-        select(Project).where(Project.created_by == user.id).order_by(Project.created_at.desc())
+        select(Project)
+        .where((Project.created_by == user.id) | Project.id.in_(member_ids))
+        .order_by(Project.created_at.desc())
     ).all()
-    return [_project_out(db, p) for p in projects]
+    return [_project_out(db, p, user) for p in projects]
 
 
 @router.post("", response_model=ProjectOut, status_code=201)
@@ -94,7 +112,7 @@ def create_project(
     db.add(project)
     db.commit()
     db.refresh(project)
-    return _project_out(db, project)
+    return _project_out(db, project, user)
 
 
 @router.get("/{project_id}", response_model=ProjectOut)
@@ -103,7 +121,7 @@ def get_project(
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    return _project_out(db, _get_project(db, user, project_id))
+    return _project_out(db, _get_project(db, user, project_id), user)
 
 
 @router.patch("/{project_id}", response_model=ProjectOut)
@@ -113,12 +131,12 @@ def patch_project(
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    project = _get_project(db, user, project_id)
+    project = _get_project(db, user, project_id, Role.editor)
     for field, value in req.model_dump(exclude_unset=True).items():
         setattr(project, field, value)
     db.commit()
     db.refresh(project)
-    return _project_out(db, project)
+    return _project_out(db, project, user)
 
 
 @router.delete("/{project_id}", status_code=204)
@@ -127,12 +145,76 @@ def delete_project(
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    project = _get_project(db, user, project_id)
-    for model in (ProjectPaper, ProjectSuggestion):
+    project = _get_project(db, user, project_id, Role.owner)
+    for model in (ProjectPaper, ProjectSuggestion, ProjectFeed, ProjectMember):
         for row in db.scalars(select(model).where(model.project_id == project.id)):
             db.delete(row)
     db.delete(project)
     db.commit()
+
+
+@router.get("/{project_id}/members", response_model=list[MemberOut])
+def list_members(
+    project_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    project = _get_project(db, user, project_id)
+    creator = db.get(User, project.created_by)
+    members = [MemberOut(user=creator, role=Role.owner)] if creator else []
+    rows = db.scalars(
+        select(ProjectMember).where(ProjectMember.project_id == project.id)
+    ).all()
+    members += [MemberOut.model_validate(r) for r in rows]
+    return members
+
+
+@router.put("/{project_id}/members", response_model=MemberOut)
+def upsert_member(
+    project_id: int,
+    req: MemberUpsert,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """Add or update a collaborator by email. Owner-only. The creator's
+    ownership is implicit and can't be reassigned here."""
+    project = _get_project(db, user, project_id, Role.owner)
+    target = db.scalar(select(User).where(User.email == req.email))
+    if target is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "No user with that email")
+    if target.id == project.created_by:
+        raise HTTPException(status.HTTP_409_CONFLICT, "That user is the project owner")
+    member = db.scalar(
+        select(ProjectMember).where(
+            ProjectMember.project_id == project.id, ProjectMember.user_id == target.id
+        )
+    )
+    if member is None:
+        member = ProjectMember(project_id=project.id, user_id=target.id, role=req.role)
+        db.add(member)
+    else:
+        member.role = req.role
+    db.commit()
+    db.refresh(member)
+    return MemberOut(user=target, role=member.role)
+
+
+@router.delete("/{project_id}/members/{user_id}", status_code=204)
+def remove_member(
+    project_id: int,
+    user_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    project = _get_project(db, user, project_id, Role.owner)
+    member = db.scalar(
+        select(ProjectMember).where(
+            ProjectMember.project_id == project.id, ProjectMember.user_id == user_id
+        )
+    )
+    if member is not None:
+        db.delete(member)
+        db.commit()
 
 
 @router.get("/{project_id}/papers", response_model=list[PaperListItem])
@@ -171,7 +253,7 @@ def add_project_paper(
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    project = _get_project(db, user, project_id)
+    project = _get_project(db, user, project_id, Role.editor)
     paper = db.get(Paper, paper_id)
     if paper is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Paper not found")
@@ -193,7 +275,7 @@ def remove_project_paper(
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    project = _get_project(db, user, project_id)
+    project = _get_project(db, user, project_id, Role.editor)
     link = db.scalar(
         select(ProjectPaper).where(
             ProjectPaper.project_id == project.id, ProjectPaper.paper_id == paper_id
@@ -293,7 +375,7 @@ def post_suggestions(
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    project = _get_project(db, user, project_id)
+    project = _get_project(db, user, project_id, Role.editor)
     return _insert_suggestions(db, project, incoming)
 
 
@@ -305,7 +387,7 @@ def set_suggestion_status(
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    project = _get_project(db, user, project_id)
+    project = _get_project(db, user, project_id, Role.editor)
     suggestion = db.get(ProjectSuggestion, suggestion_id)
     if suggestion is None or suggestion.project_id != project.id:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Suggestion not found")
@@ -358,7 +440,7 @@ def refresh_project(
 ):
     """Run built-in discovery (arXiv keyword search) and file new results into
     the project inbox. A no-op when the admin has disabled discovery."""
-    project = _get_project(db, user, project_id)
+    project = _get_project(db, user, project_id, Role.editor)
     if not discovery_enabled(db):
         return SuggestionBatchResult(added=0, duplicates=0)
     keywords = _keywords(project)
@@ -400,7 +482,7 @@ def add_feed(
 ):
     """Subscribe the project inbox to an RSS/Atom feed — journal alert
     feeds, conference pages, lab blogs. New entries arrive on refresh."""
-    project = _get_project(db, user, project_id)
+    project = _get_project(db, user, project_id, Role.editor)
     feed_title, entries = discovery.fetch_feed(req.url)
     feed = ProjectFeed(project_id=project.id, url=req.url, title=feed_title)
     db.add(feed)
@@ -418,7 +500,7 @@ def remove_feed(
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    project = _get_project(db, user, project_id)
+    project = _get_project(db, user, project_id, Role.editor)
     feed = db.get(ProjectFeed, feed_id)
     if feed is None or feed.project_id != project.id:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Feed not found")
@@ -452,7 +534,7 @@ def refresh_project_citations(
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    project = _get_project(db, user, project_id)
+    project = _get_project(db, user, project_id, Role.editor)
     return refresh_papers(
         db, _project_papers(db, project), grobid_url=get_setting(db, "grobid_url")
     )
