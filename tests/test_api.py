@@ -173,3 +173,14 @@ def test_bibtex_export(client: TestClient, admin_token: str, library_dir: Path):
 def test_auth_required(client: TestClient):
     assert client.get("/api/libraries").status_code == 401
     assert client.get("/api/me", headers=auth("bogus")).status_code == 401
+
+
+def test_unknown_api_path_is_404_json_not_the_spa(client: TestClient, admin_token: str):
+    """An unmatched /api/* path must not fall through to index.html: a 200
+    HTML response hides typos from clients and lets 'can this token reach
+    endpoint X?' tests pass without ever calling X."""
+    resp = client.get("/api/does-not-exist", headers=auth(admin_token))
+    assert resp.status_code == 404
+    assert resp.headers["content-type"].startswith("application/json")
+    # Real pages still resolve to the SPA when it is built.
+    assert client.get("/libraries/1").status_code in (200, 404)
