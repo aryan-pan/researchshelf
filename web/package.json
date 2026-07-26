@@ -9,6 +9,7 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "@codemirror/lang-markdown": "^6.5.1",
     "@codemirror/legacy-modes": "^6.5.3",
     "codemirror": "^6.0.2",
     "pdfjs-dist": "^4.10.38",

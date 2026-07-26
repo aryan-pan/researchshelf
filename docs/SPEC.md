@@ -38,7 +38,8 @@ Zotero-adjacent, but built around four things Zotero can't do well:
   Zotero connector's local HTTP protocol so the official browser extension
   can save into ResearchShelf. Word-processor cite-while-you-write: punt;
   serve BibTeX/CSL-JSON/RIS and let pandoc/Word+Zotero handle those
-  documents. LaTeX writing, however, is native — see Manuscripts.
+  documents. Writing itself, however, is native — LaTeX or rich text, both
+  citing straight from the shelf; see Manuscripts.
 
 ## Multi-user model
 
@@ -154,6 +155,14 @@ private-until-shared toggle.
 
 ## Manuscripts — writing with your shelf
 
+Manuscripts come in two modes, chosen when the draft is created: **rich
+text** (Markdown, the default) and **LaTeX**. The mode lives in its own
+table (`manuscript_formats`, keyed by manuscript id) because the schema is
+additive-only — no row means LaTeX, so every manuscript written before
+rich text existed keeps its exact behaviour.
+
+### LaTeX mode
+
 An Overleaf-style LaTeX editor (CodeMirror + stex highlighting) with
 compile-on-demand and a PDF preview pane. Compilation is a background job
 in a scratch directory holding exactly two files: `main.tex` and a
@@ -168,16 +177,47 @@ LaTeX errors are a normal outcome delivered in the job report's log tail,
 not a job failure, and missing packages/files are parsed out of the log
 into `missing_files` so the UI can name them with install guidance.
 
+### Rich-text mode
+
+The same editor surface without the TeX: a Markdown document with a
+formatting toolbar (heading, bold, italic, bullet and numbered lists,
+quote, link) and a live preview beside it. The cite picker inserts
+`[@citekey]`, rendered in the preview as the author-year label the export
+will use (`GET /api/manuscripts/citations`), and the reference list is
+generated at export time — the citekeys are `bibtex._citekey`'s, shared
+with LaTeX mode and with library BibTeX export.
+
+Export runs as a background job in two directions from one parsed
+document:
+
+- **PDF** — the Markdown is converted to a complete LaTeX document
+  (`POST /api/manuscripts/{id}/compile`, same endpoint as LaTeX mode) and
+  run through the existing compile path, so PDF export needs no dependency
+  the LaTeX editor did not already need. `GET /api/manuscripts/{id}/latex`
+  exposes the generated `.tex` for anyone moving a draft into a journal
+  template.
+- **Word** — `POST /api/manuscripts/{id}/docx` renders a `.docx` through
+  the optional `researchshelf[docx]` extra (python-docx), with in-text
+  citations resolved to author-year and a *References* heading appended;
+  `GET /api/manuscripts/{id}/docx` downloads it. Without the extra the
+  endpoint answers 422 with install guidance rather than failing a job.
+
+Word export needs no LaTeX engine, so rich-text writing stays fully usable
+on a server that has none — the editor only disables the PDF button and
+says why.
+
 **Project files**: each manuscript has an upload area
 (`GET/POST /api/manuscripts/{id}/files`, `DELETE .../files/{name}`) whose
 contents are copied into the compile scratch dir — figures, custom
 `.sty`/`.cls`, extra `.tex` includes. An uploaded `references.bib`
 replaces the generated bibliography; `main.tex` always comes from the
-editor. Package availability is the engine's: tectonic fetches any
-package on demand (the Overleaf-like experience), TeX Live serves what's
-installed. Compiled PDFs, logs, and project files are derived data under
-the data directory (`manuscripts/ms-{id}.pdf|.log`, `manuscripts/ms-{id}/`);
-table `manuscripts` holds the source. Roadmap: collaborative editing.
+editor. In rich-text mode the rail inserts `![alt](figure.png)`, and the
+same files are embedded into the `.docx`. Package availability is the
+engine's: tectonic fetches any package on demand (the Overleaf-like
+experience), TeX Live serves what's installed. Compiled PDFs, Word
+exports, logs, and project files are derived data under the data directory
+(`manuscripts/ms-{id}.pdf|.docx|.log`, `manuscripts/ms-{id}/`); table
+`manuscripts` holds the source. Roadmap: collaborative editing.
 
 ## Listening — text-to-speech narration
 
@@ -520,12 +560,16 @@ POST /api/projects/{id}/refresh              built-in arXiv + OpenAlex discovery
 
 GET/POST/DELETE /api/projects/{id}/feeds     RSS/Atom subscriptions → inbox
 
-GET/POST /api/manuscripts                    my LaTeX manuscripts
+GET/POST /api/manuscripts                    my manuscripts (mode: rich|latex)
 GET/PATCH/DELETE /api/manuscripts/{id}
-POST /api/manuscripts/{id}/compile           202 job; errors land in the log
+POST /api/manuscripts/{id}/compile           202 job → PDF; errors land in the log
 GET  /api/manuscripts/{id}/pdf               compiled PDF
 GET  /api/manuscripts/{id}/log               last compile log
+GET  /api/manuscripts/{id}/latex             the LaTeX a rich-text draft compiles to
+POST /api/manuscripts/{id}/docx              202 job → Word export (docx extra)
+GET  /api/manuscripts/{id}/docx              download the Word export
 GET  /api/manuscripts/citekeys               paper id → citekey map
+GET  /api/manuscripts/citations              citekey → author-year label
 GET  /api/manuscripts/bibliography.bib       the generated references.bib
 ```
 
@@ -573,8 +617,10 @@ projects with viewer/editor/owner roles spanning papers, the discovery
 inbox, and co-authored manuscripts, watch folders (background rescan on
 an interval so dropped-in PDFs appear without a manual scan), an OCR
 fallback (Tesseract, optional extra) for scanned PDFs feeding the FTS
-index, and research integrity signals (retraction watch,
-preprint→published detection, external OpenAlex cited-by counts).
+index, research integrity signals (retraction watch,
+preprint→published detection, external OpenAlex cited-by counts), and
+in-browser writing in both LaTeX and rich text (Markdown) with
+compile/preview, cite-from-shelf, and PDF/Word export.
 
 **Next — reading depth**
 Citation refresh as a background job for large libraries.

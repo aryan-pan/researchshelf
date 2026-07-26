@@ -145,6 +145,9 @@ class SavedSearchOut(SavedSearchIn):
 class ManuscriptCreate(BaseModel):
     name: str = Field(min_length=1, max_length=255)
     project_id: int | None = None
+    # Rich text (Markdown) or LaTeX; the mode lives in its own table, so
+    # manuscripts written before rich text existed stay LaTeX.
+    mode: Literal["rich", "latex"] = "latex"
 
 
 class ManuscriptPatch(BaseModel):
@@ -160,6 +163,8 @@ class ManuscriptOut(BaseModel):
     updated_at: datetime
     compiled_at: datetime | None
     has_pdf: bool = False
+    has_docx: bool = False
+    mode: Literal["rich", "latex"] = "latex"
 
     model_config = {"from_attributes": True}
 
@@ -167,6 +172,7 @@ class ManuscriptOut(BaseModel):
 class ManuscriptDetail(ManuscriptOut):
     content: str
     engine: str | None = None  # LaTeX engine available on the server, if any
+    docx_available: bool = False  # optional python-docx extra installed
 
 
 class ManuscriptFileOut(BaseModel):
