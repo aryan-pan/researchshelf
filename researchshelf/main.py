@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException, status
 from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import create_engine, event
@@ -81,6 +81,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
         @app.get("/{path:path}", include_in_schema=False)
         def spa(path: str) -> FileResponse:
+            # An unmatched /api/* path is a bad request, not a page: without
+            # this it would fall through to index.html and answer 200 HTML,
+            # which hides typos from API clients and makes "is this endpoint
+            # reachable?" tests silently pass.
+            if path.startswith("api/"):
+                raise HTTPException(status.HTTP_404_NOT_FOUND, "No such endpoint")
             file = STATIC_DIR / path
             if path and file.is_file() and file.resolve().is_relative_to(STATIC_DIR):
                 return FileResponse(file)
