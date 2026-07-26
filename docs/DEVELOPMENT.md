@@ -37,6 +37,7 @@ HTTP clients of that same API and run on other machines.
 | `publishers.py` | Elsevier/Springer/IEEE metadata by API key (resolver fallback) |
 | `discovery.py` | Project-inbox sources: arXiv search, OpenAlex search, RSS/Atom feed parsing |
 | `citations.py` | Reference fetching (Semantic Scholar → GROBID fallback), graph building (edges resolved at query time by DOI/arXiv match) |
+| `integrity.py` | Research integrity sweeps: retraction watch (Crossref `update-to`), preprint→published detection (Crossref title search), external cited-by counts (OpenAlex) |
 | `grobid.py` | GROBID `processReferences` + TEI parsing |
 | `dedupe.py` | Duplicate grouping (union-find over DOI/arXiv/normalized title) + merge (re-points all FKs) |
 | `bibtex.py` | BibTeX generation; `_citekey` is THE citekey algorithm (deterministic given iteration order) |
@@ -179,8 +180,7 @@ the agent, and cover it in `tests/test_mcp.py`.
 - Feature state and roadmap: the **Roadmap** section at the bottom of
   [SPEC.md](SPEC.md) is kept current (Done / Next / Then / Later).
   Notable open items: watch folders, OCR for scanned PDFs, manuscript
-  multi-file projects, shared projects, retraction watch,
-  preprint→published detection, embeddings/semantic search.
+  multi-file projects, shared projects, embeddings/semantic search.
 - Deliberate non-goals: Word cite-while-you-write (interoperate with
   Zotero instead), publisher-PDF scraping (legal OA + browser connector
   only), heavyweight realtime infra (polling over websockets at lab

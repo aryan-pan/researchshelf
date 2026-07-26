@@ -39,6 +39,11 @@ let audioJobTimer = null
 let audioPosTimer = 0
 let ocrJobTimer = null
 
+
+const publishedUpdate = ref(null)
+const publishedUpdateBusy = ref(false)
+const publishedUpdateError = ref('')
+
 const RATES = [1, 1.25, 1.5, 2]
 const audioSrc = computed(() =>
   audio.value ? `/api/papers/${props.id}/audio/file?token=${encodeURIComponent(token.value)}` : ''
@@ -63,7 +68,7 @@ const statuses = [
 
 onMounted(async () => {
   paper.value = await api(`/api/papers/${props.id}`)
-  const [lib, state, noteData, bib, files, paperTags, paperLinks, paperAudio] = await Promise.all([
+  const [lib, state, noteData, bib, files, paperTags, paperLinks, paperAudio, update] = await Promise.all([
     api(`/api/libraries/${paper.value.library_id}`),
     api(`/api/papers/${props.id}/reading-state`),
     api(`/api/papers/${props.id}/note`),
@@ -72,6 +77,7 @@ onMounted(async () => {
     api(`/api/papers/${props.id}/tags`),
     api(`/api/papers/${props.id}/links`),
     api(`/api/papers/${props.id}/audio`),
+    api(`/api/papers/${props.id}/published-update`),
   ])
   library.value = lib
   readingState.value = state || { status: 'unread', page: 0 }
@@ -82,6 +88,9 @@ onMounted(async () => {
   links.value = paperLinks
   audio.value = paperAudio
   if (paper.value.file_path) ocrStatus.value = await api(`/api/papers/${props.id}/ocr`)
+
+
+  publishedUpdate.value = update
   ;[collections.value, myCollections.value] = await Promise.all([
     api(`/api/libraries/${paper.value.library_id}/collections`),
     api(`/api/papers/${props.id}/collections`),
@@ -268,6 +277,30 @@ function saveAudioPosition() {
   }
 }
 
+async function acceptPublishedUpdate() {
+  publishedUpdateBusy.value = true
+  publishedUpdateError.value = ''
+  try {
+    paper.value = await api(`/api/papers/${props.id}/published-update/accept`, { method: 'POST' })
+    bibtex.value = await api(`/api/papers/${props.id}/export.bib`, { raw: true })
+    publishedUpdate.value = null
+  } catch (e) {
+    publishedUpdateError.value = e.message
+  } finally {
+    publishedUpdateBusy.value = false
+  }
+}
+
+async function dismissPublishedUpdate() {
+  publishedUpdateBusy.value = true
+  try {
+    await api(`/api/papers/${props.id}/published-update/dismiss`, { method: 'POST' })
+    publishedUpdate.value = null
+  } finally {
+    publishedUpdateBusy.value = false
+  }
+}
+
 async function setStatus(status) {
   readingState.value = await api(`/api/papers/${props.id}/reading-state`, {
     method: 'PUT',
@@ -346,6 +379,9 @@ async function saveEdit() {
       <p class="ids small">
         <a v-if="paper.doi" :href="`https://doi.org/${paper.doi}`" target="_blank" rel="noopener">doi:{{ paper.doi }}</a>
         <a v-if="paper.arxiv_id" :href="`https://arxiv.org/abs/${paper.arxiv_id}`" target="_blank" rel="noopener">arXiv:{{ paper.arxiv_id }}</a>
+        <span v-if="paper.cited_by_count !== null && paper.cited_by_count !== undefined" class="muted">
+          {{ paper.cited_by_count }} citation{{ paper.cited_by_count === 1 ? '' : 's' }} (OpenAlex)
+        </span>
       </p>
     </template>
 
@@ -367,6 +403,37 @@ async function saveEdit() {
         <button class="btn btn-primary">Save details</button>
       </div>
     </form>
+
+    <div v-if="paper.retracted" class="retraction-banner" role="alert">
+      <span class="retraction-icon">⚠</span>
+      <span>
+        <strong>Marked as retracted — verify before citing.</strong>
+        <template v-if="paper.retraction_source_url">
+          <a :href="paper.retraction_source_url" target="_blank" rel="noopener"> View retraction notice ↗</a>
+        </template>
+        <span class="muted small banner-line"> Source: Crossref retraction data{{
+          paper.retraction_checked_at ? ` · checked ${new Date(paper.retraction_checked_at + (paper.retraction_checked_at.endsWith('Z') ? '' : 'Z')).toLocaleDateString()}` : '' }}.</span>
+      </span>
+    </div>
+
+    <div v-if="publishedUpdate" class="published-update-banner">
+      <span>
+        <strong>A peer-reviewed version may now exist.</strong>
+        <span class="muted small banner-line">
+          Matched on Crossref: doi:{{ publishedUpdate.doi }}<template v-if="publishedUpdate.venue"> · {{ publishedUpdate.venue }}</template><template v-if="publishedUpdate.year"> · {{ publishedUpdate.year }}</template>.
+          Accepting fills in the DOI, venue, and year — nothing changes until you do.
+        </span>
+        <span v-if="publishedUpdateError" class="error-text small banner-line">{{ publishedUpdateError }}</span>
+      </span>
+      <div v-if="canEdit" class="published-update-actions">
+        <button class="btn btn-primary small-btn" :disabled="publishedUpdateBusy" @click="acceptPublishedUpdate">
+          Accept update
+        </button>
+        <button class="btn btn-ghost small-btn" :disabled="publishedUpdateBusy" @click="dismissPublishedUpdate">
+          Dismiss
+        </button>
+      </div>
+    </div>
 
     <div class="action-bar">
       <router-link v-if="paper.file_path" :to="`/papers/${id}/read`" class="btn btn-primary">
@@ -592,7 +659,36 @@ async function saveEdit() {
 .breadcrumb { margin-bottom: 14px; }
 .title { font-size: clamp(22px, 4.5vw, 30px); margin-bottom: 8px; text-wrap: balance; }
 .byline { margin-bottom: 4px; }
-.ids { display: flex; gap: 14px; margin-bottom: 6px; }
+.ids { display: flex; gap: 14px; margin-bottom: 6px; flex-wrap: wrap; }
+
+.retraction-banner {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 14px 16px;
+  margin: 14px 0;
+  background: var(--danger-soft);
+  color: var(--danger);
+  border-radius: var(--radius);
+  border: 1px solid var(--danger);
+}
+.retraction-banner a { color: inherit; text-decoration: underline; }
+.retraction-icon { font-size: 18px; line-height: 1.3; }
+.banner-line { display: block; margin-top: 2px; }
+
+.published-update-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 16px;
+  margin: 14px 0;
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  border-radius: var(--radius);
+}
+.published-update-actions { display: flex; gap: 8px; flex: none; }
 
 .action-bar {
   display: flex;

@@ -15,8 +15,8 @@ import httpx
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from . import grobid
-from .models import Paper, PaperReference, ReadingState
+from . import grobid, integrity
+from .models import Paper, PaperReference, ReadingState, RetractionStatus
 
 logger = logging.getLogger(__name__)
 
@@ -148,6 +148,8 @@ def build_graph(db: Session, papers: list[Paper], user_id: int) -> dict:
             )
         )
     )
+    retractions = integrity.retractions_for(db, paper_ids)
+    metrics = integrity.citation_metrics_for(db, paper_ids)
 
     edges = set()
     if paper_ids:
@@ -170,6 +172,9 @@ def build_graph(db: Session, papers: list[Paper], user_id: int) -> dict:
                 "year": p.year,
                 "reading_status": getattr(states.get(p.id), "value", "unread"),
                 "has_references": p.id in has_refs,
+                "retracted": retractions.get(p.id) is not None
+                and retractions[p.id].status == RetractionStatus.retracted,
+                "cited_by_count": metrics[p.id].cited_by_count if p.id in metrics else None,
             }
             for p in papers
         ],

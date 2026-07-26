@@ -271,6 +271,40 @@ UI renders the graph with a dependency-free SVG force layout: nodes colored
 by the viewer's reading status, sized by in-set citation count, arrows
 pointing at the cited paper.
 
+## Research integrity signals
+
+Three related checks, all on-demand (never on page load) from a library's
+**Integrity** panel, each a background job that sweeps the whole library
+and caches its result with a source and timestamp:
+
+- **Retraction watch** (`POST /api/libraries/{id}/retractions/check`).
+  Every paper with a DOI is checked against Crossref's `update-to`
+  relationships — the field that also carries the Retraction Watch
+  dataset, distributed through Crossref. A retracted paper gets an
+  unmissable badge everywhere it appears (library lists, the paper page,
+  citation graph nodes) with factual wording — "Marked as retracted —
+  verify before citing" — and a link to the retraction notice. Coverage is
+  only as good as Crossref's metadata: a clean result means "no retraction
+  found," not "confirmed never retracted," and very recent retractions can
+  lag before they're indexed. The paper is never hidden or deleted.
+- **Preprint → published detection**
+  (`POST /api/libraries/{id}/preprints/check`). DOI-less arXiv papers are
+  matched by title against Crossref's search API; a peer-reviewed type
+  (journal-article/proceedings-article/book-chapter) with strong title
+  overlap is offered on the paper page as an update to accept — filling in
+  DOI, venue, and year — or dismiss. Nothing is written without that
+  explicit action, and a dismissed suggestion isn't re-offered on the next
+  sweep.
+- **External cited-by counts**
+  (`POST /api/libraries/{id}/citation-metrics/refresh`). OpenAlex's
+  `cited_by_count` for papers with a DOI or arXiv id, cached and shown on
+  the paper page, in library lists, and as a citation-graph node signal.
+
+All three respect the `research_integrity_enabled` server setting (an
+admin kill switch, on by default) and the `contact_email` polite-pool
+convention already used for OpenAlex; a lookup failure is logged and
+counted in the job report, never raised into the request.
+
 ## Zotero import
 
 Two entry points, one importer:
@@ -314,6 +348,9 @@ across both entry points.
 | `manuscripts` | LaTeX sources: owner, optional project, content, compile timestamp |
 | `saved_searches` | per-user named library searches (query, status, tag, collection) |
 | `project_feeds` | RSS/Atom subscriptions feeding project inboxes |
+| `paper_retractions` | one row per checked paper: retracted/clear, source, source URL, checked_at |
+| `paper_published_updates` | detected peer-reviewed version of an arXiv paper: DOI/venue/year, status pending/accepted/dismissed |
+| `paper_citation_metrics` | cached OpenAlex cited-by count per paper, checked_at |
 
 Papers are deduplicated within a library by file sha256; DOI/arXiv id are the
 cross-version identity keys used by enrichment, suggestion dedup, and
@@ -527,19 +564,25 @@ first-run onboarding for non-technical admins, one search box over the
 whole shelf (papers, full text, notes, highlights, projects, drafts)
 alongside external search (arXiv + OpenAlex) with one-click
 add-to-library, shared projects with viewer/editor/owner roles spanning
-papers, the discovery inbox, and co-authored manuscripts, watch folders
-(background rescan on an interval so dropped-in PDFs appear without a
-manual scan), and an OCR fallback (Tesseract, optional extra) for
-scanned PDFs feeding the FTS index, per-paper or library-wide.
+Zotero auto-sync (a library follows a Zotero folder on an interval),
+project-bound manuscripts, a guided setup checklist and first-run
+onboarding for non-technical admins, one search box over the whole shelf
+(papers, full text, notes, highlights, projects, drafts) alongside
+external search (arXiv + OpenAlex) with one-click add-to-library, shared
+projects with viewer/editor/owner roles spanning papers, the discovery
+inbox, and co-authored manuscripts, watch folders (background rescan on
+an interval so dropped-in PDFs appear without a manual scan), an OCR
+fallback (Tesseract, optional extra) for scanned PDFs feeding the FTS
+index, and research integrity signals (retraction watch,
+preprint→published detection, external OpenAlex cited-by counts).
 
 **Next — reading depth**
 Citation refresh as a background job for large libraries.
 
 **Then — research intelligence**
-More discovery sources (OpenAlex author alerts, Crossref); external
-cited-by counts on graph nodes; retraction watch and preprint→published
-detection; optional embeddings for semantic search and RAG chat over the
-corpus with page-level citations.
+More discovery sources (OpenAlex author alerts, Crossref); optional
+embeddings for semantic search and RAG chat over the corpus with
+page-level citations.
 
 **Later — collaboration**
 Reading groups with shared annotation threads; per-collection BibTeX
