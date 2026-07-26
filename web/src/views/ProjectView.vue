@@ -14,6 +14,10 @@ const suggestions = ref([])
 const initialTab = useRoute().query.tab
 const tab = ref(['inbox', 'graph', 'write'].includes(initialTab) ? initialTab : 'papers')
 const manuscripts = ref([])
+const showNewManuscript = ref(false)
+const newManuscript = ref({ name: '', mode: 'rich' })
+const manuscriptBusy = ref(false)
+const manuscriptError = ref('')
 const router = useRouter()
 const graph = ref(null)
 const citationsBusy = ref(false)
@@ -80,14 +84,28 @@ async function load() {
   manuscripts.value = allManuscripts.filter((m) => m.project_id === Number(props.id))
 }
 
+function openNewManuscript() {
+  newManuscript.value = { name: `${project.value.name} draft`, mode: 'rich' }
+  manuscriptError.value = ''
+  showNewManuscript.value = true
+}
+
 async function createManuscript() {
-  const name = window.prompt('Manuscript name', `${project.value.name} draft`)
-  if (!name?.trim()) return
-  const created = await api('/api/manuscripts', {
-    method: 'POST',
-    body: { name: name.trim(), project_id: Number(props.id) },
-  })
-  router.push(`/manuscripts/${created.id}`)
+  const name = newManuscript.value.name?.trim()
+  if (!name) return
+  manuscriptBusy.value = true
+  manuscriptError.value = ''
+  try {
+    const created = await api('/api/manuscripts', {
+      method: 'POST',
+      body: { name, mode: newManuscript.value.mode, project_id: Number(props.id) },
+    })
+    router.push(`/manuscripts/${created.id}`)
+  } catch (e) {
+    manuscriptError.value = e.message
+  } finally {
+    manuscriptBusy.value = false
+  }
 }
 
 async function addFeed() {
@@ -335,16 +353,18 @@ async function removeMember(member) {
     <section v-else-if="tab === 'write'">
       <div class="toolbar-line">
         <p class="muted small">
-          LaTeX manuscripts for this project — the editor cites straight from
-          your libraries, and the bibliography is generated at compile time.
+          Drafts for this project — rich text or LaTeX. The editor cites
+          straight from your libraries, and the reference list is generated
+          for you on export.
         </p>
-        <button v-if="canEdit" class="btn btn-primary" @click="createManuscript">+ New manuscript</button>
+        <button v-if="canEdit" class="btn btn-primary" @click="openNewManuscript">+ New manuscript</button>
       </div>
       <ul v-if="manuscripts.length" class="ms-list">
         <li v-for="ms in manuscripts" :key="ms.id">
           <router-link :to="`/manuscripts/${ms.id}`" class="card ms-row">
             <span class="display">{{ ms.name }}</span>
             <span class="ms-side">
+              <span class="badge">{{ ms.mode === 'rich' ? 'Rich text' : 'LaTeX' }}</span>
               <span v-if="ms.has_pdf" class="badge read">PDF ✓</span>
               <span class="muted small">updated {{ new Date(ms.updated_at + 'Z').toLocaleDateString() }}</span>
             </span>
@@ -509,6 +529,36 @@ async function removeMember(member) {
       </ul>
       <p v-else class="muted small picker-empty">No matching papers in your libraries.</p>
     </Modal>
+    <Modal v-if="showNewManuscript" title="New manuscript" @close="showNewManuscript = false">
+      <form class="modal-form" @submit.prevent="createManuscript()">
+        <div>
+          <label for="pms-name">Name</label>
+          <input id="pms-name" v-model="newManuscript.name" required />
+        </div>
+        <fieldset class="mode-choice">
+          <legend>How do you want to write?</legend>
+          <label class="mode-option" :class="{ 'mode-active': newManuscript.mode === 'rich' }">
+            <input v-model="newManuscript.mode" type="radio" value="rich" />
+            <span>
+              <strong>Rich text</strong>
+              <span class="muted small">Prose with a formatting toolbar and live preview.
+                Export to PDF or Word.</span>
+            </span>
+          </label>
+          <label class="mode-option" :class="{ 'mode-active': newManuscript.mode === 'latex' }">
+            <input v-model="newManuscript.mode" type="radio" value="latex" />
+            <span>
+              <strong>LaTeX</strong>
+              <span class="muted small">Full typesetting control, compiled on the server —
+                for journals that want .tex.</span>
+            </span>
+          </label>
+        </fieldset>
+        <p v-if="manuscriptError" class="error-text">{{ manuscriptError }}</p>
+        <button class="btn btn-primary" :disabled="manuscriptBusy">Create manuscript</button>
+      </form>
+    </Modal>
+
   </div>
 </template>
 

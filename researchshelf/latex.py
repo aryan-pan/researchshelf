@@ -34,6 +34,10 @@ _MISSING_FILE_RE = re.compile(
     r"! LaTeX Error: File `([^']+)' not found|! I can't find file `([^']+)'"
 )
 
+# pdflatex/latexmk refuse characters their font encoding doesn't know;
+# tectonic (XeTeX-era Unicode) never hits this.
+_UNSUPPORTED_CHAR_RE = re.compile(r"Unicode character (.) \(U\+[0-9A-Fa-f]+\)")
+
 
 def files_dir(data_dir: Path, manuscript_id: int) -> Path:
     return data_dir / MANUSCRIPTS_DIR / f"ms-{manuscript_id}"
@@ -51,6 +55,12 @@ def missing_files(log: str) -> list[str]:
     return sorted(
         {a or b for a, b in _MISSING_FILE_RE.findall(log) if (a or b)}
     )
+
+
+def unsupported_characters(log: str) -> list[str]:
+    """Characters this engine can't typeset, named so the UI can point at
+    them instead of showing a raw TeX error."""
+    return sorted(set(_UNSUPPORTED_CHAR_RE.findall(log)))
 
 TEMPLATE = r"""\documentclass{article}
 \usepackage[utf8]{inputenc}
@@ -107,10 +117,16 @@ def build_bibliography(db: Session, owner: User) -> str:
     return library_to_bibtex(_accessible_papers(db, owner))
 
 
+def papers_with_citekeys(db: Session, owner: User) -> list[tuple[Paper, str]]:
+    """Every paper this owner can cite, paired with the citekey the generated
+    bibliography gives it. The single source of citekeys for both editors."""
+    used: set[str] = set()
+    return [(p, _citekey(p, used)) for p in _accessible_papers(db, owner)]
+
+
 def citekey_map(db: Session, owner: User) -> dict[int, str]:
     """paper id → the citekey it gets in this owner's bibliography."""
-    used: set[str] = set()
-    return {p.id: _citekey(p, used) for p in _accessible_papers(db, owner)}
+    return {p.id: key for p, key in papers_with_citekeys(db, owner)}
 
 
 def _run(cmd: list[str], cwd: str) -> subprocess.CompletedProcess:
@@ -119,9 +135,16 @@ def _run(cmd: list[str], cwd: str) -> subprocess.CompletedProcess:
     )
 
 
-def compile_manuscript(db: Session, manuscript: Manuscript, data_dir: Path) -> dict:
+def compile_manuscript(
+    db: Session,
+    manuscript: Manuscript,
+    data_dir: Path,
+    source: str | None = None,
+) -> dict:
     """Compile to PDF. Returns {ok, log} — LaTeX errors are a normal
-    outcome reported in the log, not a job failure."""
+    outcome reported in the log, not a job failure. ``source`` overrides the
+    stored document, which is how rich-text manuscripts compile: their
+    Markdown is converted to LaTeX and run through this same path."""
     engine = detect_engine()
     if engine is None:
         raise RuntimeError(
@@ -140,7 +163,9 @@ def compile_manuscript(db: Session, manuscript: Manuscript, data_dir: Path) -> d
             for file in project_dir.iterdir():
                 if file.is_file():
                     shutil.copyfile(file, Path(tmp) / file.name)
-        (Path(tmp) / "main.tex").write_text(manuscript.content, encoding="utf-8")
+        (Path(tmp) / "main.tex").write_text(
+            manuscript.content if source is None else source, encoding="utf-8"
+        )
         if not (project_dir / "references.bib").is_file():
             (Path(tmp) / "references.bib").write_text(
                 build_bibliography(db, owner), encoding="utf-8"
@@ -191,4 +216,5 @@ def compile_manuscript(db: Session, manuscript: Manuscript, data_dir: Path) -> d
         "engine": engine,
         "log_tail": log[-LOG_TAIL_CHARS:],
         "missing_files": missing_files(log),
+        "unsupported_characters": unsupported_characters(log),
     }

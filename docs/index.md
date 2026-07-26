@@ -11,9 +11,10 @@ What lives here:
 - **Reading**: an annotation-first PDF reader with Google-Docs-style group
   highlights, plus audiobook-style narration with click-to-listen-from-here
 - **Projects**: workspaces with a discovery inbox (arXiv, OpenAlex, RSS
-  feeds), a per-project citation graph, and LaTeX manuscripts
-- **Writing**: an Overleaf-style LaTeX editor that cites straight from
-  your shelf
+  feeds), a per-project citation graph, and manuscripts
+- **Writing**: rich text with a formatting toolbar, or an Overleaf-style
+  LaTeX editor — both citing straight from your shelf, exporting to PDF
+  and Word
 - **Agents**: an MCP server and a clean REST contract so Claude (or any
   LLM tool) can search your library and scout papers for your projects
 - **Zotero interop**: one-time import, automatic sync, and capture through
