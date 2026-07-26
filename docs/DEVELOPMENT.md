@@ -45,6 +45,7 @@ HTTP clients of that same API and run on other machines.
 | `annotated_pdf.py` | Embeds shared highlights as standard PDF annotations (pypdf; top-left fractions → bottom-up points) |
 | `tts.py` | Narration: text cleanup, sentence chunking, providers (kokoro/openai/elevenlabs), transcript sidecar |
 | `latex.py` | Manuscript compile: engine detection (tectonic/latexmk/pdflatex), generated `references.bib`, scratch-dir compile |
+| `richtext.py` | Rich-text (Markdown) manuscripts: mode table helpers, Markdown parse, Markdown→LaTeX, .docx render (optional `python-docx`) |
 | `zotero.py` | Zotero data-dir import (sqlite snapshot, storage/, notes, collections, tags) |
 | `connector.py` | Zotero browser-connector relay CLI (port 23119 protocol → REST API) |
 | `mcp_server.py` | MCP server CLI (FastMCP tools → REST API) |

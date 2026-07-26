@@ -77,7 +77,7 @@ async function createManuscript() {
   try {
     const created = await api('/api/manuscripts', {
       method: 'POST',
-      body: { name: form.value.name },
+      body: { name: form.value.name, mode: form.value.mode || 'rich' },
     })
     showNewManuscript.value = false
     window.location.assign(`/manuscripts/${created.id}`)
@@ -206,7 +206,7 @@ async function createProject() {
     <section>
       <div class="section-head">
         <h2 class="section-title">Manuscripts</h2>
-        <button class="btn" @click="form = {}; formError = ''; showNewManuscript = true">+ New manuscript</button>
+        <button class="btn" @click="form = { mode: 'rich' }; formError = ''; showNewManuscript = true">+ New manuscript</button>
       </div>
       <div v-if="manuscripts.length" class="grid">
         <router-link
@@ -218,13 +218,14 @@ async function createProject() {
             <span v-if="ms.has_pdf" class="badge read">PDF ✓</span>
           </div>
           <span v-if="ms.project_id && projectName[ms.project_id]" class="badge project-badge">◧ {{ projectName[ms.project_id] }}</span>
-          <span class="muted small">LaTeX · updated {{ new Date(ms.updated_at + 'Z').toLocaleDateString() }}</span>
+          <span class="muted small">{{ ms.mode === 'rich' ? 'Rich text' : 'LaTeX' }} · updated {{ new Date(ms.updated_at + 'Z').toLocaleDateString() }}</span>
         </router-link>
       </div>
       <div v-else class="empty card">
         <span class="glyph">✍️</span>
-        Write LaTeX in the browser with compile-and-preview — and cite
-        straight from your libraries, no .bib wrangling.
+        Write in the browser — rich text for everyday drafting, LaTeX when a
+        journal demands it — and cite straight from your libraries. Export a
+        PDF or a Word file when you're ready.
       </div>
     </section>
 
@@ -274,11 +275,30 @@ async function createProject() {
     </Modal>
 
     <Modal v-if="showNewManuscript" title="New manuscript" @close="showNewManuscript = false">
-      <form class="modal-form" @submit.prevent="createManuscript">
+      <form class="modal-form" @submit.prevent="createManuscript()">
         <div>
           <label for="ms-name">Name</label>
           <input id="ms-name" v-model="form.name" required placeholder="Efficient Attention Survey" />
         </div>
+        <fieldset class="mode-choice">
+          <legend>How do you want to write?</legend>
+          <label class="mode-option" :class="{ 'mode-active': (form.mode || 'rich') === 'rich' }">
+            <input v-model="form.mode" type="radio" value="rich" />
+            <span>
+              <strong>Rich text</strong>
+              <span class="muted small">Prose with a formatting toolbar and live preview.
+                Export to PDF or Word.</span>
+            </span>
+          </label>
+          <label class="mode-option" :class="{ 'mode-active': form.mode === 'latex' }">
+            <input v-model="form.mode" type="radio" value="latex" />
+            <span>
+              <strong>LaTeX</strong>
+              <span class="muted small">Full typesetting control, compiled on the server —
+                for journals that want .tex.</span>
+            </span>
+          </label>
+        </fieldset>
         <p v-if="formError" class="error-text">{{ formError }}</p>
         <button class="btn btn-primary" :disabled="busy">Create manuscript</button>
       </form>

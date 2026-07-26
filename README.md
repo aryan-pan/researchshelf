@@ -91,12 +91,17 @@ primitive — not an add-on.
   library exports in **BibTeX, CSL-JSON, and RIS** — pandoc/citeproc,
   Zotero, and EndNote all import them
 
-**Writing — LaTeX in the browser**
-- **Manuscripts**: an Overleaf-style editor with syntax highlighting,
-  compile-on-demand (Ctrl/⌘-Enter), and a live PDF preview beside the text
+**Writing — in the browser, no LaTeX required**
+- **Rich-text manuscripts**: write prose with a formatting toolbar and a
+  live preview, then export a **PDF or a Word (.docx) file** — the
+  reference list is built from the papers you cited
+- **LaTeX manuscripts**: an Overleaf-style editor with syntax
+  highlighting, compile-on-demand (Ctrl/⌘-Enter), and a live PDF preview
+  beside the text
 - **Cite from your shelf**: the ❝ button searches your libraries and
-  inserts `\cite{citekey}`; `references.bib` is generated from your
-  libraries at compile time, so citations just resolve — no .bib wrangling
+  inserts the citation (`[@citekey]` or `\cite{citekey}`); the
+  bibliography is generated from your libraries at export time, so
+  citations just resolve — no .bib wrangling
 - **Project files & packages, Overleaf-style**: upload figures, custom
   `.sty`/`.cls`, extra `.tex` includes, or your own `references.bib` (it
   replaces the generated one); with tectonic as the engine, any LaTeX
@@ -131,8 +136,8 @@ primitive — not an add-on.
 </p>
 
 **Full documentation:** [docs/](docs/index.md) — getting started, Zotero
-sync and capture, connecting agents, narration, LaTeX writing, and
-administration.
+sync and capture, connecting agents, narration, writing (rich text and
+LaTeX), and administration.
 
 See [docs/SPEC.md](docs/SPEC.md) for the architecture, multi-user model,
 agent contract, and roadmap (Zotero-connector capture, GROBID, citation
