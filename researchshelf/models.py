@@ -543,3 +543,21 @@ class PaperCitationMetric(Base):
     cited_by_count: Mapped[int] = mapped_column(Integer, default=0)
     source: Mapped[str] = mapped_column(String(32), default="openalex")
     checked_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class ManuscriptFormat(Base):
+    """Which editor a manuscript uses: ``rich`` (Markdown) or ``latex``.
+
+    Manuscripts predate this table and the schema is additive-only, so the
+    mode lives here rather than on ``manuscripts``. A missing row means
+    ``latex`` — every manuscript written before rich text keeps behaving
+    exactly as it did.
+    """
+
+    __tablename__ = "manuscript_formats"
+    __table_args__ = (UniqueConstraint("manuscript_id"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    manuscript_id: Mapped[int] = mapped_column(ForeignKey("manuscripts.id"), index=True)
+    mode: Mapped[str] = mapped_column(String(16), default="latex")
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)

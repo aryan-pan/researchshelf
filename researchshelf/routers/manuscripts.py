@@ -26,6 +26,21 @@ from ..latex import (
     safe_project_filename,
 )
 from ..models import ROLE_ORDER, Manuscript, Project, ProjectMember, Role, User
+from ..richtext import (
+    DOCX_MISSING,
+    MODE_RICH,
+    RICH_TEMPLATE,
+    citation_labels,
+    clear_mode,
+    docx_available,
+    docx_path,
+    get_mode,
+    markdown_to_latex,
+    mode_map,
+    reference_entries,
+    render_docx,
+    set_mode,
+)
 from ..schemas import (
     JobOut,
     ManuscriptCreate,
@@ -60,10 +75,11 @@ def _get_manuscript(
     raise HTTPException(status.HTTP_404_NOT_FOUND, "Manuscript not found")
 
 
-def _out(manuscript: Manuscript, settings: Settings) -> ManuscriptOut:
-    pdf = settings.data_dir / MANUSCRIPTS_DIR / f"ms-{manuscript.id}.pdf"
+def _out(manuscript: Manuscript, settings: Settings, mode: str) -> ManuscriptOut:
     out = ManuscriptOut.model_validate(manuscript)
-    out.has_pdf = pdf.is_file()
+    out.has_pdf = (settings.data_dir / MANUSCRIPTS_DIR / f"ms-{manuscript.id}.pdf").is_file()
+    out.has_docx = docx_path(settings.data_dir, manuscript).is_file()
+    out.mode = mode
     return out
 
 
@@ -84,7 +100,8 @@ def list_manuscripts(
         )
         .order_by(Manuscript.updated_at.desc())
     ).all()
-    return [_out(m, settings) for m in manuscripts]
+    modes = mode_map(db, [m.id for m in manuscripts])
+    return [_out(m, settings, modes[m.id]) for m in manuscripts]
 
 
 @router.post("", response_model=ManuscriptDetail, status_code=201)
@@ -96,17 +113,23 @@ def create_manuscript(
 ):
     if req.project_id is not None:
         get_project_with_role(db, user, req.project_id, Role.editor)
+    name = req.name.strip()
+    rich = req.mode == MODE_RICH
     manuscript = Manuscript(
         owner_id=user.id,
         project_id=req.project_id,
-        name=req.name.strip(),
-        content=TEMPLATE % req.name.strip().replace("\\", ""),
+        name=name,
+        content=RICH_TEMPLATE if rich else TEMPLATE % name.replace("\\", ""),
     )
     db.add(manuscript)
     db.commit()
     db.refresh(manuscript)
+    set_mode(db, manuscript.id, req.mode)
+    db.commit()
     detail = ManuscriptDetail.model_validate(manuscript)
+    detail.mode = req.mode
     detail.engine = detect_engine()
+    detail.docx_available = docx_available()
     return detail
 
 
@@ -118,6 +141,16 @@ def my_citekeys(
     """paper id → citekey, exactly as the compile-time bibliography will
     name them. Backs the editor's cite picker."""
     return citekey_map(db, user)
+
+
+@router.get("/citations", response_model=dict[str, str])
+def my_citation_labels(
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """citekey → in-text label ("Vaswani et al., 2017"). Rich-text manuscripts
+    show these where LaTeX shows \\cite keys."""
+    return citation_labels(db, user)
 
 
 @router.get("/bibliography.bib", response_class=PlainTextResponse)
@@ -143,7 +176,10 @@ def get_manuscript(
     detail.has_pdf = (
         settings.data_dir / MANUSCRIPTS_DIR / f"ms-{manuscript.id}.pdf"
     ).is_file()
+    detail.has_docx = docx_path(settings.data_dir, manuscript).is_file()
+    detail.mode = get_mode(db, manuscript.id)
     detail.engine = detect_engine()
+    detail.docx_available = docx_available()
     return detail
 
 
@@ -161,7 +197,7 @@ def update_manuscript(
         setattr(manuscript, field, value)
     db.commit()
     db.refresh(manuscript)
-    return _out(manuscript, settings)
+    return _out(manuscript, settings, get_mode(db, manuscript.id))
 
 
 @router.delete("/{manuscript_id}", status_code=204)
@@ -175,7 +211,9 @@ def delete_manuscript(
     base = settings.data_dir / MANUSCRIPTS_DIR / f"ms-{manuscript.id}"
     base.with_suffix(".pdf").unlink(missing_ok=True)
     base.with_suffix(".log").unlink(missing_ok=True)
+    base.with_suffix(".docx").unlink(missing_ok=True)
     shutil.rmtree(files_dir(settings.data_dir, manuscript.id), ignore_errors=True)
+    clear_mode(db, manuscript.id)
     db.delete(manuscript)
     db.commit()
 
@@ -278,22 +316,100 @@ def compile_endpoint(
     settings: Settings = Depends(get_settings_dep),
 ):
     """Compile as a background job; poll GET /api/jobs/{id}. LaTeX errors
-    land in the report's log_tail, not as a job failure."""
+    land in the report's log_tail, not as a job failure. Rich-text
+    manuscripts are converted to LaTeX first and take the same path."""
     manuscript = _get_manuscript(db, user, manuscript_id, Role.editor)
     if detect_engine() is None:
         raise HTTPException(
             422,
-            "No LaTeX engine on the server. Install tectonic (a single "
-            "binary — tectonic-typesetting.github.io) or TeX Live, then "
-            "restart ResearchShelf.",
+            "No LaTeX engine on the server, so PDF export is unavailable. "
+            "Install tectonic (a single binary — tectonic-typesetting."
+            "github.io) or TeX Live, then restart ResearchShelf.",
         )
     data_dir = settings.data_dir
+    rich = get_mode(db, manuscript.id) == MODE_RICH
 
     def work(job_db: Session) -> dict:
         job_manuscript = job_db.get(Manuscript, manuscript.id)
-        return compile_manuscript(job_db, job_manuscript, data_dir)
+        source = (
+            markdown_to_latex(job_manuscript.content, job_manuscript.name)
+            if rich
+            else None
+        )
+        return compile_manuscript(job_db, job_manuscript, data_dir, source=source)
 
     return request.app.state.jobs.start("latex", 0, work, user_id=user.id)
+
+
+@router.get("/{manuscript_id}/latex", response_class=PlainTextResponse)
+def get_latex(
+    manuscript_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """The LaTeX a rich-text manuscript compiles to — an escape hatch for
+    anyone who wants to take the draft to a journal template."""
+    manuscript = _get_manuscript(db, user, manuscript_id)
+    if get_mode(db, manuscript.id) != MODE_RICH:
+        return PlainTextResponse(manuscript.content, media_type="application/x-tex")
+    return PlainTextResponse(
+        markdown_to_latex(manuscript.content, manuscript.name),
+        media_type="application/x-tex",
+    )
+
+
+@router.post("/{manuscript_id}/docx", response_model=JobOut, status_code=202)
+def export_docx(
+    manuscript_id: int,
+    request: Request,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+    settings: Settings = Depends(get_settings_dep),
+):
+    """Export to Word as a background job; poll GET /api/jobs/{id}, then
+    download GET /api/manuscripts/{id}/docx."""
+    manuscript = _get_manuscript(db, user, manuscript_id)
+    if not docx_available():
+        raise HTTPException(422, DOCX_MISSING)
+    data_dir = settings.data_dir
+    labels = citation_labels(db, user)
+    references = reference_entries(db, user)
+    assets = files_dir(data_dir, manuscript.id)
+    rich = get_mode(db, manuscript.id) == MODE_RICH
+
+    def work(job_db: Session) -> dict:
+        job_manuscript = job_db.get(Manuscript, manuscript.id)
+        data = render_docx(
+            job_manuscript.content,
+            job_manuscript.name,
+            labels,
+            references,
+            assets_dir=assets if assets.is_dir() else None,
+        )
+        target = docx_path(data_dir, job_manuscript)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(data)
+        return {"ok": True, "bytes": len(data), "mode": "rich" if rich else "latex"}
+
+    return request.app.state.jobs.start("docx", 0, work, user_id=user.id)
+
+
+@router.get("/{manuscript_id}/docx")
+def download_docx(
+    manuscript_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+    settings: Settings = Depends(get_settings_dep),
+):
+    manuscript = _get_manuscript(db, user, manuscript_id)
+    target = docx_path(settings.data_dir, manuscript)
+    if not target.is_file():
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Not exported yet")
+    return FileResponse(
+        target,
+        media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        filename=f"{manuscript.name}.docx",
+    )
 
 
 @router.get("/{manuscript_id}/pdf")

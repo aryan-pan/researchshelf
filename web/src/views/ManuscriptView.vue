@@ -5,7 +5,9 @@ import { EditorState } from '@codemirror/state'
 import { StreamLanguage } from '@codemirror/language'
 import { keymap } from '@codemirror/view'
 import { stex } from '@codemirror/legacy-modes/mode/stex'
+import { markdown } from '@codemirror/lang-markdown'
 import { api } from '../api.js'
+import { renderMarkdown, wordCount } from '../markdown.js'
 import Modal from '../components/Modal.vue'
 
 const props = defineProps({ id: String })
@@ -13,9 +15,11 @@ const props = defineProps({ id: String })
 const manuscript = ref(null)
 const saveState = ref('')
 const compiling = ref(false)
+const exporting = ref(false)
 const compileError = ref('')
+const exportNote = ref('')
 const log = ref('')
-const showLog = ref(false)
+const pane = ref('pdf')
 const pdfUrl = ref('')
 const showCite = ref(false)
 const citeQuery = ref('')
@@ -23,8 +27,10 @@ const citeLibrary = ref('')
 const libraries = ref([])
 const citeResults = ref([])
 const citekeys = ref({})
+const citationLabels = ref({})
 const editorHost = ref(null)
 const view = shallowRef(null)
+const draft = ref('')
 const showFiles = ref(window.innerWidth > 1000)
 const projectFiles = ref([])
 const fileInput = ref(null)
@@ -34,12 +40,18 @@ const fileError = ref('')
 let saveTimer = null
 let savedContent = ''
 let jobTimer = null
+let docxTimer = null
 
+const rich = computed(() => manuscript.value?.mode === 'rich')
 const engineMissing = computed(() => manuscript.value && !manuscript.value.engine)
+const previewHtml = computed(() => renderMarkdown(draft.value, citationLabels.value))
+const words = computed(() => wordCount(draft.value))
 
 onMounted(async () => {
   manuscript.value = await api(`/api/manuscripts/${props.id}`)
   savedContent = manuscript.value.content
+  draft.value = manuscript.value.content
+  pane.value = manuscript.value.mode === 'rich' ? 'preview' : 'pdf'
   await nextTick() // the v-if template (and the editor host) render now
   view.value = new EditorView({
     parent: editorHost.value,
@@ -47,22 +59,28 @@ onMounted(async () => {
       doc: manuscript.value.content,
       extensions: [
         basicSetup,
-        StreamLanguage.define(stex),
+        rich.value ? markdown() : StreamLanguage.define(stex),
         keymap.of([{ key: 'Mod-Enter', run: () => (compile(), true) }]),
         EditorView.lineWrapping,
         EditorView.updateListener.of((update) => {
           if (update.docChanged) onEdit()
         }),
         EditorView.theme({
-          '&': { height: '100%', fontSize: '13.5px' },
-          '.cm-scroller': { fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace' },
+          '&': { height: '100%', fontSize: rich.value ? '15px' : '13.5px' },
+          '.cm-scroller': {
+            fontFamily: rich.value
+              ? 'inherit'
+              : 'ui-monospace, SFMono-Regular, Menlo, monospace',
+            lineHeight: rich.value ? '1.65' : '1.5',
+          },
         }),
       ],
     }),
   })
-  if (manuscript.value.has_pdf) await loadPdf()
+  if (manuscript.value.has_pdf && !rich.value) await loadPdf()
   projectFiles.value = await api(`/api/manuscripts/${props.id}/files`)
   citekeys.value = await api('/api/manuscripts/citekeys')
+  citationLabels.value = await api('/api/manuscripts/citations')
   libraries.value = await api('/api/libraries')
   if (libraries.value.length) citeLibrary.value = libraries.value[0].id
 })
@@ -70,6 +88,7 @@ onMounted(async () => {
 onBeforeUnmount(() => {
   clearTimeout(saveTimer)
   clearInterval(jobTimer)
+  clearInterval(docxTimer)
   if (content() !== savedContent) save()
   if (pdfUrl.value) URL.revokeObjectURL(pdfUrl.value)
   view.value?.destroy()
@@ -80,6 +99,7 @@ function content() {
 }
 
 function onEdit() {
+  draft.value = content()
   saveState.value = 'unsaved'
   clearTimeout(saveTimer)
   saveTimer = setTimeout(save, 900)
@@ -100,7 +120,7 @@ async function save() {
 }
 
 async function compile() {
-  if (compiling.value) return
+  if (compiling.value || engineMissing.value) return
   compiling.value = true
   compileError.value = ''
   await save()
@@ -117,24 +137,76 @@ async function compile() {
       }
       log.value = current.report.log_tail
       if (current.report.ok) {
-        showLog.value = false
+        pane.value = 'pdf'
         await loadPdf()
+      } else if (current.report.unsupported_characters?.length) {
+        compileError.value =
+          `The PDF engine on this server can't typeset ` +
+          `${current.report.unsupported_characters.join(' ')} — remove ` +
+          'those characters, or ask the admin to install tectonic, which ' +
+          'handles any Unicode.'
+        pane.value = 'log'
       } else if (current.report.missing_files?.length) {
         compileError.value =
           `Missing on the server: ${current.report.missing_files.join(', ')}. ` +
           'Upload missing files with the Files button; for LaTeX packages, ' +
           'install them on the server (tlmgr install <name>) or use tectonic, ' +
           'which fetches packages automatically.'
-        showLog.value = true
+        pane.value = 'log'
       } else {
-        compileError.value = 'Compile failed — see the log.'
-        showLog.value = true
+        compileError.value = rich.value
+          ? 'PDF export failed — see the log for the typesetting error.'
+          : 'Compile failed — see the log.'
+        pane.value = 'log'
       }
     }, 1200)
   } catch (e) {
     compileError.value = e.message
     compiling.value = false
   }
+}
+
+async function exportDocx() {
+  if (exporting.value) return
+  exporting.value = true
+  compileError.value = ''
+  exportNote.value = ''
+  await save()
+  try {
+    const job = await api(`/api/manuscripts/${props.id}/docx`, { method: 'POST' })
+    docxTimer = setInterval(async () => {
+      const current = await api(`/api/jobs/${job.id}`).catch(() => null)
+      if (!current || current.status === 'running') return
+      clearInterval(docxTimer)
+      exporting.value = false
+      if (current.status === 'failed') {
+        compileError.value = current.error
+        return
+      }
+      manuscript.value.has_docx = true
+      exportNote.value = 'Word document ready — downloading…'
+      await downloadDocx()
+      setTimeout(() => { exportNote.value = '' }, 4000)
+    }, 1200)
+  } catch (e) {
+    compileError.value = e.message
+    exporting.value = false
+  }
+}
+
+async function downloadDocx() {
+  const resp = await fetch(`/api/manuscripts/${props.id}/docx`, {
+    headers: { Authorization: `Bearer ${localStorage.getItem('rs_token')}` },
+  })
+  if (!resp.ok) return
+  const url = URL.createObjectURL(await resp.blob())
+  const link = document.createElement('a')
+  link.href = url
+  link.download = `${manuscript.value.name}.docx`
+  document.body.appendChild(link)
+  link.click()
+  link.remove()
+  URL.revokeObjectURL(url)
 }
 
 async function loadPdf() {
@@ -160,14 +232,8 @@ function openCite() {
 function insertCite(paper) {
   const key = citekeys.value[paper.id]
   if (!key) return
-  const insert = `\\cite{${key}}`
-  const range = view.value.state.selection.main
-  view.value.dispatch({
-    changes: { from: range.from, to: range.to, insert },
-    selection: { anchor: range.from + insert.length },
-  })
+  insertAtCursor(rich.value ? `[@${key}]` : `\\cite{${key}}`)
   showCite.value = false
-  view.value.focus()
 }
 
 function insertAtCursor(text) {
@@ -177,12 +243,57 @@ function insertAtCursor(text) {
     selection: { anchor: range.from + text.length },
   })
   view.value.focus()
+  onEdit()
+}
+
+function wrapSelection(before, after = before, placeholder = 'text') {
+  const state = view.value.state
+  const range = state.selection.main
+  const selected = state.sliceDoc(range.from, range.to) || placeholder
+  const insert = `${before}${selected}${after}`
+  view.value.dispatch({
+    changes: { from: range.from, to: range.to, insert },
+    selection: {
+      anchor: range.from + before.length,
+      head: range.from + before.length + selected.length,
+    },
+  })
+  view.value.focus()
+  onEdit()
+}
+
+function prefixLines(prefix) {
+  const state = view.value.state
+  const range = state.selection.main
+  const first = state.doc.lineAt(range.from)
+  const last = state.doc.lineAt(range.to)
+  const changes = []
+  let index = 1
+  for (let number = first.number; number <= last.number; number += 1) {
+    const line = state.doc.line(number)
+    const text = typeof prefix === 'function' ? prefix(index++) : prefix
+    changes.push({ from: line.from, insert: text })
+  }
+  view.value.dispatch({ changes })
+  view.value.focus()
+  onEdit()
+}
+
+function insertLink() {
+  const url = window.prompt('Link address', 'https://')
+  if (!url?.trim()) return
+  wrapSelection('[', `](${url.trim()})`, 'link text')
 }
 
 function insertForFile(file) {
   const stem = file.name.replace(/\.[^.]+$/, '')
   const ext = file.name.split('.').pop().toLowerCase()
-  if (['png', 'jpg', 'jpeg', 'pdf', 'eps'].includes(ext)) {
+  const isImage = ['png', 'jpg', 'jpeg', 'pdf', 'eps'].includes(ext)
+  if (rich.value) {
+    if (isImage) insertAtCursor(`![${stem}](${file.name})`)
+    return
+  }
+  if (isImage) {
     insertAtCursor(`\\includegraphics[width=\\linewidth]{${file.name}}`)
   } else if (ext === 'tex') {
     insertAtCursor(`\\input{${stem}}`)
@@ -255,39 +366,79 @@ async function rename() {
       <button class="btn btn-ghost btn-icon" aria-label="Back"
         @click="$router.push(manuscript.project_id ? `/projects/${manuscript.project_id}?tab=write` : '/')">←</button>
       <button class="ms-title display" title="Rename" @click="rename">{{ manuscript.name }}</button>
+      <span class="badge">{{ rich ? 'Rich text' : 'LaTeX' }}</span>
       <span class="muted small save-state" aria-live="polite">
         {{ saveState === 'saved' ? 'Saved' : saveState === 'unsaved' ? 'Saving…' : saveState === 'error' ? 'Save failed' : '' }}
       </span>
       <div class="ms-actions">
+        <span v-if="rich" class="muted small word-count">{{ words }} words</span>
         <button class="btn" @click="openCite">❝ Cite</button>
         <button class="btn" :class="{ 'panel-toggle-active': showFiles }"
           @click="showFiles = !showFiles">🗎 Files</button>
-        <button class="btn" :class="{ 'panel-toggle-active': showLog }" @click="showLog = !showLog">Log</button>
-        <button class="btn btn-primary" :disabled="compiling || engineMissing" @click="compile">
-          {{ compiling ? 'Compiling…' : '▸ Compile' }}
-        </button>
+        <template v-if="rich">
+          <button class="btn" :disabled="exporting" @click="exportDocx">
+            {{ exporting ? 'Exporting…' : '⤓ Word' }}
+          </button>
+          <button class="btn btn-primary" :disabled="compiling || engineMissing"
+            :title="engineMissing ? 'PDF export needs a LaTeX engine on the server' : 'Export a PDF'"
+            @click="compile">
+            {{ compiling ? 'Making PDF…' : '⤓ PDF' }}
+          </button>
+        </template>
+        <template v-else>
+          <button class="btn" :class="{ 'panel-toggle-active': pane === 'log' }"
+            @click="pane = pane === 'log' ? 'pdf' : 'log'">Log</button>
+          <button class="btn btn-primary" :disabled="compiling || engineMissing" @click="compile">
+            {{ compiling ? 'Compiling…' : '▸ Compile' }}
+          </button>
+        </template>
       </div>
     </header>
-    <p v-if="engineMissing" class="error-text small ms-note">
+    <p v-if="engineMissing && !rich" class="error-text small ms-note">
       No LaTeX engine on the server — install
       <a href="https://tectonic-typesetting.github.io" target="_blank" rel="noopener">tectonic</a>
       (single binary) or TeX Live, then restart ResearchShelf.
     </p>
-    <p v-else-if="compileError" class="error-text small ms-note">{{ compileError }}</p>
+    <p v-else-if="engineMissing && rich" class="muted small ms-note">
+      PDF export needs a LaTeX engine on the server
+      (<a href="https://tectonic-typesetting.github.io" target="_blank" rel="noopener">tectonic</a>
+      is a single binary) — Word export works without one.
+    </p>
+    <p v-if="compileError" class="error-text small ms-note">{{ compileError }}</p>
+    <p v-else-if="exportNote" class="muted small ms-note">{{ exportNote }}</p>
+
+    <div v-if="rich" class="md-toolbar">
+      <button class="btn btn-ghost tool" title="Heading" @click="prefixLines('## ')">H</button>
+      <button class="btn btn-ghost tool" title="Bold" @click="wrapSelection('**')"><b>B</b></button>
+      <button class="btn btn-ghost tool" title="Italic" @click="wrapSelection('*')"><i>I</i></button>
+      <span class="tool-sep"></span>
+      <button class="btn btn-ghost tool" title="Bulleted list" @click="prefixLines('- ')">•</button>
+      <button class="btn btn-ghost tool" title="Numbered list"
+        @click="prefixLines((n) => `${n}. `)">1.</button>
+      <button class="btn btn-ghost tool" title="Quote" @click="prefixLines('> ')">❞</button>
+      <button class="btn btn-ghost tool" title="Link" @click="insertLink">🔗</button>
+      <span class="tool-sep"></span>
+      <button class="btn btn-ghost tool" :class="{ 'panel-toggle-active': pane === 'preview' }"
+        @click="pane = 'preview'">Preview</button>
+      <button class="btn btn-ghost tool" :class="{ 'panel-toggle-active': pane === 'pdf' }"
+        @click="pane = 'pdf'">PDF</button>
+      <button class="btn btn-ghost tool" :class="{ 'panel-toggle-active': pane === 'log' }"
+        @click="pane = 'log'">Log</button>
+    </div>
 
     <div class="ms-body">
       <aside v-if="showFiles" class="file-rail">
         <h3 class="rail-title">Files</h3>
         <ul class="rail-list">
-          <li class="rail-file rail-main"><span class="mono">main.tex</span>
+          <li v-if="!rich" class="rail-file rail-main"><span class="mono">main.tex</span>
             <span class="badge">editor</span></li>
-          <li v-if="!projectFiles.some((f) => f.name === 'references.bib')"
+          <li v-if="!rich && !projectFiles.some((f) => f.name === 'references.bib')"
             class="rail-file rail-main">
             <span class="mono">references.bib</span>
             <span class="badge" title="Generated from your libraries at compile time">auto</span>
           </li>
           <li v-for="f in projectFiles" :key="f.name" class="rail-file">
-            <button class="rail-name mono" :title="'Insert reference to ' + f.name"
+            <button class="rail-name mono" :title="`${f.name} · ${formatSize(f.size)}`"
               @click="insertForFile(f)">{{ f.name }}</button>
             <span class="rail-actions">
               <button class="btn btn-ghost btn-icon" :aria-label="`Rename ${f.name}`"
@@ -304,18 +455,34 @@ async function rename() {
           @change="uploadProjectFiles($event.target.files)" />
         <p v-if="fileError" class="error-text small">{{ fileError }}</p>
         <p class="muted small rail-hint">
-          Figures, .sty/.cls, extra .tex, or your own references.bib. Click a
-          file to insert it at the cursor.
+          <template v-if="rich">
+            Figures for this manuscript. Click one to place it in the text —
+            it lands in the exported PDF and Word file.
+          </template>
+          <template v-else>
+            Figures, .sty/.cls, extra .tex, or your own references.bib. Click a
+            file to insert it at the cursor.
+          </template>
         </p>
       </aside>
-      <div ref="editorHost" class="editor-pane"></div>
+      <div ref="editorHost" class="editor-pane" :class="{ 'editor-prose': rich }"></div>
       <div class="preview-pane">
-        <pre v-if="showLog" class="log mono">{{ log || 'No compile log yet.' }}</pre>
+        <pre v-if="pane === 'log'" class="log mono">{{ log || 'No export log yet.' }}</pre>
+        <div v-else-if="rich && pane === 'preview'" class="md-preview">
+          <h1 class="display">{{ manuscript.name }}</h1>
+          <div v-html="previewHtml"></div>
+        </div>
         <iframe v-else-if="pdfUrl" :src="pdfUrl" class="pdf-frame" title="Compiled PDF" />
         <div v-else class="empty preview-empty">
           <span class="glyph">📄</span>
-          Compile (Ctrl/⌘-Enter) to see the PDF here. Your bibliography is
-          generated from your libraries — cite with the ❝ button.
+          <template v-if="rich">
+            Export a PDF (Ctrl/⌘-Enter) or a Word file when you're ready to
+            share. Citations become a reference list automatically.
+          </template>
+          <template v-else>
+            Compile (Ctrl/⌘-Enter) to see the PDF here. Your bibliography is
+            generated from your libraries — cite with the ❝ button.
+          </template>
         </div>
       </div>
     </div>
@@ -372,9 +539,23 @@ async function rename() {
 }
 .ms-title:hover { text-decoration: underline; }
 .save-state { flex: 1; }
-.ms-actions { display: flex; gap: 8px; flex: none; }
+.ms-actions { display: flex; align-items: center; gap: 8px; flex: none; }
+.word-count { white-space: nowrap; }
 .panel-toggle-active { color: var(--accent-text); background: var(--accent-soft); }
 .ms-note { padding: 8px 14px; background: var(--bg); }
+
+.md-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+  flex-wrap: wrap;
+  padding: 4px 10px;
+  background: var(--bg);
+  border-bottom: 1px solid var(--border);
+}
+.md-toolbar .tool { min-width: 30px; padding: 3px 8px; font-size: 13px; }
+.tool-sep { width: 1px; height: 18px; margin: 0 6px; background: var(--border); }
 
 .ms-body { flex: 1; display: flex; min-height: 0; }
 .editor-pane {
@@ -385,6 +566,7 @@ async function rename() {
   border-right: 1px solid var(--border);
 }
 .editor-pane :deep(.cm-editor) { height: 100%; }
+.editor-prose :deep(.cm-content) { max-width: 46em; }
 .preview-pane { flex: 1; min-width: 0; display: flex; }
 .pdf-frame { width: 100%; height: 100%; border: 0; }
 .preview-empty { margin: auto; max-width: 380px; line-height: 1.6; }
@@ -395,6 +577,58 @@ async function rename() {
   font-size: 12px;
   line-height: 1.5;
   white-space: pre-wrap;
+}
+
+.md-preview {
+  flex: 1;
+  overflow-y: auto;
+  padding: 28px 32px 60px;
+  line-height: 1.7;
+  color: var(--text);
+  background: var(--surface);
+}
+.md-preview > div { max-width: 42em; }
+.md-preview h1 { font-size: 24px; margin-bottom: 18px; }
+.md-preview :deep(h2) { font-size: 19px; margin: 22px 0 8px; }
+.md-preview :deep(h3) { font-size: 16px; margin: 18px 0 6px; }
+.md-preview :deep(h4),
+.md-preview :deep(h5),
+.md-preview :deep(h6) { font-size: 14.5px; margin: 16px 0 6px; }
+.md-preview :deep(p) { margin: 0 0 12px; }
+.md-preview :deep(ul),
+.md-preview :deep(ol) { margin: 0 0 12px 1.3em; }
+.md-preview :deep(li) { margin-bottom: 4px; }
+.md-preview :deep(blockquote) {
+  margin: 0 0 12px;
+  padding: 4px 14px;
+  border-left: 3px solid var(--border);
+  color: var(--text-2);
+}
+.md-preview :deep(hr) { border: 0; border-top: 1px solid var(--border); margin: 20px 0; }
+.md-preview :deep(code) {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.9em;
+  padding: 1px 4px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+}
+.md-preview :deep(.md-code) {
+  overflow-x: auto;
+  padding: 10px 12px;
+  margin: 0 0 12px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  font-size: 12.5px;
+}
+.md-preview :deep(.md-cite) { color: var(--accent-text); }
+.md-preview :deep(.md-cite-unknown) { color: var(--text-2); text-decoration: underline dotted; }
+.md-preview :deep(.md-figure) {
+  display: inline-block;
+  padding: 2px 8px;
+  border: 1px dashed var(--border);
+  border-radius: var(--radius-sm);
+  color: var(--text-2);
+  font-size: 13px;
 }
 @media (max-width: 800px) {
   .ms-body { flex-direction: column; }
