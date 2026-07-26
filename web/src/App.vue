@@ -1,22 +1,39 @@
 <script setup>
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import { api, currentUser, loadCurrentUser, logout, token } from './api.js'
 import { loadPrefs } from './prefs.js'
+import FindPapers from './components/FindPapers.vue'
 
 const route = useRoute()
 const bare = computed(() => route.meta.bare)
 const serverName = ref('ResearchShelf')
+const showFind = ref(false)
+
+function onKey(e) {
+  if (bare.value || !currentUser.value) return
+  const el = document.activeElement
+  const typing = el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable)
+  const cmdK = (e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k'
+  const slash = e.key === '/' && !typing
+  if (cmdK || slash) {
+    e.preventDefault()
+    showFind.value = true
+  }
+}
 
 onMounted(async () => {
   if (token.value) {
     loadCurrentUser()
     loadPrefs()
   }
+  window.addEventListener('keydown', onKey)
   try {
     serverName.value = (await api('/api/auth/status')).server_name
   } catch {}
 })
+
+onUnmounted(() => window.removeEventListener('keydown', onKey))
 </script>
 
 <template>
@@ -29,6 +46,10 @@ onMounted(async () => {
         <span class="brand-mark">{{ serverName.slice(0, 2) }}</span>{{ serverName.slice(2) }}
       </router-link>
       <div class="topbar-right" v-if="currentUser">
+        <button class="btn btn-ghost find-btn" @click="showFind = true"
+          title="Search your shelf and arXiv/OpenAlex (press / or ⌘K)">
+          🔍 <span class="find-label">Search</span>
+        </button>
         <span class="muted small user-name">{{ currentUser.name }}</span>
         <router-link to="/settings" class="btn btn-ghost btn-icon" title="Settings" aria-label="Settings">⚙</router-link>
         <button class="btn btn-ghost" @click="logout" title="Sign out">Sign out</button>
@@ -37,6 +58,7 @@ onMounted(async () => {
     <main class="content">
       <router-view />
     </main>
+    <FindPapers v-if="showFind" @close="showFind = false" />
   </div>
 </template>
 
@@ -81,8 +103,10 @@ onMounted(async () => {
 
 
 .topbar-right { display: flex; align-items: center; gap: 8px; }
+.find-btn { gap: 5px; }
 @media (max-width: 520px) {
   .user-name { display: none; }
+  .find-label { display: none; }
 }
 
 .content {

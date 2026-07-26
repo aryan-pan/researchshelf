@@ -77,6 +77,45 @@ def test_partial_settings_update_keeps_other_keys(client: TestClient, admin_toke
     assert settings["contact_email"] == "pi@lab.edu"
 
 
+def test_setup_status_reflects_configuration(client: TestClient, admin_token: str):
+    status = client.get("/api/setup-status", headers=auth(admin_token)).json()
+    items = {i["key"]: i for i in status["items"]}
+    # Every capability is represented.
+    assert {"crossref", "discovery", "contact_email", "latex", "tts",
+            "grobid", "publishers", "agents"} <= set(items)
+    # Fresh server: no contact email, no TTS provider, no API keys yet.
+    assert items["contact_email"]["ready"] is False
+    assert items["tts"]["ready"] is False
+    assert items["agents"]["ready"] is False
+    # Not-ready items carry a plain-language next step.
+    assert items["tts"]["action"]
+
+    # Configuring a capability flips it to ready.
+    client.put(
+        "/api/server-settings",
+        json={"contact_email": "lab@uni.edu"},
+        headers=auth(admin_token),
+    )
+    client.post("/api/keys", json={"name": "agent"}, headers=auth(admin_token))
+    status = client.get("/api/setup-status", headers=auth(admin_token)).json()
+    items = {i["key"]: i for i in status["items"]}
+    assert items["contact_email"]["ready"] is True
+    assert items["agents"]["ready"] is True
+    assert items["contact_email"]["action"] is None
+
+
+def test_setup_status_requires_admin(client: TestClient, admin_token: str):
+    client.post(
+        "/api/users",
+        json={"email": "s@lab.edu", "name": "S", "password": "secret123"},
+        headers=auth(admin_token),
+    )
+    member = client.post(
+        "/api/auth/login", json={"email": "s@lab.edu", "password": "secret123"}
+    ).json()["token"]
+    assert client.get("/api/setup-status", headers=auth(member)).status_code == 403
+
+
 def test_server_settings_require_admin(client: TestClient, admin_token: str):
     client.post(
         "/api/users",

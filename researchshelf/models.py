@@ -263,6 +263,22 @@ class Project(Base):
     last_refreshed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
 
 
+class ProjectMember(Base):
+    """Collaborators on a shared project. The creator is the implicit owner;
+    rows here add viewers/editors/co-owners who see the same papers, inbox,
+    and project-bound manuscripts."""
+
+    __tablename__ = "project_members"
+    __table_args__ = (UniqueConstraint("project_id", "user_id"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id"), index=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    role: Mapped[Role] = mapped_column(Enum(Role), default=Role.viewer)
+
+    user: Mapped[User] = relationship()
+
+
 class ProjectPaper(Base):
     __tablename__ = "project_papers"
     __table_args__ = (UniqueConstraint("project_id", "paper_id"),)

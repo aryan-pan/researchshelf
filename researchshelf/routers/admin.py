@@ -1,3 +1,4 @@
+import importlib.util
 import platform
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
@@ -13,6 +14,7 @@ from ..deps import (
     get_settings_dep,
     require_admin,
 )
+from ..latex import detect_engine
 from ..models import Annotation, ApiKey, Library, Paper, Role, User
 from ..schemas import (
     ApiKeyCreate,
@@ -21,6 +23,8 @@ from ..schemas import (
     JobOut,
     ServerInfo,
     ServerSettingsModel,
+    SetupItem,
+    SetupStatus,
     UserOut,
     UserPatch,
 )
@@ -63,6 +67,166 @@ def server_info(
         annotations=count(Annotation),
         platform=f"Python {platform.python_version()} on {platform.system()}",
     )
+
+
+@router.get("/setup-status", response_model=SetupStatus)
+def setup_status(
+    db: Session = Depends(get_db),
+    _admin: User = Depends(require_admin),
+    settings: Settings = Depends(get_settings_dep),
+):
+    """A plain-language readiness checklist for every optional capability,
+    so setting the server up doesn't require reading the docs. Each item is
+    either ready (green) or carries a one-line action to make it so."""
+    s = server_settings.all_settings(db)
+    eff = server_settings.effective_settings(db, settings)
+    items: list[SetupItem] = []
+
+    items.append(
+        SetupItem(
+            key="crossref",
+            title="Automatic metadata",
+            ready=eff.crossref_enabled,
+            summary=(
+                "On — titles, authors, and venues fill in as you add papers."
+                if eff.crossref_enabled
+                else "Off — added papers keep only what the PDF carries."
+            ),
+            action=None
+            if eff.crossref_enabled
+            else "Turn on Crossref enrichment below to complete metadata automatically.",
+        )
+    )
+    discovery_on = s["discovery_enabled"] != "0"
+    items.append(
+        SetupItem(
+            key="discovery",
+            title="Discovery inbox",
+            ready=discovery_on,
+            summary=(
+                "On — projects watch arXiv and OpenAlex for their keywords."
+                if discovery_on
+                else "Off — project inboxes won't surface new papers."
+            ),
+            action=None if discovery_on else "Turn on project discovery below.",
+        )
+    )
+    items.append(
+        SetupItem(
+            key="contact_email",
+            title="Polite-pool email",
+            ready=bool(s["contact_email"]),
+            summary=(
+                f"Set to {s['contact_email']} — faster OpenAlex/Unpaywall access."
+                if s["contact_email"]
+                else "Not set — external lookups use the slower shared pool."
+            ),
+            action=None
+            if s["contact_email"]
+            else "Add a contact email below so lookups run in the faster pool.",
+        )
+    )
+    engine = detect_engine()
+    items.append(
+        SetupItem(
+            key="latex",
+            title="LaTeX writing",
+            ready=engine is not None,
+            summary=(
+                f"Ready — compiling with {engine}."
+                if engine
+                else "No LaTeX engine found — manuscripts won't compile."
+            ),
+            action=None
+            if engine
+            else "Install tectonic (one binary) or TeX Live on the server, then restart.",
+            link=None if engine else "https://tectonic-typesetting.github.io",
+            link_text=None if engine else "Get tectonic ↗",
+        )
+    )
+    provider = s["tts_provider"]
+    if not provider:
+        tts_ready, tts_summary, tts_action = False, "Off — no narration on paper pages.", (
+            "Pick a text-to-speech provider below to enable listening."
+        )
+    elif provider == "kokoro":
+        installed = importlib.util.find_spec("kokoro") is not None
+        tts_ready = installed
+        tts_summary = (
+            "Ready — Kokoro narrates locally, nothing leaves the server."
+            if installed
+            else "Kokoro selected but its package isn't installed."
+        )
+        tts_action = None if installed else (
+            'Install the extra: uv tool install --force "researchshelf[tts]" '
+            "plus the espeak-ng system package."
+        )
+    else:
+        key_name = "openai_api_key" if provider == "openai" else "elevenlabs_api_key"
+        has_key = bool(s[key_name])
+        tts_ready = has_key
+        tts_summary = (
+            f"Ready — narrating with {provider}."
+            if has_key
+            else f"{provider} selected but its API key is missing."
+        )
+        tts_action = None if has_key else f"Add the {provider} API key below."
+    items.append(
+        SetupItem(
+            key="tts", title="Listening (narration)", ready=tts_ready,
+            summary=tts_summary, action=tts_action,
+        )
+    )
+    items.append(
+        SetupItem(
+            key="grobid",
+            title="Offline reference extraction",
+            ready=bool(s["grobid_url"]),
+            summary=(
+                f"Configured at {s['grobid_url']}."
+                if s["grobid_url"]
+                else "Not set — references come from Semantic Scholar only."
+            ),
+            action=None
+            if s["grobid_url"]
+            else "Optional: run GROBID and add its URL below to read references from PDFs.",
+            link=None if s["grobid_url"] else "https://github.com/kermitt2/grobid",
+            link_text=None if s["grobid_url"] else "About GROBID ↗",
+        )
+    )
+    pub_keys = sum(bool(s[k]) for k in ("elsevier_api_key", "springer_api_key", "ieee_api_key"))
+    items.append(
+        SetupItem(
+            key="publishers",
+            title="Publisher metadata fallbacks",
+            ready=pub_keys > 0,
+            summary=(
+                f"{pub_keys} of 3 publishers configured."
+                if pub_keys
+                else "None set — 'Fetch paper' relies on Crossref and open access."
+            ),
+            action=None
+            if pub_keys
+            else "Optional: add free Elsevier/Springer/IEEE keys below for richer metadata.",
+        )
+    )
+    key_count = db.scalar(select(func.count(ApiKey.id))) or 0
+    items.append(
+        SetupItem(
+            key="agents",
+            title="Agents & browser capture",
+            ready=key_count > 0,
+            summary=(
+                f"{key_count} API key{'s' if key_count != 1 else ''} issued — agents and the Zotero connector can sign in."
+                if key_count
+                else "No API keys yet — needed to connect Claude/MCP or the browser capture relay."
+            ),
+            action=None
+            if key_count
+            else "Create an API key under “Connect an agent” below.",
+        )
+    )
+    return SetupStatus(items=items)
 
 
 @router.get("/jobs", response_model=list[JobOut])

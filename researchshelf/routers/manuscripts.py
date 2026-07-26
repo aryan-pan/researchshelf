@@ -6,7 +6,13 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..config import Settings
-from ..deps import get_current_user, get_db, get_settings_dep
+from ..deps import (
+    get_current_user,
+    get_db,
+    get_project_with_role,
+    get_settings_dep,
+    project_role,
+)
 from ..latex import (
     MANUSCRIPTS_DIR,
     MAX_FILE_BYTES,
@@ -19,7 +25,7 @@ from ..latex import (
     files_dir,
     safe_project_filename,
 )
-from ..models import Manuscript, Project, User
+from ..models import ROLE_ORDER, Manuscript, Project, ProjectMember, Role, User
 from ..schemas import (
     JobOut,
     ManuscriptCreate,
@@ -33,11 +39,25 @@ from ..schemas import (
 router = APIRouter(prefix="/api/manuscripts", tags=["manuscripts"])
 
 
-def _get_manuscript(db: Session, user: User, manuscript_id: int) -> Manuscript:
+def _get_manuscript(
+    db: Session, user: User, manuscript_id: int, minimum: Role = Role.viewer
+) -> Manuscript:
+    """The manuscript's own author and admins always have full access. A
+    manuscript bound to a shared project is reachable by that project's
+    collaborators, at the role the endpoint requires (read vs write)."""
     manuscript = db.get(Manuscript, manuscript_id)
-    if manuscript is None or (manuscript.owner_id != user.id and not user.is_admin):
+    if manuscript is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Manuscript not found")
-    return manuscript
+    if manuscript.owner_id == user.id or user.is_admin:
+        return manuscript
+    if manuscript.project_id is not None:
+        project = db.get(Project, manuscript.project_id)
+        role = project_role(db, user, project) if project is not None else None
+        if role is not None:
+            if ROLE_ORDER[role] >= ROLE_ORDER[minimum]:
+                return manuscript
+            raise HTTPException(status.HTTP_403_FORBIDDEN, f"Requires {minimum.value} role")
+    raise HTTPException(status.HTTP_404_NOT_FOUND, "Manuscript not found")
 
 
 def _out(manuscript: Manuscript, settings: Settings) -> ManuscriptOut:
@@ -53,9 +73,15 @@ def list_manuscripts(
     user: User = Depends(get_current_user),
     settings: Settings = Depends(get_settings_dep),
 ):
+    member_projects = select(ProjectMember.project_id).where(ProjectMember.user_id == user.id)
+    created_projects = select(Project.id).where(Project.created_by == user.id)
     manuscripts = db.scalars(
         select(Manuscript)
-        .where(Manuscript.owner_id == user.id)
+        .where(
+            (Manuscript.owner_id == user.id)
+            | Manuscript.project_id.in_(member_projects)
+            | Manuscript.project_id.in_(created_projects)
+        )
         .order_by(Manuscript.updated_at.desc())
     ).all()
     return [_out(m, settings) for m in manuscripts]
@@ -69,9 +95,7 @@ def create_manuscript(
     settings: Settings = Depends(get_settings_dep),
 ):
     if req.project_id is not None:
-        project = db.get(Project, req.project_id)
-        if project is None or project.created_by != user.id:
-            raise HTTPException(status.HTTP_404_NOT_FOUND, "Project not found")
+        get_project_with_role(db, user, req.project_id, Role.editor)
     manuscript = Manuscript(
         owner_id=user.id,
         project_id=req.project_id,
@@ -131,7 +155,7 @@ def update_manuscript(
     user: User = Depends(get_current_user),
     settings: Settings = Depends(get_settings_dep),
 ):
-    manuscript = _get_manuscript(db, user, manuscript_id)
+    manuscript = _get_manuscript(db, user, manuscript_id, Role.editor)
     updates = req.model_dump(exclude_unset=True)
     for field, value in updates.items():
         setattr(manuscript, field, value)
@@ -147,7 +171,7 @@ def delete_manuscript(
     user: User = Depends(get_current_user),
     settings: Settings = Depends(get_settings_dep),
 ):
-    manuscript = _get_manuscript(db, user, manuscript_id)
+    manuscript = _get_manuscript(db, user, manuscript_id, Role.owner)
     base = settings.data_dir / MANUSCRIPTS_DIR / f"ms-{manuscript.id}"
     base.with_suffix(".pdf").unlink(missing_ok=True)
     base.with_suffix(".log").unlink(missing_ok=True)
@@ -188,7 +212,7 @@ def upload_files(
     """Project files for the compile — figures, custom .sty/.cls, extra
     .tex includes, or your own references.bib (which then replaces the
     generated one). Same names overwrite."""
-    manuscript = _get_manuscript(db, user, manuscript_id)
+    manuscript = _get_manuscript(db, user, manuscript_id, Role.editor)
     directory = files_dir(settings.data_dir, manuscript.id)
     directory.mkdir(parents=True, exist_ok=True)
     existing = sum(1 for f in directory.iterdir() if f.is_file())
@@ -218,7 +242,7 @@ def rename_file(
     user: User = Depends(get_current_user),
     settings: Settings = Depends(get_settings_dep),
 ):
-    manuscript = _get_manuscript(db, user, manuscript_id)
+    manuscript = _get_manuscript(db, user, manuscript_id, Role.editor)
     directory = files_dir(settings.data_dir, manuscript.id)
     source = directory / safe_project_filename(name)
     target = directory / safe_project_filename(req.new_name)
@@ -240,7 +264,7 @@ def delete_file(
     user: User = Depends(get_current_user),
     settings: Settings = Depends(get_settings_dep),
 ):
-    manuscript = _get_manuscript(db, user, manuscript_id)
+    manuscript = _get_manuscript(db, user, manuscript_id, Role.editor)
     target = files_dir(settings.data_dir, manuscript.id) / safe_project_filename(name)
     target.unlink(missing_ok=True)
 
@@ -255,7 +279,7 @@ def compile_endpoint(
 ):
     """Compile as a background job; poll GET /api/jobs/{id}. LaTeX errors
     land in the report's log_tail, not as a job failure."""
-    manuscript = _get_manuscript(db, user, manuscript_id)
+    manuscript = _get_manuscript(db, user, manuscript_id, Role.editor)
     if detect_engine() is None:
         raise HTTPException(
             422,
