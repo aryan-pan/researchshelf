@@ -21,8 +21,12 @@ from .models import (
     Note,
     Paper,
     PaperAudio,
+    PaperCitationMetric,
     PaperFile,
+    PaperOcr,
+    PaperPublishedUpdate,
     PaperReference,
+    PaperRetraction,
     PaperTag,
     ProjectPaper,
     ProjectSuggestion,
@@ -181,6 +185,18 @@ def _merge_one(db: Session, keep: Paper, merged: Paper, data_dir: Path) -> None:
         audio_file.unlink(missing_ok=True)
         audio_file.with_suffix(".txt").unlink(missing_ok=True)
         db.delete(audio)
+
+    # Per-paper facts about the merged entry are not transferable — they
+    # describe a row that is about to disappear. Left behind they outlive it,
+    # and SQLite reuses row ids, so the next paper created anywhere on the
+    # server can inherit a "retracted" badge or a cited-by count.
+    ocr = db.scalar(select(PaperOcr).where(PaperOcr.paper_id == merged.id))
+    if ocr is not None:
+        (data_dir / ocr.file_path).unlink(missing_ok=True)
+        db.delete(ocr)
+    for model in (PaperRetraction, PaperPublishedUpdate, PaperCitationMetric):
+        for row in db.scalars(select(model).where(model.paper_id == merged.id)):
+            db.delete(row)
 
     fts.remove(db, merged.id)
     db.flush()

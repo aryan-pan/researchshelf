@@ -234,7 +234,7 @@ def test_research_integrity_checks_respect_the_admin_kill_switch(
 
 
 def test_crossref_retraction_parsing_from_a_canned_payload(monkeypatch):
-    def fake_crossref_work(doi, timeout):
+    def fake_crossref_work(doi, timeout, **kw):
         return {
             "DOI": doi,
             "update-to": [
@@ -248,7 +248,7 @@ def test_crossref_retraction_parsing_from_a_canned_payload(monkeypatch):
 
 
 def test_crossref_retraction_parsing_when_clean(monkeypatch):
-    monkeypatch.setattr(integrity, "crossref_work", lambda doi, timeout: {"DOI": doi})
+    monkeypatch.setattr(integrity, "crossref_work", lambda doi, timeout, **kw: {"DOI": doi})
     result = integrity.check_retraction("10.1/paper", timeout=5)
     assert result == {"retracted": False, "source_url": None}
 
@@ -257,7 +257,7 @@ def test_find_published_version_matches_on_title_overlap(monkeypatch):
     monkeypatch.setattr(
         integrity,
         "crossref_title_search",
-        lambda title, timeout: {
+        lambda title, timeout, **kw: {
             "type": "journal-article",
             "title": ["Attention Is All You Need"],
             "DOI": "10.5555/published",
@@ -273,7 +273,7 @@ def test_find_published_version_rejects_weak_title_match(monkeypatch):
     monkeypatch.setattr(
         integrity,
         "crossref_title_search",
-        lambda title, timeout: {
+        lambda title, timeout, **kw: {
             "type": "journal-article",
             "title": ["A Completely Different Paper About Cats"],
             "DOI": "10.5555/unrelated",
@@ -286,7 +286,7 @@ def test_find_published_version_rejects_preprint_type_results(monkeypatch):
     monkeypatch.setattr(
         integrity,
         "crossref_title_search",
-        lambda title, timeout: {
+        lambda title, timeout, **kw: {
             "type": "posted-content",
             "title": ["Attention Is All You Need"],
             "DOI": "10.48550/arxiv.1706.03762",

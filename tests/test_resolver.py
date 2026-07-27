@@ -124,7 +124,7 @@ def test_resolve_rejects_garbage_and_paywalled(
     # DOI resolves metadata but has no OA location → friendly 404.
     monkeypatch.setattr(
         resolver, "_crossref_metadata",
-        lambda doi, timeout: {"title": "Paywalled", "authors": [], "year": 2024,
+        lambda doi, timeout, **kw: {"title": "Paywalled", "authors": [], "year": 2024,
                               "venue": None, "doi": doi, "arxiv_id": None, "abstract": None},
     )
     monkeypatch.setattr(resolver, "_unpaywall_pdf_url", lambda doi, email, timeout: None)
