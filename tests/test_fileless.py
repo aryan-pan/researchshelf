@@ -90,7 +90,9 @@ def test_resolver_keeps_paywalled_paper_as_fileless(
         "title": "Paywalled", "authors": ["A"], "year": 2024,
         "venue": None, "doi": "10.9999/closed", "arxiv_id": None, "abstract": None,
     }
-    monkeypatch.setattr(resolver, "_crossref_metadata", lambda doi, timeout: dict(meta))
+    monkeypatch.setattr(
+        resolver, "_crossref_metadata", lambda doi, timeout, **kw: dict(meta)
+    )
     monkeypatch.setattr(resolver, "_unpaywall_pdf_url", lambda doi, email, timeout: None)
 
     resp = client.post(
@@ -141,7 +143,7 @@ def test_publisher_metadata_fallback(
             return ELSEVIER_PAYLOAD
 
     monkeypatch.setattr(publishers.httpx, "get", lambda *a, **kw: FakeResponse())
-    monkeypatch.setattr(resolver, "_crossref_metadata", lambda doi, timeout: None)
+    monkeypatch.setattr(resolver, "_crossref_metadata", lambda doi, timeout, **kw: None)
     monkeypatch.setattr(resolver, "_unpaywall_pdf_url", lambda doi, email, timeout: None)
 
     resp = client.post(

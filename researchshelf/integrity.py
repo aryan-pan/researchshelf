@@ -45,7 +45,10 @@ def check_retraction(doi: str, timeout: float = 15) -> dict | None:
     """Check a DOI against Crossref's retraction/update-to relationships.
     Returns {"retracted": bool, "source_url": str | None}, or None if the
     lookup failed (distinct from "not retracted")."""
-    work = crossref_work(doi, timeout)
+    # Governed by research_integrity_enabled, not crossref_enabled: a retraction
+    # warning is a safety signal, and turning off metadata enrichment for speed
+    # must not silently stop telling people a paper was retracted.
+    work = crossref_work(doi, timeout, enabled=True)
     if work is None:
         return None
     updates = work.get("update-to") or []

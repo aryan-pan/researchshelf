@@ -58,8 +58,14 @@ def extract_local(pdf_path: Path) -> ExtractedMetadata:
     return meta
 
 
-def crossref_work(doi: str, timeout: float) -> dict | None:
-    """Fetch a Crossref work record; None on any failure."""
+def crossref_work(doi: str, timeout: float, *, enabled: bool) -> dict | None:
+    """Fetch a Crossref work record; None on any failure.
+
+    `enabled` is the admin's Crossref switch and is required, not defaulted:
+    the switch is a privacy/air-gap promise, and every caller must honour it.
+    """
+    if not enabled:
+        return None
     try:
         resp = httpx.get(
             f"https://api.crossref.org/works/{doi}",
@@ -78,7 +84,9 @@ def enrich_from_crossref(meta: ExtractedMetadata, settings: Settings) -> Extract
     Failures are non-fatal — the scan keeps whatever we extracted locally."""
     if not settings.crossref_enabled or not meta.doi:
         return meta
-    work = crossref_work(meta.doi, settings.crossref_timeout)
+    work = crossref_work(
+        meta.doi, settings.crossref_timeout, enabled=settings.crossref_enabled
+    )
     if work is None:
         return meta
 

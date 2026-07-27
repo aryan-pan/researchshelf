@@ -43,6 +43,8 @@ from ..models import (
     RetractionStatus,
     Role,
     SavedSearch,
+    Share,
+    ShareScope,
     Tag,
     User,
 )
@@ -853,6 +855,7 @@ def check_retractions(
     request: Request,
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
+    settings: Settings = Depends(get_settings_dep),
 ):
     """Sweep every paper with a DOI against Crossref's retraction data
     (which also carries the Retraction Watch dataset) and flag any that
@@ -874,6 +877,7 @@ def check_preprints(
     request: Request,
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
+    settings: Settings = Depends(get_settings_dep),
 ):
     """Sweep DOI-less arXiv papers for a peer-reviewed version, matched by
     title against Crossref. Results wait on the paper page for the user to
@@ -1194,6 +1198,14 @@ def delete_collection(
     """Delete a collection; its papers stay in the library, and child
     collections move up to the deleted one's parent."""
     collection = _get_collection(db, user, collection_id, Role.editor)
+    # Public links die with their target: SQLite reuses row ids, so a share
+    # left behind would start serving whichever collection inherits the id.
+    for share in db.scalars(
+        select(Share).where(
+            Share.scope == ShareScope.collection, Share.target_id == collection.id
+        )
+    ):
+        db.delete(share)
     for child in db.scalars(
         select(Collection).where(Collection.parent_id == collection.id)
     ):

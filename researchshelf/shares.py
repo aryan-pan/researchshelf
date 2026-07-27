@@ -17,12 +17,11 @@ from fastapi import HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from .deps import get_library_with_role
+from .deps import get_library_with_role, get_project_with_role
 from .models import (
     Collection,
     CollectionPaper,
     Paper,
-    Project,
     ProjectPaper,
     Role,
     Share,
@@ -46,10 +45,9 @@ def authorize_target(db: Session, user: User, scope: ShareScope, target_id: int)
             raise HTTPException(status.HTTP_404_NOT_FOUND, "Collection not found")
         get_library_with_role(db, user, collection.library_id, Role.owner)
         return collection.name
-    project = db.get(Project, target_id)
-    if project is None or project.created_by != user.id:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "Project not found")
-    return project.name
+    # Via get_project_with_role so admins (and co-owners) can audit and revoke
+    # a leaking link, which a bare created_by check silently forbade.
+    return get_project_with_role(db, user, target_id, Role.owner).name
 
 
 def resolve_share(db: Session, token: str) -> Share:
