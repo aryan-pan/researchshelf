@@ -336,6 +336,8 @@ def compile_endpoint(
     data_dir = settings.data_dir
     rich = get_mode(db, manuscript.id) == MODE_RICH
 
+    author_id = user.id
+
     def work(job_db: Session) -> dict:
         job_manuscript = job_db.get(Manuscript, manuscript.id)
         source = (
@@ -343,7 +345,13 @@ def compile_endpoint(
             if rich
             else None
         )
-        return compile_manuscript(job_db, job_manuscript, data_dir, source=source)
+        return compile_manuscript(
+            job_db,
+            job_manuscript,
+            data_dir,
+            source=source,
+            author=job_db.get(User, author_id),
+        )
 
     return request.app.state.jobs.start("latex", 0, work, user_id=user.id)
 

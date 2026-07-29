@@ -4,9 +4,9 @@ The compiler is whatever the server has — tectonic (recommended: one
 binary, fetches packages on demand), latexmk, or a bare pdflatex+bibtex
 loop — detected in that order. Each compile runs in a scratch directory
 containing exactly two files: the manuscript and references.bib, generated
-from every library the owner can access, so ``\\cite{<citekey>}`` works
-with the citekeys ResearchShelf shows on paper pages. Shell escape stays
-disabled; compiles get a hard timeout.
+from every library the *compiling user* can access, so ``\\cite{<citekey>}``
+works with the citekeys ResearchShelf shows on their paper pages. Shell
+escape stays disabled; compiles get a hard timeout.
 """
 
 import re
@@ -140,6 +140,7 @@ def compile_manuscript(
     manuscript: Manuscript,
     data_dir: Path,
     source: str | None = None,
+    author: User | None = None,
 ) -> dict:
     """Compile to PDF. Returns {ok, log} — LaTeX errors are a normal
     outcome reported in the log, not a job failure. ``source`` overrides the
@@ -152,7 +153,12 @@ def compile_manuscript(
             "a single binary from tectonic-typesetting.github.io) or TeX "
             "Live (latexmk/pdflatex) and restart."
         )
-    owner = db.get(User, manuscript.owner_id)
+    # The bibliography is built from whoever asked for the compile, not the
+    # manuscript's owner. A project collaborator can edit a shared manuscript,
+    # so building from the owner let them write \nocite{*} and read back the
+    # metadata of every library the owner belongs to. This also matches the
+    # cite picker, which already offers the requesting user's own citekeys.
+    owner = author or db.get(User, manuscript.owner_id)
     log = ""
     with TemporaryDirectory(prefix="researchshelf-latex-") as tmp:
         # Project files first (figures, .sty/.cls, extra .tex, .bib) —
