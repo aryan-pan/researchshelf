@@ -662,7 +662,9 @@ preprint→published detection, external OpenAlex cited-by counts), and
 in-browser writing in both LaTeX and rich text (Markdown) with
 compile/preview, cite-from-shelf, and PDF/Word export, and public
 read-only share links (library, collection, or project) with scoped
-BibTeX export.
+BibTeX export, and a project citation-gap finder (works several of a
+project's papers cite that no accessible library holds, ranked by how
+many cite them and added by identifier in one click).
 
 - Pre-submission manuscript audit: one check from the editor that names
   cite keys resolving to nothing, cited papers that have been retracted or

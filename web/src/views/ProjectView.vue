@@ -2,6 +2,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { api, downloadText } from '../api.js'
+import CitationGaps from '../components/CitationGaps.vue'
 import CitationGraph from '../components/CitationGraph.vue'
 import Modal from '../components/Modal.vue'
 import PaperList from '../components/PaperList.vue'
@@ -21,6 +22,7 @@ const manuscriptBusy = ref(false)
 const manuscriptError = ref('')
 const router = useRouter()
 const graph = ref(null)
+const gapsVersion = ref(0)
 const citationsBusy = ref(false)
 const citationsNote = ref('')
 const refreshing = ref(false)
@@ -169,6 +171,7 @@ async function fetchCitations() {
   try {
     const report = await api(`/api/projects/${props.id}/citations/refresh`, { method: 'POST' })
     await loadGraph()
+    gapsVersion.value += 1
     citationsNote.value = `Fetched references for ${report.papers_updated} papers` +
       (report.failed ? ` (${report.failed} lookups failed)` : '')
   } catch (e) {
@@ -355,6 +358,7 @@ async function removeMember(member) {
           <span class="glyph">⌬</span>Add papers to the project to see how they relate.
         </div>
       </template>
+      <CitationGaps :key="gapsVersion" :project-id="id" :paper-count="papers.length" />
     </section>
 
     <section v-else-if="tab === 'write'">
