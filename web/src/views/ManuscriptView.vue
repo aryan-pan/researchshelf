@@ -12,6 +12,7 @@ import { renderMarkdown, wordCount } from '../markdown.js'
 import Modal from '../components/Modal.vue'
 import ManuscriptAudit from '../components/ManuscriptAudit.vue'
 import CitationSuggestions from '../components/CitationSuggestions.vue'
+import EvidencePicker from '../components/EvidencePicker.vue'
 const showAudit = ref(false)
 
 const props = defineProps({ id: String })
@@ -365,6 +366,7 @@ async function rename() {
       <div class="ms-actions">
         <span v-if="rich" class="muted small word-count">{{ words }} words</span>
         <button class="btn" @click="openCite">❝ Cite</button>
+        <EvidencePicker :rich="rich" @insert="insertAtCursor" />
         <button class="btn" :class="{ 'panel-toggle-active': showAudit }"
           title="Check this draft before you submit it"
           @click="showAudit = true">✓ Check draft</button>

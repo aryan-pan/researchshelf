@@ -778,3 +778,18 @@ class ManuscriptAudit(BaseModel):
     retracted: list[RetractedCitation]
     superseded: list[SupersededCitation]
     uncited_project_papers: list[AuditedPaper]
+
+
+class EvidenceHit(BaseModel):
+    """One of the caller's own highlights or notes, with everything a
+    sentence needs: the passage, the paper, the page, and the citekey the
+    generated bibliography gives that paper."""
+
+    kind: str
+    paper_id: int
+    title: str
+    authors: list[str] = []
+    year: int | None = None
+    citekey: str
+    page: int | None = None
+    passage: str
