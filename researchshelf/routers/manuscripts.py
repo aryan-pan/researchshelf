@@ -26,6 +26,7 @@ from ..latex import (
     files_dir,
     safe_project_filename,
 )
+from ..manuscript_audit import audit as run_audit
 from ..models import ROLE_ORDER, Manuscript, Project, Role, User
 from ..richtext import (
     DOCX_MISSING,
@@ -44,6 +45,7 @@ from ..richtext import (
 )
 from ..schemas import (
     JobOut,
+    ManuscriptAudit,
     ManuscriptCreate,
     ManuscriptDetail,
     ManuscriptFileOut,
@@ -453,3 +455,16 @@ def get_log(
     if not log.is_file():
         raise HTTPException(status.HTTP_404_NOT_FOUND, "No compile log yet")
     return PlainTextResponse(log.read_text(encoding="utf-8", errors="replace"))
+
+
+@router.get("/{manuscript_id}/audit", response_model=ManuscriptAudit)
+def audit_manuscript(
+    manuscript_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """Pre-submission check: cite keys that resolve to nothing, citations of
+    retracted or superseded papers, and project reading the draft never used.
+    Pure database work — no network, no job."""
+    manuscript = _get_manuscript(db, user, manuscript_id)
+    return run_audit(db, manuscript, user)
