@@ -17,12 +17,12 @@ from fastapi import HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from .deps import get_library_with_role
+from .deps import get_library_with_role, get_project_with_role
 from .models import (
     Collection,
     CollectionPaper,
+    LibraryMember,
     Paper,
-    Project,
     ProjectPaper,
     Role,
     Share,
@@ -46,10 +46,9 @@ def authorize_target(db: Session, user: User, scope: ShareScope, target_id: int)
             raise HTTPException(status.HTTP_404_NOT_FOUND, "Collection not found")
         get_library_with_role(db, user, collection.library_id, Role.owner)
         return collection.name
-    project = db.get(Project, target_id)
-    if project is None or project.created_by != user.id:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "Project not found")
-    return project.name
+    # Via get_project_with_role so admins (and co-owners) can audit and revoke
+    # a leaking link, which a bare created_by check silently forbade.
+    return get_project_with_role(db, user, target_id, Role.owner).name
 
 
 def resolve_share(db: Session, token: str) -> Share:
@@ -98,12 +97,29 @@ def share_papers(db: Session, share: Share) -> list[Paper]:
             .where(CollectionPaper.collection_id == share.target_id)
         )
     else:
+        # A project may collect papers from any library its creator can merely
+        # *read*, so publishing it verbatim would republish someone else's
+        # library. Minting a library or collection share requires owning that
+        # library; a project share holds itself to the same bar and carries
+        # only the papers whose library the sharer owns. The share's
+        # paper_count reflects the filtered total, so the sharer sees what
+        # actually went out.
         query = (
             select(Paper)
             .join(ProjectPaper, ProjectPaper.paper_id == Paper.id)
-            .where(ProjectPaper.project_id == share.target_id)
+            .where(
+                ProjectPaper.project_id == share.target_id,
+                Paper.library_id.in_(_owned_library_ids(db, share.created_by)),
+            )
         )
     return db.scalars(query.order_by(Paper.library_id, Paper.id)).all()
+
+
+def _owned_library_ids(db: Session, user_id: int):
+    """Libraries this user owns — the only content they may publish."""
+    return select(LibraryMember.library_id).where(
+        LibraryMember.user_id == user_id, LibraryMember.role == Role.owner
+    )
 
 
 def public_paper(paper: Paper) -> PublicPaperOut:

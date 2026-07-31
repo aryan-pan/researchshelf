@@ -58,8 +58,8 @@ def _arxiv_metadata(arxiv_id: str, timeout: float) -> dict | None:
         return None
 
 
-def _crossref_metadata(doi: str, timeout: float) -> dict | None:
-    work = crossref_work(doi, timeout)
+def _crossref_metadata(doi: str, timeout: float, enabled: bool = True) -> dict | None:
+    work = crossref_work(doi, timeout, enabled=enabled)
     if work is None:
         return None
     issued = (work.get("issued") or {}).get("date-parts") or [[]]
@@ -126,7 +126,9 @@ def resolve_and_add(
     if arxiv_id:
         meta = _arxiv_metadata(arxiv_id, settings.crossref_timeout)
     if meta is None and doi:
-        meta = _crossref_metadata(doi, settings.crossref_timeout)
+        meta = _crossref_metadata(
+            doi, settings.crossref_timeout, enabled=settings.crossref_enabled
+        )
     from_publisher = False
     if meta is None and doi:
         meta = publishers.fetch_metadata(doi, server_conf, settings.crossref_timeout)

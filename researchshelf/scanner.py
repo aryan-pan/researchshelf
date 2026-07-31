@@ -37,6 +37,7 @@ def scan_library(db: Session, library: Library, settings: Settings) -> dict:
         db.scalars(select(Paper.file_sha256).where(Paper.library_id == library.id)).all()
     )
     added, skipped, errors = 0, 0, []
+    indexed_now: set[int] = set()
 
     # The attachments tree holds supplementary files tied to existing papers,
     # so it must not be indexed as new papers.
@@ -78,17 +79,29 @@ def scan_library(db: Session, library: Library, settings: Settings) -> dict:
         db.add(paper)
         db.flush()
         fts.index_pdf(db, paper.id, pdf_path)
+        indexed_now.add(paper.id)
         known_hashes.add(file_hash)
         added += 1
+        # Commit in batches so the write lock stays short. A single
+        # transaction spanning the whole scan blocks every other writer in
+        # the process — a teammate saving a note during a long scan (or an
+        # unattended watch scan) would 500 with "database is locked" and lose
+        # what they typed. Same reasoning as the Zotero importer.
+        if added % 20 == 0:
+            db.commit()
 
-    _backfill_fts(db, library)
+    _backfill_fts(db, library, skip_ids=indexed_now)
     db.commit()
     return {"added": added, "skipped": skipped, "errors": errors}
 
 
-def _backfill_fts(db: Session, library: Library) -> None:
-    """Index full text for papers that predate the search index."""
-    indexed = fts.indexed_paper_ids(db)
+def _backfill_fts(db: Session, library: Library, skip_ids: set[int] | None = None) -> None:
+    """Index full text for papers that predate the search index.
+
+    `skip_ids` are papers this scan just indexed — re-extracting them would
+    double the work of every scan.
+    """
+    indexed = fts.indexed_paper_ids(db) | (skip_ids or set())
     root = Path(library.folder_path).resolve()
     rows = db.execute(
         select(Paper.id, Paper.file_path).where(Paper.library_id == library.id)

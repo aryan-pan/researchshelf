@@ -191,12 +191,9 @@ def generate_audio(
     background job; poll GET /api/jobs/{id}."""
     paper = _get_paper(db, user, paper_id, Role.editor)
     conf = all_settings(db)
-    if not conf.get("tts_provider"):
-        raise HTTPException(
-            422,
-            "No text-to-speech provider is configured. An admin can pick one "
-            "under Settings → Server → Listening.",
-        )
+    ready, reason = tts.readiness(conf)
+    if not ready:
+        raise HTTPException(422, reason)
     data_dir = settings.data_dir
 
     def work(job_db: Session) -> dict:
