@@ -36,7 +36,8 @@ HTTP clients of that same API and run on other machines.
 | `resolver.py` | Add-by-identifier: parse DOI/arXiv → metadata (arXiv/Crossref/publishers) → OA PDF (arXiv/Unpaywall) or fileless |
 | `publishers.py` | Elsevier/Springer/IEEE metadata by API key (resolver fallback) |
 | `discovery.py` | Project-inbox sources: arXiv search, OpenAlex search, RSS/Atom feed parsing |
-| `citations.py` | Reference fetching (Semantic Scholar → GROBID fallback), graph building (edges resolved at query time by DOI/arXiv match) |
+| `citations.py` | Reference fetching (Semantic Scholar → GROBID fallback), graph building (edges resolved at query time by `match_keys`, the shared DOI/arXiv/normalized-title work matcher) |
+| `gaps.py` | Project citation gaps: groups stored references by `citations.match_keys`, drops what the caller's libraries already hold, ranks by how many project papers cite them |
 | `integrity.py` | Research integrity sweeps: retraction watch (Crossref `update-to`), preprint→published detection (Crossref title search), external cited-by counts (OpenAlex) |
 | `grobid.py` | GROBID `processReferences` + TEI parsing |
 | `dedupe.py` | Duplicate grouping (union-find over DOI/arXiv/normalized title) + merge (re-points all FKs) |
@@ -64,7 +65,7 @@ HTTP clients of that same API and run on other machines.
   (login, reader, manuscript editor).
 - `views/` — one file per screen: Home, Library, Paper, Reader, Project,
   Manuscript, Settings, Login. `components/` — Modal, PaperList,
-  CitationGraph, LibraryInsights.
+  CitationGraph, CitationGaps, LibraryInsights.
 - Jobs UX pattern: POST returns `202 {id,...}` → poll `/api/jobs/{id}`
   every ~1.5s → apply report; resume tracking on page load via
   `/api/libraries/{id}/jobs`.

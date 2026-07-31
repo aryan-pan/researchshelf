@@ -1,6 +1,6 @@
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.responses import PlainTextResponse
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -16,6 +16,7 @@ from ..deps import (
     get_project_with_role,
     project_role,
 )
+from ..gaps import citation_gaps
 from ..models import (
     LibraryMember,
     Manuscript,
@@ -34,6 +35,7 @@ from ..models import (
     User,
 )
 from ..schemas import (
+    CitationGapOut,
     CitationRefreshReport,
     FeedCreate,
     FeedOut,
@@ -594,6 +596,21 @@ def project_graph(
     work relates internally."""
     project = _get_project(db, user, project_id)
     return build_graph(db, _project_papers(db, project), user.id)
+
+
+@router.get("/{project_id}/gaps", response_model=list[CitationGapOut])
+def project_gaps(
+    project_id: int,
+    min_shared: int = Query(2, ge=1, le=50),
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """Works this project's papers cite that no library the caller can read
+    holds — the citation chains a literature review is otherwise walked by
+    hand. Reads stored reference rows only; run "fetch citations" first to
+    fill them."""
+    project = _get_project(db, user, project_id)
+    return citation_gaps(db, user, project, min_shared)
 
 
 @router.post("/{project_id}/citations/refresh", response_model=CitationRefreshReport)
