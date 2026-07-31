@@ -16,11 +16,29 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from . import grobid, integrity
+from .dedupe import normalized_title
 from .models import Paper, PaperReference, ReadingState, RetractionStatus
 
 logger = logging.getLogger(__name__)
 
 S2_API = "https://api.semanticscholar.org/graph/v1/paper/{key}/references"
+
+MIN_TITLE_KEY_LEN = 20
+
+
+def match_keys(doi: str | None, arxiv_id: str | None, title: str | None) -> list[str]:
+    """Identity keys for a work, most reliable first. Two records — papers,
+    references, or one of each — are the same work when any key matches.
+    Titles need enough characters to be discriminating."""
+    keys = []
+    if doi:
+        keys.append(f"doi:{doi.strip().lower()}")
+    if arxiv_id:
+        keys.append(f"arxiv:{arxiv_id.strip()}")
+    normalized = normalized_title(title or "")
+    if len(normalized) >= MIN_TITLE_KEY_LEN:
+        keys.append(f"title:{normalized}")
+    return keys
 
 
 def fetch_references_s2(
@@ -128,10 +146,12 @@ def refresh_papers(
 
 def build_graph(db: Session, papers: list[Paper], user_id: int) -> dict:
     """Nodes for the given papers; edges where one paper's stored references
-    match another's DOI/arXiv id."""
+    match another's identity keys."""
     paper_ids = [p.id for p in papers]
-    by_doi = {p.doi.lower(): p.id for p in papers if p.doi}
-    by_arxiv = {p.arxiv_id: p.id for p in papers if p.arxiv_id}
+    index: dict[str, int] = {}
+    for paper in papers:
+        for key in match_keys(paper.doi, paper.arxiv_id, paper.title):
+            index[key] = paper.id
 
     states = dict(
         db.execute(
@@ -156,11 +176,10 @@ def build_graph(db: Session, papers: list[Paper], user_id: int) -> dict:
         for ref in db.scalars(
             select(PaperReference).where(PaperReference.paper_id.in_(paper_ids))
         ):
-            target = None
-            if ref.doi and ref.doi.lower() in by_doi:
-                target = by_doi[ref.doi.lower()]
-            elif ref.arxiv_id and ref.arxiv_id in by_arxiv:
-                target = by_arxiv[ref.arxiv_id]
+            target = next(
+                (index[key] for key in match_keys(ref.doi, ref.arxiv_id, ref.title) if key in index),
+                None,
+            )
             if target and target != ref.paper_id:
                 edges.add((ref.paper_id, target))
 

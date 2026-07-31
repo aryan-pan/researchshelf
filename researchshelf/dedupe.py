@@ -37,7 +37,9 @@ from .models import (
 _STATUS_ORDER = {ReadingStatus.unread: 0, ReadingStatus.reading: 1, ReadingStatus.read: 2}
 
 
-def _normalized_title(title: str) -> str:
+def normalized_title(title: str) -> str:
+    """The one title normalizer for work identity — duplicate grouping here
+    and reference matching in `citations` both key off it."""
     return re.sub(r"[^a-z0-9]", "", title.lower())
 
 
@@ -64,7 +66,7 @@ def find_duplicates(db: Session, library_id: int) -> list[list[Paper]]:
             keys.append(f"doi:{paper.doi.lower()}")
         if paper.arxiv_id:
             keys.append(f"arxiv:{paper.arxiv_id}")
-        title = _normalized_title(paper.title)
+        title = normalized_title(paper.title)
         if len(title) >= 20:
             keys.append(f"title:{title}")
         for key in keys:

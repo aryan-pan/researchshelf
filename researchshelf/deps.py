@@ -113,6 +113,16 @@ def get_paper_with_role(db: Session, user: User, paper_id: int, minimum: Role) -
     return paper
 
 
+def accessible_library_ids(db: Session, user: User) -> list[int] | None:
+    """Library ids the caller can read, or None for an admin (meaning all).
+    For queries that span libraries rather than open one."""
+    if user.is_admin:
+        return None
+    return list(
+        db.scalars(select(LibraryMember.library_id).where(LibraryMember.user_id == user.id))
+    )
+
+
 def accessible_project_ids(db: Session, user: User):
     """Subquery of the projects the caller owns or collaborates on — the one
     rule deciding which projects their lists, manuscripts, and search see."""

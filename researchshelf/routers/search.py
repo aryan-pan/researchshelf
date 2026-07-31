@@ -12,10 +12,14 @@ from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from .. import discovery, fts
-from ..deps import accessible_project_ids, get_current_user, get_db
+from ..deps import (
+    accessible_library_ids,
+    accessible_project_ids,
+    get_current_user,
+    get_db,
+)
 from ..models import (
     Annotation,
-    LibraryMember,
     Manuscript,
     Note,
     Paper,
@@ -39,15 +43,6 @@ def _key(result: dict) -> str:
     return "title:" + _NORM.sub("", (result.get("title") or "").lower())[:60]
 
 
-def _accessible_library_ids(db: Session, user: User) -> list[int] | None:
-    """Library ids the user can read, or None for an admin (meaning all)."""
-    if user.is_admin:
-        return None
-    return list(
-        db.scalars(select(LibraryMember.library_id).where(LibraryMember.user_id == user.id))
-    )
-
-
 def _trim(value: str, limit: int = 160) -> str:
     value = " ".join((value or "").split())
     return value if len(value) <= limit else value[: limit - 1] + "…"
@@ -67,7 +62,7 @@ def search_mine(
     if len(q) < 2:
         return []
     pattern = f"%{q}%"
-    library_ids = _accessible_library_ids(db, user)
+    library_ids = accessible_library_ids(db, user)
     hits: list[MineHit] = []
 
     papers = select(Paper)

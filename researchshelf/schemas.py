@@ -520,6 +520,25 @@ class GraphOut(BaseModel):
     edges: list[GraphEdge]
 
 
+class GapCitingPaper(BaseModel):
+    id: int
+    title: str
+
+
+class CitationGapOut(BaseModel):
+    """A work the project's papers cite that no accessible library holds.
+    Reference rows carry no author list, so the record is what the
+    bibliographies gave us plus who cited it."""
+
+    key: str
+    title: str
+    year: int | None = None
+    doi: str | None = None
+    arxiv_id: str | None = None
+    citing_count: int
+    citing_papers: list[GapCitingPaper]
+
+
 class ProjectCreate(BaseModel):
     name: str = Field(min_length=1)
     description_md: str = ""
