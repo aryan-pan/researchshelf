@@ -144,14 +144,34 @@ def refresh_papers(
     return {"papers_updated": updated, "references_added": added_total, "failed": failed}
 
 
-def build_graph(db: Session, papers: list[Paper], user_id: int) -> dict:
-    """Nodes for the given papers; edges where one paper's stored references
-    match another's identity keys."""
-    paper_ids = [p.id for p in papers]
+def identifier_index(papers: list[Paper]) -> dict[str, int]:
+    """Identity keys for the papers in scope, mapped to their paper id."""
     index: dict[str, int] = {}
     for paper in papers:
         for key in match_keys(paper.doi, paper.arxiv_id, paper.title):
             index[key] = paper.id
+    return index
+
+
+def resolve_reference(
+    ref: PaperReference, index: dict[str, int], match_titles: bool = True
+) -> int | None:
+    """The paper a reference row points at, or None. `match_keys` orders keys
+    so identifiers win over titles; pass `match_titles=False` to require an
+    identifier, since a shared title is weaker evidence than a shared DOI."""
+    for key in match_keys(ref.doi, ref.arxiv_id, ref.title):
+        if key.startswith("title:") and not match_titles:
+            continue
+        if key in index:
+            return index[key]
+    return None
+
+
+def build_graph(db: Session, papers: list[Paper], user_id: int) -> dict:
+    """Nodes for the given papers; edges where one paper's stored references
+    match another's identity keys."""
+    paper_ids = [p.id for p in papers]
+    index = identifier_index(papers)
 
     states = dict(
         db.execute(
@@ -176,10 +196,7 @@ def build_graph(db: Session, papers: list[Paper], user_id: int) -> dict:
         for ref in db.scalars(
             select(PaperReference).where(PaperReference.paper_id.in_(paper_ids))
         ):
-            target = next(
-                (index[key] for key in match_keys(ref.doi, ref.arxiv_id, ref.title) if key in index),
-                None,
-            )
+            target = resolve_reference(ref, index)
             if target and target != ref.paper_id:
                 edges.add((ref.paper_id, target))
 

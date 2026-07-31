@@ -670,6 +670,10 @@ many cite them and added by identifier in one click).
   cite keys resolving to nothing, cited papers that have been retracted or
   superseded by a published version, and project reading the draft never
   used.
+- Inline citation suggestions while writing: the passage under the cursor
+  is ranked against the shelf on relevance, co-citation with the draft's
+  current references, and the writer's own reading, every suggestion
+  carrying the reason it surfaced and papers already cited left out.
 
 **Next — reading depth**
 Citation refresh as a background job for large libraries.
