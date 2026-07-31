@@ -14,6 +14,7 @@ from .routers import (
     admin,
     annotations,
     auth,
+    evidence,
     libraries,
     manuscripts,
     me,
@@ -73,6 +74,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(projects.router)
     app.include_router(manuscripts.router)
     app.include_router(search.router)
+    app.include_router(evidence.router)
     app.include_router(shares.router)
     app.include_router(shares.public_router)
 
