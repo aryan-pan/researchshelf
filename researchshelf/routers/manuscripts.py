@@ -44,6 +44,8 @@ from ..richtext import (
     set_mode,
 )
 from ..schemas import (
+    CitationSuggestionsOut,
+    CitationSuggestRequest,
     JobOut,
     ManuscriptAudit,
     ManuscriptCreate,
@@ -53,6 +55,7 @@ from ..schemas import (
     ManuscriptOut,
     ManuscriptPatch,
 )
+from ..suggest import suggest_citations
 
 router = APIRouter(prefix="/api/manuscripts", tags=["manuscripts"])
 
@@ -468,3 +471,18 @@ def audit_manuscript(
     Pure database work — no network, no job."""
     manuscript = _get_manuscript(db, user, manuscript_id)
     return run_audit(db, manuscript, user)
+
+
+@router.post("/{manuscript_id}/suggest-citations", response_model=CitationSuggestionsOut)
+def suggest_citations_endpoint(
+    manuscript_id: int,
+    req: CitationSuggestRequest,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """Papers worth citing in the passage being written, ranked on passage
+    relevance, co-citation with the draft's current references, and the
+    writer's own reading. Each suggestion says why it surfaced; papers the
+    draft already cites are left out. Local data only — no network."""
+    manuscript = _get_manuscript(db, user, manuscript_id)
+    return suggest_citations(db, user, manuscript, req.text, req.limit)

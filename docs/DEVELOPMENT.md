@@ -38,6 +38,7 @@ HTTP clients of that same API and run on other machines.
 | `discovery.py` | Project-inbox sources: arXiv search, OpenAlex search, RSS/Atom feed parsing |
 | `citations.py` | Reference fetching (Semantic Scholar → GROBID fallback), graph building (edges resolved at query time by `match_keys`, the shared DOI/arXiv/normalized-title work matcher) |
 | `gaps.py` | Project citation gaps: groups stored references by `citations.match_keys`, drops what the caller's libraries already hold, ranks by how many project papers cite them |
+| `suggest.py` | Inline citation suggestions for the editor: passage → salient terms, ranked on relevance + co-citation + engagement, each with a reason |
 | `integrity.py` | Research integrity sweeps: retraction watch (Crossref `update-to`), preprint→published detection (Crossref title search), external cited-by counts (OpenAlex) |
 | `grobid.py` | GROBID `processReferences` + TEI parsing |
 | `dedupe.py` | Duplicate grouping (union-find over DOI/arXiv/normalized title) + merge (re-points all FKs) |
