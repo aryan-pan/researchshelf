@@ -18,6 +18,7 @@ from ..deps import (
 )
 from ..models import (
     LibraryMember,
+    Manuscript,
     Note,
     Paper,
     Project,
@@ -27,6 +28,8 @@ from ..models import (
     ProjectSuggestion,
     ReadingState,
     Role,
+    Share,
+    ShareScope,
     SuggestionStatus,
     User,
 )
@@ -194,6 +197,20 @@ def delete_project(
     user: User = Depends(get_current_user),
 ):
     project = _get_project(db, user, project_id, Role.owner)
+    # Unbind manuscripts first. SQLite reuses row ids, so a manuscript left
+    # pointing at a deleted project id becomes readable and writable by
+    # whoever is handed that id next.
+    for manuscript in db.scalars(
+        select(Manuscript).where(Manuscript.project_id == project.id)
+    ):
+        manuscript.project_id = None
+    # Public links die with their target rather than reviving on a reused id.
+    for share in db.scalars(
+        select(Share).where(
+            Share.scope == ShareScope.project, Share.target_id == project.id
+        )
+    ):
+        db.delete(share)
     for model in (ProjectPaper, ProjectSuggestion, ProjectFeed, ProjectMember):
         for row in db.scalars(select(model).where(model.project_id == project.id)):
             db.delete(row)

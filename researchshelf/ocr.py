@@ -133,6 +133,10 @@ def run_library_ocr(db: Session, library_id: int, data_dir: Path) -> dict:
             _store_ocr_text(db, paper, text, data_dir)
             processed += 1
         except Exception as exc:
+            # Leave the session usable for the remaining papers — without this
+            # one failure turns every later paper into a PendingRollbackError
+            # while its sidecar is already on disk.
+            db.rollback()
             logger.warning("library OCR failed for paper %s: %s", paper.id, exc)
             errors.append(f"{paper.title or paper.file_path}: {exc}")
 

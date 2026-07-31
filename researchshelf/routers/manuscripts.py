@@ -191,6 +191,15 @@ def update_manuscript(
 ):
     manuscript = _get_manuscript(db, user, manuscript_id, Role.editor)
     updates = req.model_dump(exclude_unset=True)
+    if "project_id" in updates and updates["project_id"] != manuscript.project_id:
+        # Re-binding decides who can reach this manuscript, so only its author
+        # may do it, and only into a project they can already write.
+        if manuscript.owner_id != user.id and not user.is_admin:
+            raise HTTPException(
+                status.HTTP_403_FORBIDDEN, "Only the author can move a manuscript"
+            )
+        if updates["project_id"] is not None:
+            get_project_with_role(db, user, updates["project_id"], Role.editor)
     for field, value in updates.items():
         setattr(manuscript, field, value)
     db.commit()
@@ -327,6 +336,8 @@ def compile_endpoint(
     data_dir = settings.data_dir
     rich = get_mode(db, manuscript.id) == MODE_RICH
 
+    author_id = user.id
+
     def work(job_db: Session) -> dict:
         job_manuscript = job_db.get(Manuscript, manuscript.id)
         source = (
@@ -334,7 +345,13 @@ def compile_endpoint(
             if rich
             else None
         )
-        return compile_manuscript(job_db, job_manuscript, data_dir, source=source)
+        return compile_manuscript(
+            job_db,
+            job_manuscript,
+            data_dir,
+            source=source,
+            author=job_db.get(User, author_id),
+        )
 
     return request.app.state.jobs.start("latex", 0, work, user_id=user.id)
 
@@ -366,7 +383,7 @@ def export_docx(
 ):
     """Export to Word as a background job; poll GET /api/jobs/{id}, then
     download GET /api/manuscripts/{id}/docx."""
-    manuscript = _get_manuscript(db, user, manuscript_id)
+    manuscript = _get_manuscript(db, user, manuscript_id, Role.editor)
     if not docx_available():
         raise HTTPException(422, DOCX_MISSING)
     data_dir = settings.data_dir

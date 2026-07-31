@@ -1,11 +1,10 @@
-import importlib.util
 import platform
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from .. import __version__, server_settings
+from .. import __version__, server_settings, tts
 from ..config import Settings
 from ..deps import (
     get_current_user,
@@ -145,32 +144,20 @@ def setup_status(
         )
     )
     provider = s["tts_provider"]
+    # Same check the narration endpoint enforces, so the checklist can never
+    # promise something the endpoint would refuse (or vice versa).
+    tts_ready, tts_reason = tts.readiness(s)
     if not provider:
-        tts_ready, tts_summary, tts_action = False, "Off — no narration on paper pages.", (
-            "Pick a text-to-speech provider below to enable listening."
-        )
-    elif provider == "kokoro":
-        installed = importlib.util.find_spec("kokoro") is not None
-        tts_ready = installed
+        tts_summary = "Off — no narration on paper pages."
+    elif tts_ready:
         tts_summary = (
             "Ready — Kokoro narrates locally, nothing leaves the server."
-            if installed
-            else "Kokoro selected but its package isn't installed."
-        )
-        tts_action = None if installed else (
-            'Install the extra: uv tool install --force "researchshelf[tts]" '
-            "plus the espeak-ng system package."
+            if provider == "kokoro"
+            else f"Ready — narrating with {provider}."
         )
     else:
-        key_name = "openai_api_key" if provider == "openai" else "elevenlabs_api_key"
-        has_key = bool(s[key_name])
-        tts_ready = has_key
-        tts_summary = (
-            f"Ready — narrating with {provider}."
-            if has_key
-            else f"{provider} selected but its API key is missing."
-        )
-        tts_action = None if has_key else f"Add the {provider} API key below."
+        tts_summary = tts_reason
+    tts_action = None if tts_ready else tts_reason
     items.append(
         SetupItem(
             key="tts", title="Listening (narration)", ready=tts_ready,

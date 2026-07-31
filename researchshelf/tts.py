@@ -15,6 +15,7 @@ audio file under the data directory. API providers return MP3 segments,
 which concatenate into a valid stream; Kokoro produces one WAV.
 """
 
+import importlib.util
 import io
 import re
 import wave
@@ -132,6 +133,37 @@ def _kokoro_wav(chunks: list[str], voice: str) -> bytes:
         wav.setframerate(24_000)
         wav.writeframes(pcm.tobytes())
     return out.getvalue()
+
+
+def readiness(conf: dict[str, str]) -> tuple[bool, str]:
+    """Can this server actually narrate right now? Returns (ready, reason).
+
+    One definition, used by both the setup checklist and the endpoint that
+    starts a narration — otherwise the checklist can say "not ready" while
+    the endpoint accepts the request and fails asynchronously.
+    """
+    provider = conf.get("tts_provider", "")
+    if not provider:
+        return False, (
+            "No text-to-speech provider is configured. An admin can pick one "
+            "under Settings → Server → Listening."
+        )
+    if provider == "kokoro":
+        if importlib.util.find_spec("kokoro") is None:
+            return False, (
+                "Kokoro is selected but its package isn't installed on the "
+                'server. Install the extra: uv tool install --force '
+                '"researchshelf[tts]" plus the espeak-ng system package.'
+            )
+        return True, ""
+    key_name = "openai_api_key" if provider == "openai" else "elevenlabs_api_key"
+    if not conf.get(key_name):
+        return False, (
+            f"{provider} is selected as the text-to-speech provider but its "
+            "API key is missing. An admin can add it under Settings → Server "
+            "→ Listening."
+        )
+    return True, ""
 
 
 def synthesize(chunks: list[str], conf: dict[str, str]) -> tuple[bytes, str]:
