@@ -699,3 +699,38 @@ class PublicShareOut(BaseModel):
     allow_downloads: bool
     paper_count: int
     papers: list[PublicPaperOut]
+
+
+class AuditedPaper(BaseModel):
+    """A cited (or pointedly uncited) paper, with enough to render a row."""
+
+    paper_id: int
+    library_id: int
+    title: str
+    authors: list[str]
+    year: int | None
+    citekey: str
+
+
+class RetractedCitation(AuditedPaper):
+    source: str
+    source_url: str | None
+    checked_at: datetime
+
+
+class SupersededCitation(AuditedPaper):
+    published_doi: str
+    published_venue: str | None
+    published_year: int | None
+
+
+class ManuscriptAudit(BaseModel):
+    """What a draft cites and what is wrong with it, before submission."""
+
+    manuscript_id: int
+    cited_count: int
+    cites_everything: bool
+    unresolved: list[str]
+    retracted: list[RetractedCitation]
+    superseded: list[SupersededCitation]
+    uncited_project_papers: list[AuditedPaper]

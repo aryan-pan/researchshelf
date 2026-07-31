@@ -10,6 +10,8 @@ import { api, apiForm } from '../api.js'
 import { formatSize } from '../format.js'
 import { renderMarkdown, wordCount } from '../markdown.js'
 import Modal from '../components/Modal.vue'
+import ManuscriptAudit from '../components/ManuscriptAudit.vue'
+const showAudit = ref(false)
 
 const props = defineProps({ id: String })
 
@@ -362,6 +364,9 @@ async function rename() {
       <div class="ms-actions">
         <span v-if="rich" class="muted small word-count">{{ words }} words</span>
         <button class="btn" @click="openCite">❝ Cite</button>
+        <button class="btn" :class="{ 'panel-toggle-active': showAudit }"
+          title="Check this draft before you submit it"
+          @click="showAudit = true">✓ Check draft</button>
         <button class="btn" :class="{ 'panel-toggle-active': showFiles }"
           @click="showFiles = !showFiles">🗎 Files</button>
         <template v-if="rich">
@@ -498,6 +503,8 @@ async function rename() {
       </ul>
       <p v-if="!citeResults.length" class="muted small">No matches in this library.</p>
     </Modal>
+
+    <ManuscriptAudit v-if="showAudit" :id="id" @close="showAudit = false" />
   </div>
 </template>
 
