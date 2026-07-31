@@ -10,6 +10,13 @@ from researchshelf import mcp_server
 from researchshelf.config import Settings
 from researchshelf.main import create_app
 
+# The sidecar degrades to a friendly error without the mcp extra; the suite
+# skips rather than failing, the same way the LaTeX tests skip without an
+# engine.
+pytestmark = pytest.mark.skipif(
+    mcp_server.FastMCP is None, reason="the mcp extra is not installed"
+)
+
 
 @pytest.fixture
 def mcp_setup(tmp_path: Path):
