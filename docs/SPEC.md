@@ -664,6 +664,11 @@ compile/preview, cite-from-shelf, and PDF/Word export, and public
 read-only share links (library, collection, or project) with scoped
 BibTeX export.
 
+- Pre-submission manuscript audit: one check from the editor that names
+  cite keys resolving to nothing, cited papers that have been retracted or
+  superseded by a published version, and project reading the draft never
+  used.
+
 **Next — reading depth**
 Citation refresh as a background job for large libraries.
 
