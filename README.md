@@ -1,9 +1,9 @@
 # ResearchShelf
 
-Self-hosted, server-first library for research papers — Audiobookshelf/Plex
-for PDFs, Zotero-adjacent but built for your own hardware. Point it at a
-folder of papers and it indexes, enriches, and serves them to your whole
-team, in any browser, on any device.
+Self-hosted, server-first library for research papers — Zotero-adjacent,
+but built for your own hardware. Point it at a folder of papers and it
+indexes, enriches, and serves them to your whole team, in any browser, on
+any device.
 
 **Why not just Zotero?** Zotero is a great desktop client, but shared group
 libraries route through zotero.org (storage quotas, your files on their
