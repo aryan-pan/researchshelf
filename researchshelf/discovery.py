@@ -120,7 +120,9 @@ def fetch_openalex(
 
 def parse_openalex(payload: dict) -> list[dict]:
     suggestions = []
-    for work in payload.get("results", []):
+    for work in payload.get("results") or []:
+        if not isinstance(work, dict):
+            continue
         doi = (work.get("doi") or "").removeprefix("https://doi.org/") or None
         location = work.get("primary_location") or {}
         source = location.get("source") or {}
@@ -131,11 +133,7 @@ def parse_openalex(payload: dict) -> list[dict]:
         suggestions.append(
             {
                 "title": work.get("title") or "",
-                "authors": [
-                    a.get("author", {}).get("display_name")
-                    for a in work.get("authorships", [])[:6]
-                    if a.get("author", {}).get("display_name")
-                ],
+                "authors": _openalex_authors(work.get("authorships")),
                 "year": work.get("publication_year"),
                 "venue": source.get("display_name"),
                 "doi": doi,
@@ -149,12 +147,21 @@ def parse_openalex(payload: dict) -> list[dict]:
     return suggestions
 
 
+def _openalex_authors(authorships: list | None, limit: int = 6) -> list[str]:
+    names = []
+    for authorship in (authorships or [])[:limit]:
+        author = (authorship or {}).get("author") or {}
+        if name := author.get("display_name"):
+            names.append(name)
+    return names
+
+
 def _reconstruct_abstract(inverted: dict | None, max_chars: int = 1200) -> str | None:
     if not inverted:
         return None
     positions: list[tuple[int, str]] = []
     for word, indexes in inverted.items():
-        positions.extend((i, word) for i in indexes)
+        positions.extend((i, word) for i in indexes or [])
     text = " ".join(word for _, word in sorted(positions))
     return text[:max_chars] or None
 

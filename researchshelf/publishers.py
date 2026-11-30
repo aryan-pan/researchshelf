@@ -76,7 +76,7 @@ def _springer(doi: str, key: str, timeout: float) -> dict | None:
     rec = records[0]
     return {
         "title": rec.get("title") or "",
-        "authors": [c.get("creator", "") for c in rec.get("creators", []) if c.get("creator")],
+        "authors": [c.get("creator", "") for c in rec.get("creators") or [] if c.get("creator")],
         "year": _year(rec.get("publicationDate")),
         "venue": rec.get("publicationName"),
         "doi": doi,

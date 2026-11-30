@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from conftest import auth
+from conftest import auth, use_real_fetcher
 from fastapi.testclient import TestClient
 from test_api import create_library
 from test_uploads import pdf_bytes
@@ -142,6 +142,7 @@ def test_publisher_metadata_fallback(
         def json(self):
             return ELSEVIER_PAYLOAD
 
+    use_real_fetcher(monkeypatch, publishers, "_elsevier")
     monkeypatch.setattr(publishers.httpx, "get", lambda *a, **kw: FakeResponse())
     monkeypatch.setattr(resolver, "_crossref_metadata", lambda doi, timeout, **kw: None)
     monkeypatch.setattr(resolver, "_unpaywall_pdf_url", lambda doi, email, timeout: None)
@@ -160,7 +161,9 @@ def test_publisher_metadata_fallback(
     assert paper["abstract"] == "The abstract publishers keep behind keys."
 
 
-def test_publisher_parsers():
+def test_publisher_parsers(monkeypatch):
+    use_real_fetcher(monkeypatch, publishers, "_springer")
+    use_real_fetcher(monkeypatch, publishers, "_ieee")
     springer = {
         "records": [
             {
@@ -216,3 +219,21 @@ def test_publisher_parsers():
         assert pub.fetch_metadata("10.1109/x", {}) is None  # no keys configured
     finally:
         pub.httpx.get = orig_get
+
+
+def test_springer_parser_tolerates_null_creators(monkeypatch):
+    use_real_fetcher(monkeypatch, publishers, "_springer")
+
+    class FakeResponse:
+        status_code = 200
+
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return {"records": [{"title": "No Creators Listed", "creators": None}]}
+
+    monkeypatch.setattr(publishers.httpx, "get", lambda *a, **kw: FakeResponse())
+    meta = publishers.fetch_metadata("10.1007/x", {"springer_api_key": "k"})
+    assert meta["title"] == "No Creators Listed"
+    assert meta["authors"] == []

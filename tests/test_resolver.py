@@ -1,12 +1,12 @@
 from pathlib import Path
 
 import pytest
-from conftest import auth
+from conftest import auth, use_real_fetcher
 from fastapi.testclient import TestClient
 from test_api import create_library
 from test_uploads import pdf_bytes
 
-from researchshelf import discovery, resolver
+from researchshelf import discovery, metadata, resolver
 
 ARXIV_ATOM = """<?xml version="1.0" encoding="UTF-8"?>
 <feed xmlns="http://www.w3.org/2005/Atom" xmlns:arxiv="http://arxiv.org/schemas/atom">
@@ -78,6 +78,7 @@ def _stub_arxiv_fetch(monkeypatch):
         def raise_for_status(self):
             pass
 
+    use_real_fetcher(monkeypatch, resolver, "_arxiv_metadata")
     monkeypatch.setattr(resolver.httpx, "get", lambda *a, **kw: FakeResponse())
     monkeypatch.setattr(resolver, "_download_pdf", lambda url, timeout=60: pdf_bytes("Reformer"))
 
@@ -185,3 +186,46 @@ def test_notes_export_includes_highlights(
     assert "## Shared Paper" in export
     assert "> the scaling factor matters (p.3)" in export
     assert "**Admin:** check against T5" in export
+
+
+def test_parse_openalex_tolerates_null_fields():
+    payload = {
+        "results": [
+            None,
+            {
+                "title": "Sparse Everything",
+                "authorships": None,
+                "primary_location": None,
+                "abstract_inverted_index": {"Sparse": [0], "wins.": None},
+            },
+            {
+                "title": "Two Authors",
+                "authorships": [
+                    None,
+                    {"author": None},
+                    {"author": {"display_name": None}},
+                    {"author": {"display_name": "Grace Hopper"}},
+                ],
+            },
+        ]
+    }
+    items = discovery.parse_openalex(payload)
+    assert [i["title"] for i in items] == ["Sparse Everything", "Two Authors"]
+    assert items[0]["authors"] == []
+    assert items[0]["abstract"] == "Sparse"
+    assert items[1]["authors"] == ["Grace Hopper"]
+    assert discovery.parse_openalex({"results": None}) == []
+
+
+def test_crossref_work_treats_null_message_as_failure(monkeypatch):
+    use_real_fetcher(monkeypatch, metadata, "crossref_work")
+
+    class FakeResponse:
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return {"status": "ok", "message": None}
+
+    monkeypatch.setattr(metadata.httpx, "get", lambda *a, **kw: FakeResponse())
+    assert metadata.crossref_work("10.1/x", 5, enabled=True) is None

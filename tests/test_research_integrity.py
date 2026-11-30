@@ -293,3 +293,35 @@ def test_find_published_version_rejects_preprint_type_results(monkeypatch):
         },
     )
     assert integrity.find_published_version("Attention Is All You Need", timeout=5) is None
+
+
+def test_check_retraction_tolerates_null_update_entries(monkeypatch):
+    monkeypatch.setattr(
+        integrity,
+        "crossref_work",
+        lambda doi, timeout, **kw: {
+            "update-to": [None, {"type": None}, {"type": "retraction", "DOI": "10.1/r"}]
+        },
+    )
+    assert integrity.check_retraction("10.1/paper", timeout=5) == {
+        "retracted": True,
+        "source_url": "https://doi.org/10.1/r",
+    }
+    monkeypatch.setattr(
+        integrity, "crossref_work", lambda doi, timeout, **kw: {"update-to": None}
+    )
+    assert integrity.check_retraction("10.1/paper", timeout=5) == {
+        "retracted": False,
+        "source_url": None,
+    }
+
+
+def test_find_published_version_tolerates_null_title(monkeypatch):
+    monkeypatch.setattr(
+        integrity,
+        "crossref_title_search",
+        lambda title, timeout=15: {
+            "type": "journal-article", "title": [None], "DOI": "10.1/j",
+        },
+    )
+    assert integrity.find_published_version("Sparse Attention Revisited") is None
