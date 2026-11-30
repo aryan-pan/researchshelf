@@ -701,5 +701,4 @@ institutional deployments.
 - **Deployment**: single Docker image (multi-stage: Node builds the SPA,
   Python serves it); docker-compose ships an optional `grobid` profile
   (`meilisearch`, `ollama` may follow). Also runs bare on Linux, macOS, and
-  Windows — release wheels bundle the built UI, and CI runs the test suite
-  on all three platforms.
+  Windows — release wheels bundle the built UI.
