@@ -145,7 +145,7 @@ graph, semantic search, MCP server).
 
 ## Quickstart
 
-Runs on Linux, macOS, and Windows (Python 3.11+); CI tests all three.
+Runs on Linux, macOS, and Windows (Python 3.11+).
 `RESEARCHSHELF_HOST` / `RESEARCHSHELF_PORT` / `RESEARCHSHELF_DATA_DIR`
 override the defaults (`0.0.0.0`, `8340`, `./data`).
 
