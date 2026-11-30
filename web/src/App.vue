@@ -1,7 +1,7 @@
 <script setup>
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
-import { api, currentUser, loadCurrentUser, logout, token } from './api.js'
+import { api, currentUser, flash, loadCurrentUser, logout, token } from './api.js'
 import { loadPrefs } from './prefs.js'
 import FindPapers from './components/FindPapers.vue'
 
@@ -9,6 +9,13 @@ const route = useRoute()
 const bare = computed(() => route.meta.bare)
 const serverName = ref('ResearchShelf')
 const showFind = ref(false)
+let flashTimer = null
+
+watch(flash, (message) => {
+  clearTimeout(flashTimer)
+  if (message) flashTimer = setTimeout(() => (flash.value = ''), 8000)
+})
+watch(() => route.path, () => (flash.value = ''))
 
 function onKey(e) {
   if (bare.value || !currentUser.value) return
@@ -33,12 +40,19 @@ onMounted(async () => {
   } catch {}
 })
 
-onUnmounted(() => window.removeEventListener('keydown', onKey))
+onUnmounted(() => {
+  window.removeEventListener('keydown', onKey)
+  clearTimeout(flashTimer)
+})
 </script>
 
 <template>
+  <div v-if="flash" class="flash" role="alert">
+    <span>{{ flash }}</span>
+    <button class="btn btn-ghost btn-icon" aria-label="Dismiss" @click="flash = ''">✕</button>
+  </div>
   <div v-if="bare" class="bare">
-    <router-view />
+    <router-view :key="route.path" />
   </div>
   <div v-else class="shell">
     <header class="topbar">
@@ -56,7 +70,7 @@ onUnmounted(() => window.removeEventListener('keydown', onKey))
       </div>
     </header>
     <main class="content">
-      <router-view />
+      <router-view :key="route.path" />
     </main>
     <FindPapers v-if="showFind" @close="showFind = false" />
   </div>
@@ -64,6 +78,28 @@ onUnmounted(() => window.removeEventListener('keydown', onKey))
 
 <style scoped>
 .bare { height: 100dvh; }
+
+.flash {
+  position: fixed;
+  left: 16px;
+  right: 16px;
+  bottom: calc(20px + env(safe-area-inset-bottom));
+  z-index: 100;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: fit-content;
+  max-width: 560px;
+  margin: 0 auto;
+  padding: 8px 8px 8px 16px;
+  background: var(--danger-soft);
+  color: var(--danger);
+  border: 1px solid var(--danger);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-lg);
+  font-size: 14px;
+}
+.flash .btn { color: inherit; flex: none; }
 
 .shell {
   min-height: 100dvh;

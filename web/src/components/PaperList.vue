@@ -1,6 +1,8 @@
 <script setup>
 defineProps({
   papers: { type: Array, required: true },
+  // Declared emits never reach $attrs, so the parent opts in explicitly.
+  removable: { type: Boolean, default: false },
 })
 const emit = defineEmits(['remove'])
 
@@ -50,7 +52,7 @@ function authorsLine(paper) {
             class="badge" :title="`${paper.cited_by_count} citations (OpenAlex)`"
           >❞ {{ paper.cited_by_count }}</span>
           <button
-            v-if="$attrs.onRemove"
+            v-if="removable"
             class="btn btn-ghost btn-icon remove"
             title="Remove from project"
             @click.prevent="emit('remove', paper)"
