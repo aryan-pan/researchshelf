@@ -1,7 +1,7 @@
 <script setup>
 import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { api, downloadText, pollJob } from '../api.js'
+import { api, downloadText, pollJob, reportError } from '../api.js'
 import CitationGaps from '../components/CitationGaps.vue'
 import CitationGraph from '../components/CitationGraph.vue'
 import Modal from '../components/Modal.vue'
@@ -52,6 +52,7 @@ const members = ref([])
 const showCollaborators = ref(false)
 const newMember = ref({ email: '', role: 'editor' })
 const memberError = ref('')
+const loadError = ref('')
 const canEdit = computed(() => ['editor', 'owner'].includes(project.value?.my_role))
 const canOwn = computed(() => project.value?.my_role === 'owner')
 
@@ -69,23 +70,34 @@ const visibleSuggestions = computed(() =>
 
 onMounted(async () => {
   await load()
-  if (tab.value === 'graph') await loadGraph()
+  if (!project.value) return
+  if (tab.value === 'graph') await loadGraph().catch((e) => reportError(e, "Couldn't load the graph"))
   autoRefresh()
 })
 
 async function load() {
-  const [proj, projPapers, pending, projFeeds, allManuscripts] = await Promise.all([
+  loadError.value = ''
+  const results = await Promise.allSettled([
     api(`/api/projects/${props.id}`),
     api(`/api/projects/${props.id}/papers`),
     api(`/api/projects/${props.id}/suggestions`),
     api(`/api/projects/${props.id}/feeds`),
     api('/api/manuscripts'),
   ])
-  project.value = proj
-  papers.value = projPapers
-  suggestions.value = pending
-  feeds.value = projFeeds
-  manuscripts.value = allManuscripts.filter((m) => m.project_id === Number(props.id))
+  const [proj, projPapers, pending, projFeeds, allManuscripts] = results
+  if (proj.status === 'rejected') {
+    loadError.value = proj.reason.message
+    return
+  }
+  project.value = proj.value
+  if (projPapers.status === 'fulfilled') papers.value = projPapers.value
+  if (pending.status === 'fulfilled') suggestions.value = pending.value
+  if (projFeeds.status === 'fulfilled') feeds.value = projFeeds.value
+  if (allManuscripts.status === 'fulfilled') {
+    manuscripts.value = allManuscripts.value.filter((m) => m.project_id === Number(props.id))
+  }
+  const failed = results.find((r) => r.status === 'rejected')
+  if (failed) loadError.value = `Parts of this project couldn't load: ${failed.reason.message}`
 }
 
 function openNewManuscript() {
@@ -130,8 +142,13 @@ async function addFeed() {
 }
 
 async function removeFeed(feed) {
-  await api(`/api/projects/${props.id}/feeds/${feed.id}`, { method: 'DELETE' })
-  feeds.value = feeds.value.filter((f) => f.id !== feed.id)
+  feedError.value = ''
+  try {
+    await api(`/api/projects/${props.id}/feeds/${feed.id}`, { method: 'DELETE' })
+    feeds.value = feeds.value.filter((f) => f.id !== feed.id)
+  } catch (e) {
+    feedError.value = e.message
+  }
 }
 
 function autoRefresh() {
@@ -151,6 +168,8 @@ async function refresh() {
     ])
     project.value = proj
     suggestions.value = pending
+  } catch (e) {
+    reportError(e, "Couldn't check for new papers")
   } finally {
     refreshing.value = false
   }
@@ -158,7 +177,9 @@ async function refresh() {
 
 async function setTab(name) {
   tab.value = name
-  if (name === 'graph' && !graph.value) await loadGraph()
+  if (name === 'graph' && !graph.value) {
+    await loadGraph().catch((e) => reportError(e, "Couldn't load the graph"))
+  }
 }
 
 async function loadGraph() {
@@ -183,14 +204,18 @@ async function fetchCitations() {
 }
 
 async function decide(suggestion, status) {
-  await api(`/api/projects/${props.id}/suggestions/${suggestion.id}/status`, {
-    method: 'POST',
-    body: { status },
-  })
-  suggestions.value = suggestions.value.filter((s) => s.id !== suggestion.id)
-  if (status === 'accepted') {
-    papers.value = await api(`/api/projects/${props.id}/papers`)
-    graph.value = null
+  try {
+    await api(`/api/projects/${props.id}/suggestions/${suggestion.id}/status`, {
+      method: 'POST',
+      body: { status },
+    })
+    suggestions.value = suggestions.value.filter((s) => s.id !== suggestion.id)
+    if (status === 'accepted') {
+      graph.value = null
+      papers.value = await api(`/api/projects/${props.id}/papers`)
+    }
+  } catch (e) {
+    reportError(e, status === 'accepted' ? "Couldn't accept the suggestion" : "Couldn't dismiss the suggestion")
   }
 }
 
@@ -200,9 +225,13 @@ function openGraphPaper(id) {
 }
 
 async function removePaper(paper) {
-  await api(`/api/projects/${props.id}/papers/${paper.id}`, { method: 'DELETE' })
-  papers.value = papers.value.filter((p) => p.id !== paper.id)
-  graph.value = null
+  try {
+    await api(`/api/projects/${props.id}/papers/${paper.id}`, { method: 'DELETE' })
+    papers.value = papers.value.filter((p) => p.id !== paper.id)
+    graph.value = null
+  } catch (e) {
+    reportError(e, "Couldn't remove the paper")
+  }
 }
 
 function openSettings() {
@@ -227,11 +256,19 @@ async function saveSettings() {
 async function openAddPapers() {
   showAddPapers.value = true
   pickerQuery.value = ''
-  pickerLibraries.value = await api('/api/libraries')
+  try {
+    pickerLibraries.value = await api('/api/libraries')
+  } catch (e) {
+    reportError(e, "Couldn't load your libraries")
+    return
+  }
   await searchPicker()
 }
 
+let pickerRequest = 0
+
 async function searchPicker() {
+  const request = ++pickerRequest
   const inProject = new Set(papers.value.map((p) => p.id))
   const results = await Promise.all(
     pickerLibraries.value.map((lib) =>
@@ -240,24 +277,40 @@ async function searchPicker() {
         .catch(() => [])
     )
   )
+  // Typing fast fires several searches; only the latest may fill the list.
+  if (request !== pickerRequest) return
   pickerResults.value = results.flat().filter((p) => !inProject.has(p.id)).slice(0, 30)
 }
 
 async function addPaper(paper) {
-  await api(`/api/projects/${props.id}/papers/${paper.id}`, { method: 'PUT' })
-  papers.value = await api(`/api/projects/${props.id}/papers`)
-  pickerResults.value = pickerResults.value.filter((p) => p.id !== paper.id)
-  graph.value = null
+  try {
+    await api(`/api/projects/${props.id}/papers/${paper.id}`, { method: 'PUT' })
+    pickerResults.value = pickerResults.value.filter((p) => p.id !== paper.id)
+    graph.value = null
+    papers.value = await api(`/api/projects/${props.id}/papers`)
+  } catch (e) {
+    reportError(e, "Couldn't add the paper")
+  }
 }
 
 async function openBrief() {
   showBrief.value = true
   briefText.value = ''
-  briefText.value = await api(`/api/projects/${props.id}/brief`, { raw: true })
+  try {
+    briefText.value = await api(`/api/projects/${props.id}/brief`, { raw: true })
+  } catch (e) {
+    showBrief.value = false
+    reportError(e, "Couldn't load the agent brief")
+  }
 }
 
 async function copyBrief() {
-  await navigator.clipboard.writeText(briefText.value)
+  try {
+    await navigator.clipboard.writeText(briefText.value)
+  } catch {
+    reportError("Couldn't copy — the browser blocked clipboard access")
+    return
+  }
   briefCopied.value = true
   setTimeout(() => (briefCopied.value = false), 1400)
 }
@@ -265,7 +318,11 @@ async function copyBrief() {
 async function openCollaborators() {
   showCollaborators.value = true
   memberError.value = ''
-  members.value = await api(`/api/projects/${props.id}/members`)
+  try {
+    members.value = await api(`/api/projects/${props.id}/members`)
+  } catch (e) {
+    memberError.value = e.message
+  }
 }
 
 async function addMember() {
@@ -284,15 +341,24 @@ async function addMember() {
 }
 
 async function removeMember(member) {
-  await api(`/api/projects/${props.id}/members/${member.user.id}`, { method: 'DELETE' })
-  members.value = members.value.filter((m) => m.user.id !== member.user.id)
-  project.value = await api(`/api/projects/${props.id}`)
+  memberError.value = ''
+  try {
+    await api(`/api/projects/${props.id}/members/${member.user.id}`, { method: 'DELETE' })
+    members.value = members.value.filter((m) => m.user.id !== member.user.id)
+    project.value = await api(`/api/projects/${props.id}`)
+  } catch (e) {
+    memberError.value = e.message
+  }
 }
 </script>
 
 <template>
+  <div v-if="!project && loadError" class="empty card">
+    <span class="glyph">⚠️</span>Couldn't load this project: {{ loadError }}
+  </div>
   <div v-if="project" class="project">
     <nav class="breadcrumb small"><router-link to="/">← Home</router-link></nav>
+    <p v-if="loadError" class="error-text small">{{ loadError }}</p>
     <header class="page-head">
       <div>
         <h1 class="display page-title">{{ project.name }}</h1>
@@ -335,7 +401,7 @@ async function removeMember(member) {
           @click="downloadText(`/api/projects/${id}/export.bib`, `${project.name}.bib`)"
         >↓ BibTeX</button>
       </div>
-      <PaperList v-if="papers.length" :papers="papers" @remove="removePaper" />
+      <PaperList v-if="papers.length" :papers="papers" :removable="canEdit" @remove="removePaper" />
       <div v-else class="empty card">
         <span class="glyph">🗂️</span>
         No papers yet — add them from your libraries, or accept inbox suggestions.
