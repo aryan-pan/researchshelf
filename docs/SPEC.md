@@ -1,8 +1,8 @@
 # ResearchShelf — Architecture & Product Spec
 
-A self-hosted, server-first library for research papers. Think Audiobookshelf /
-Plex for PDFs of papers: one server owns the library, any browser is a client.
-Zotero-adjacent, but built around four things Zotero can't do well:
+A self-hosted, server-first library for research papers: one server owns the
+library, any browser is a client. Zotero-adjacent, but built around four
+things Zotero can't do well:
 
 1. **Team libraries on your own hardware.** Zotero groups route through
    zotero.org (300MB free storage, files on their servers). ResearchShelf
@@ -24,8 +24,8 @@ Zotero-adjacent, but built around four things Zotero can't do well:
 ## Design principles
 
 - **Filesystem is the source of truth for files.** A library points at a
-  folder of PDFs; the server scans and indexes it (like Plex scanning a media
-  folder). Metadata lives in the database, files stay portable. Deleting
+  folder of PDFs; the server scans and indexes it in place. Metadata lives
+  in the database, files stay portable. Deleting
   ResearchShelf leaves a folder of PDFs.
 - **Zero-config core, optional sidecars.** The core is one container with
   SQLite. GROBID, Meilisearch, and an LLM runtime are optional add-ons the
@@ -447,8 +447,8 @@ suggestion→paper matching.
 ## Storage, jobs, and administration
 
 - **Managed library folders**: creating a library without a path gives it a
-  folder under `<data_dir>/libraries/<slug>` (the Audiobookshelf model —
-  users never need to know server paths). A custom path that doesn't exist
+  folder under `<data_dir>/libraries/<slug>`, so users never need to know
+  server paths. A custom path that doesn't exist
   triggers a create-it? prompt in the UI (422 with a `FOLDER_MISSING`
   marker); library name and folder are editable by owners afterwards.
 - **Background jobs**: scans and Zotero imports run in worker threads with

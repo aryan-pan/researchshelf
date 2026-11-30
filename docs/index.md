@@ -1,8 +1,8 @@
 # ResearchShelf
 
-A self-hosted, server-first library for research papers — Audiobookshelf/Plex
-for PDFs, Zotero-adjacent but built for your own hardware. One server owns
-the library; any browser is a client; every feature works on a phone.
+A self-hosted, server-first library for research papers — Zotero-adjacent,
+but built for your own hardware. One server owns the library; any browser is
+a client; every feature works on a phone.
 
 What lives here:
 

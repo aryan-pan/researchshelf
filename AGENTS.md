@@ -32,6 +32,7 @@ cd web && npm run build                     # SPA → researchshelf/static/ (req
   user files stay in library folders untouched.
 - No implementation-journey comments in code or docs; keep ruff clean;
   update SPEC.md's Roadmap when shipping features.
+- Never put agent-session links in commit messages or PR bodies.
 - Vue pitfall: `@submit.prevent="fn"` passes the SubmitEvent as the
   first argument — always call with parens when `fn` has parameters.
 - Verify UI changes in a real browser before shipping, not just tests.
