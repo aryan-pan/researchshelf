@@ -73,7 +73,8 @@ def crossref_work(doi: str, timeout: float, *, enabled: bool) -> dict | None:
             headers={"User-Agent": "researchshelf (https://github.com/aryan-pan/researchshelf)"},
         )
         resp.raise_for_status()
-        return resp.json()["message"]
+        message = resp.json().get("message")
+        return message if isinstance(message, dict) else None
     except Exception as exc:
         logger.info("crossref lookup failed for %s: %s", doi, exc)
         return None

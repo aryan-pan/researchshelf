@@ -59,13 +59,16 @@ def fetch_references_s2(
             timeout=timeout,
         )
         resp.raise_for_status()
-        rows = resp.json().get("data", [])
+        payload = resp.json()
+        rows = payload.get("data") if isinstance(payload, dict) else None
     except Exception as exc:
         logger.info("semantic scholar lookup failed for %s: %s", key, exc)
         return None
 
     references = []
-    for row in rows:
+    for row in rows or []:
+        if not isinstance(row, dict):
+            continue
         cited = row.get("citedPaper") or {}
         ids = cited.get("externalIds") or {}
         references.append(

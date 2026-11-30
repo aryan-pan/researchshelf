@@ -1,7 +1,7 @@
 <script setup>
 import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { api, downloadText } from '../api.js'
+import { api, downloadText, pollJob } from '../api.js'
 import CitationGaps from '../components/CitationGaps.vue'
 import CitationGraph from '../components/CitationGraph.vue'
 import Modal from '../components/Modal.vue'
@@ -167,9 +167,10 @@ async function loadGraph() {
 
 async function fetchCitations() {
   citationsBusy.value = true
-  citationsNote.value = ''
+  citationsNote.value = 'Fetching references in the background — this can take a few minutes.'
   try {
-    const report = await api(`/api/projects/${props.id}/citations/refresh`, { method: 'POST' })
+    const job = await api(`/api/projects/${props.id}/citations/refresh`, { method: 'POST' })
+    const report = await pollJob(job)
     await loadGraph()
     gapsVersion.value += 1
     citationsNote.value = `Fetched references for ${report.papers_updated} papers` +

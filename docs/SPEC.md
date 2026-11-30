@@ -105,7 +105,9 @@ Suggestions arrive from two sources:
   alerts) follow the same insert path.
 - **Feeds**: RSS/Atom subscriptions per project (journal alert feeds,
   conference pages, lab blogs). Entries are parsed for DOI/arXiv ids where
-  present; items without either are deduplicated by URL.
+  present; items without either are deduplicated by URL. Feeds count as
+  built-in discovery: while an admin has it switched off, subscriptions
+  are saved but never fetched.
 - **Agents**: any process holding a user token can post suggestions.
 
 Deduplication is by DOI / arXiv id against both existing suggestions and
@@ -333,7 +335,8 @@ Reference lists come from Semantic Scholar's Graph API
 a **GROBID sidecar** parsing the PDFs' bibliographies when the admin sets
 its URL (fully offline, and covers papers without identifiers — TEI
 `biblStruct` entries are reduced to DOI/arXiv/title/year), or from agents.
-S2 is tried first per paper; GROBID picks up the papers S2 fails on. The
+S2 is tried first per paper; GROBID picks up the papers S2 fails on. A
+refresh makes one request per paper, so it runs as a background job. The
 UI renders the graph with a dependency-free SVG force layout: nodes colored
 by the viewer's reading status, sized by in-set citation count, arrows
 pointing at the cited paper.
@@ -541,7 +544,7 @@ POST /api/libraries/{id}/upload              editor: upload PDFs as new papers
 POST /api/libraries/{id}/resolve             editor: add by DOI/arXiv id (OA PDF fetch)
 POST /api/libraries/{id}/papers              editor: metadata-only entry (no PDF yet)
 GET  /api/libraries/{id}/graph               citation graph across the library
-POST /api/libraries/{id}/citations/refresh   editor: fetch references from S2
+POST /api/libraries/{id}/citations/refresh   editor: fetch references from S2 (job)
 POST /api/libraries/{id}/import/zotero       editor: import a Zotero data dir path
 POST /api/libraries/{id}/import/zotero-archive  editor: import an uploaded zip
 GET/POST /api/libraries/{id}/searches        my saved searches (DELETE .../{sid})
@@ -581,7 +584,7 @@ GET  /api/projects/{id}/papers
 PUT/DELETE /api/projects/{id}/papers/{pid}
 GET  /api/projects/{id}/brief                Markdown project context for agents
 GET  /api/projects/{id}/graph                citation graph among project papers
-POST /api/projects/{id}/citations/refresh    fetch references from S2
+POST /api/projects/{id}/citations/refresh    editor: fetch references from S2 (job)
 GET  /api/projects/{id}/suggestions?status_filter=
 POST /api/projects/{id}/suggestions          agents: propose papers (idempotent)
 POST /api/projects/{id}/suggestions/{sid}/status
