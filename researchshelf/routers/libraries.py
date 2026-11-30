@@ -144,6 +144,16 @@ def list_libraries(db: Session = Depends(get_db), user: User = Depends(get_curre
 
 
 FOLDER_MISSING = "FOLDER_MISSING: "
+SERVER_PATH_ADMIN_ONLY = (
+    "Only a server admin can point ResearchShelf at a folder on the server. "
+)
+
+
+def _require_server_path_admin(user: User, hint: str) -> None:
+    """Naming an arbitrary server path lets the server read (and scan,
+    import or serve) whatever lives there, so only admins may do it."""
+    if not user.is_admin:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, SERVER_PATH_ADMIN_ONLY + hint)
 
 
 def _resolve_folder(
@@ -182,6 +192,13 @@ def _resolve_folder(
     return str(folder)
 
 
+def _same_folder(requested: str, current: str) -> bool:
+    try:
+        return Path(requested.strip()).expanduser().resolve() == Path(current).resolve()
+    except OSError:
+        return False
+
+
 @router.post("", response_model=LibraryOut, status_code=201)
 def create_library(
     req: LibraryCreate,
@@ -189,6 +206,11 @@ def create_library(
     user: User = Depends(get_current_user),
     settings: Settings = Depends(get_settings_dep),
 ):
+    if req.folder_path and req.folder_path.strip():
+        _require_server_path_admin(
+            user,
+            "Leave the folder empty and ResearchShelf will manage one for this library.",
+        )
     folder = _resolve_folder(settings, req.name, req.folder_path, req.create_folder)
     library = Library(name=req.name, folder_path=folder, created_by=user.id)
     library.members.append(LibraryMember(user_id=user.id, role=Role.owner))
@@ -214,7 +236,10 @@ def patch_library(
     library = get_library_with_role(db, user, library_id, Role.owner)
     if req.name is not None and req.name.strip():
         library.name = req.name.strip()
-    if req.folder_path is not None and req.folder_path.strip():
+    if req.folder_path is not None and req.folder_path.strip() and not _same_folder(
+        req.folder_path, library.folder_path
+    ):
+        _require_server_path_admin(user, "Ask an admin to move this library's folder.")
         library.folder_path = _resolve_folder(
             settings, library.name, req.folder_path, req.create_folder
         )
@@ -436,8 +461,10 @@ def zotero_import(
     """Import a Zotero library from its data directory on the server (the
     folder containing zotero.sqlite and storage/), as a background job.
     Items with PDF attachments become papers; their child notes become the
-    importing user's notes; collections and tags are preserved."""
+    importing user's notes; collections and tags are preserved. Server
+    paths are admin-only; everyone else uploads an archive."""
     library = get_library_with_role(db, user, library_id, Role.editor)
+    _require_server_path_admin(user, "Upload a zip of your Zotero folder instead.")
     zotero_dir = Path(req.zotero_dir).expanduser()
     if not (zotero_dir / "zotero.sqlite").is_file():
         raise HTTPException(
@@ -502,7 +529,7 @@ def zotero_import_archive(
     def work(job_db: Session) -> dict:
         try:
             job_library = job_db.get(Library, library_id)
-            return import_zotero(job_db, job_library, zotero_dir, user_id)
+            return import_zotero(job_db, job_library, zotero_dir, user_id, confine=True)
         finally:
             shutil.rmtree(workdir, ignore_errors=True)
 
@@ -990,8 +1017,10 @@ def put_sync(
 ):
     """Keep this library in sync with a Zotero data directory: the server
     re-imports on the interval, and imports are idempotent so only new
-    items land. The directory must be readable by the server."""
+    items land. The directory must be readable by the server, and only
+    admins may name one."""
     library = get_library_with_role(db, user, library_id, Role.owner)
+    _require_server_path_admin(user, "Upload a zip of your Zotero folder instead.")
     zotero_dir = Path(req.zotero_dir).expanduser()
     if not (zotero_dir / "zotero.sqlite").is_file():
         raise HTTPException(

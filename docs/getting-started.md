@@ -65,8 +65,8 @@ like narrations and compiled manuscripts).
 ## The five-minute tour
 
 1. **Create a library** (Home → New library). Leave the folder empty and
-   ResearchShelf manages one for you, or point at an existing folder of
-   PDFs and hit **Scan**.
+   ResearchShelf manages one for you, or (as a server admin) point at an
+   existing folder of PDFs and hit **Scan**.
 2. **Add papers**: drag-and-drop PDFs, **Fetch paper** with a DOI/arXiv
    id, [import from Zotero](guides/zotero.md), or hit **Search** in the
    top bar (or press <kbd>/</kbd>) to find new papers on arXiv and

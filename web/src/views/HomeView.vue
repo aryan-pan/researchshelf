@@ -1,7 +1,7 @@
 <script setup>
 import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { api } from '../api.js'
+import { api, currentUser } from '../api.js'
 import Modal from '../components/Modal.vue'
 
 const router = useRouter()
@@ -103,7 +103,7 @@ async function createLibrary(createFolder = false) {
       method: 'POST',
       body: {
         name: form.value.name,
-        folder_path: form.value.folder_path || null,
+        folder_path: (currentUser.value?.is_admin && form.value.folder_path) || null,
         create_folder: createFolder,
       },
     })
@@ -259,7 +259,7 @@ async function createProject() {
           <label for="lib-name">Name</label>
           <input id="lib-name" v-model="form.name" required placeholder="Lab Library" />
         </div>
-        <div>
+        <div v-if="currentUser?.is_admin">
           <label for="lib-folder">Folder on server <span class="muted">(optional)</span></label>
           <input id="lib-folder" v-model="form.folder_path" placeholder="/papers" class="mono" />
           <p class="muted small hint">
@@ -269,6 +269,11 @@ async function createProject() {
             create it.
           </p>
         </div>
+        <p v-else class="muted small hint">
+          ResearchShelf keeps this library's PDFs in a folder it manages for
+          you. Add papers by uploading them, fetching by DOI or arXiv id, or
+          importing from Zotero.
+        </p>
         <p v-if="formError" class="error-text">{{ formError }}</p>
         <button class="btn btn-primary" :disabled="busy">Create library</button>
       </form>
