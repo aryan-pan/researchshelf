@@ -11,7 +11,7 @@ recipes). Product architecture: [docs/SPEC.md](docs/SPEC.md).
 ```sh
 uv venv && uv pip install -e ".[dev]"      # setup
 .venv/bin/pytest -q                         # tests (must stay green)
-.venv/bin/ruff check researchshelf tests    # lint (CI enforces)
+.venv/bin/ruff check researchshelf tests    # lint (must stay clean)
 cd web && npm run build                     # SPA → researchshelf/static/ (required to see UI changes)
 .venv/bin/researchshelf                     # serve on :8340
 ```
