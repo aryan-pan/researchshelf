@@ -184,6 +184,31 @@ class ManuscriptFileRename(BaseModel):
     new_name: str = Field(min_length=1, max_length=150)
 
 
+class CitationSuggestRequest(BaseModel):
+    """The passage being written — a paragraph or a selection, not the
+    whole draft."""
+
+    text: str = ""
+    limit: int = Field(default=8, ge=1, le=25)
+
+
+class CitationSuggestion(BaseModel):
+    paper_id: int
+    library_id: int
+    citekey: str
+    title: str
+    authors: list[str]
+    year: int | None = None
+    reason: str  # why this paper surfaced; never empty
+    score: float
+
+
+class CitationSuggestionsOut(BaseModel):
+    terms: list[str]  # the salient terms the passage was searched with
+    excluded: int  # papers skipped because the draft already cites them
+    suggestions: list[CitationSuggestion]
+
+
 class AnnotationUser(BaseModel):
     id: int
     name: str

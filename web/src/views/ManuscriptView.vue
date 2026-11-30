@@ -11,6 +11,7 @@ import { formatSize } from '../format.js'
 import { renderMarkdown, wordCount } from '../markdown.js'
 import Modal from '../components/Modal.vue'
 import ManuscriptAudit from '../components/ManuscriptAudit.vue'
+import CitationSuggestions from '../components/CitationSuggestions.vue'
 const showAudit = ref(false)
 
 const props = defineProps({ id: String })
@@ -479,6 +480,8 @@ async function rename() {
           </template>
         </div>
       </div>
+      <CitationSuggestions v-if="view" :manuscript-id="id" :view="view" :rich="rich"
+        @insert="insertAtCursor" />
     </div>
 
     <Modal v-if="showCite" title="Cite from your shelf" @close="showCite = false">
