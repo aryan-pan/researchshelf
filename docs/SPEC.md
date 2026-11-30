@@ -145,6 +145,27 @@ key, and touches no database. Tools: `list_libraries`, `search_papers`
 agents act on the text they see. The REST contract stays simple enough to
 use without it.
 
+### Claim ledger
+
+A project's Claims tab holds its assertions ("warmup stabilizes early
+training"), each linked to evidence: a highlight (`annotation_id`) or a
+whole paper (`paper_id`), with a stance — supports or contradicts — and an
+optional note. Tables: `project_claims` and `claim_evidence`. Viewers read
+the ledger; editors write it. Linking evidence needs read access to its
+library, and a collaborator who lacks that access still sees the link and
+its stance, but not the quote, page or file details (`openable: false`);
+an unreadable paper's title shows only if the paper is in the project. The
+agent brief renders the ledger under the same rule. Deleting a project or
+a highlight deletes its links, and a duplicate merge moves whole-paper
+links to the keeper (highlight links follow their annotation).
+
+```
+GET/POST /api/projects/{id}/claims
+PATCH/DELETE /api/projects/{id}/claims/{claim_id}
+POST /api/projects/{id}/claims/{claim_id}/evidence
+PATCH/DELETE /api/projects/{id}/claims/{claim_id}/evidence/{evidence_id}
+```
+
 ## Shared highlights & comments
 
 The reader is built directly on pdf.js (the engine Firefox ships) rather
@@ -713,6 +734,11 @@ many cite them and added by identifier in one click).
   papers prerequisites-first and most-cited-first from in-project citation
   links, each with its reason, with in-progress and already-read papers set
   apart (`GET /api/projects/{id}/reading-order`, MCP `get_reading_order`).
+
+- Claim ledger per project: assertions backed by highlights and whole
+  papers that support or contradict them, attached from the project's
+  Claims tab or from a highlight in the reader, and included in the agent
+  brief (`/api/projects/{id}/claims`).
 
 **Next — reading depth**
 Citation refresh as a background job for large libraries.

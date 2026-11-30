@@ -4,10 +4,13 @@ import * as pdfjs from 'pdfjs-dist'
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 import 'pdfjs-dist/web/pdf_viewer.css'
 import { api, authorizedUrl, currentUser, reportError, token } from '../api.js'
+import { useRoute } from 'vue-router'
+import AddToClaim from '../components/AddToClaim.vue'
 
 pdfjs.GlobalWorkerOptions.workerSrc = workerUrl
 
 const props = defineProps({ id: String })
+const route = useRoute()
 
 const COLORS = ['yellow', 'green', 'blue', 'pink']
 
@@ -62,7 +65,13 @@ onMounted(async () => {
       api(`/api/papers/${props.id}/annotations`),
     ])
     annotations.value = anns
-    const startPage = state?.page || 1
+    // A deep link (?page=N&hl=ID, e.g. from a claim's evidence) wins over
+    // the saved reading position.
+    const startPage = Number(route.query.page) || state?.page || 1
+    if (route.query.hl) {
+      activeId.value = Number(route.query.hl)
+      panelOpen.value = window.innerWidth > 760
+    }
     readingStatus = state?.status === 'read' ? 'read' : 'reading'
     if (readingStatus === 'read') status.value = 'read'
 
@@ -598,6 +607,7 @@ async function setZoom(delta) {
             >✕</button>
           </div>
           <blockquote v-if="a.quote" class="quote small">{{ a.quote }}</blockquote>
+          <AddToClaim :annotation="a" />
           <div v-for="c in a.comments" :key="c.id" class="comment">
             <span class="comment-author">{{ c.user.name }}</span>
             <span class="muted small"> · {{ timeAgo(c.created_at) }}</span>
