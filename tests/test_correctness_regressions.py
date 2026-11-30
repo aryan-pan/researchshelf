@@ -190,13 +190,13 @@ def test_compile_bibliography_belongs_to_whoever_compiles(
     # references.bib the real compile path generated.
     captured: dict = {}
 
-    def fake_run(cmd, cwd):
+    def fake_run(cmd, cwd, env):
         captured["bib"] = (Path(cwd) / "references.bib").read_text(encoding="utf-8")
         (Path(cwd) / "main.pdf").write_bytes(b"%PDF-1.4\n%%EOF\n")
         return subprocess.CompletedProcess(cmd, 0, "", "")
 
-    monkeypatch.setattr(latex, "detect_engine", lambda: "tectonic")
-    monkeypatch.setattr(manuscripts_router, "detect_engine", lambda: "tectonic")
+    monkeypatch.setattr(latex, "detect_engine", lambda: "pdflatex")
+    monkeypatch.setattr(manuscripts_router, "detect_engine", lambda: "pdflatex")
     monkeypatch.setattr(latex, "_run", fake_run)
 
     started = client.post(f"/api/manuscripts/{ms['id']}/compile", headers=auth(collaborator))

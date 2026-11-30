@@ -34,7 +34,9 @@ Other runtime add-ons, all optional and auto-detected:
 
 - **LaTeX engine** for manuscripts —
   [tectonic](https://tectonic-typesetting.github.io) (recommended: a
-  single binary that fetches any LaTeX package on demand) or TeX Live
+  single binary that fetches any LaTeX package on demand; it also needs
+  bubblewrap, `apt install bubblewrap`, which confines compiles to the
+  manuscript's own files) or TeX Live
 - **GROBID** for offline reference extraction —
   `docker compose --profile grobid up`
 
