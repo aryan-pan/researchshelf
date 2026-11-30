@@ -591,7 +591,7 @@ DELETE /api/attachments/{id}
 
 GET/POST /api/projects
 GET/PATCH/DELETE /api/projects/{id}
-GET  /api/projects/{id}/papers
+GET  /api/projects/{id}/papers               papers from libraries the caller can't read: openable=false, no library_id/file_path/tags
 PUT/DELETE /api/projects/{id}/papers/{pid}
 GET  /api/projects/{id}/brief                Markdown project context for agents
 GET  /api/projects/{id}/graph                citation graph among project papers
