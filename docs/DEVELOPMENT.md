@@ -110,8 +110,9 @@ HTTP clients of that same API and run on other machines.
    `schemas.ServerSettingsModel`, and the Settings UI form. Partial PUTs
    use `exclude_unset` — never blank unsent keys.
 8. **Repo hygiene**: no implementation-journey comments, no model names
-   in artifacts, additive tests per feature file (`tests/test_<area>.py`),
-   ruff clean (`E,F,I,W,B,SIM`; line length 100).
+   in artifacts, no agent-session links in commit messages or PR bodies,
+   additive tests per feature file (`tests/test_<area>.py`), ruff clean
+   (`E,F,I,W,B,SIM`; line length 100).
 
 ## Dev workflow
 
