@@ -41,8 +41,12 @@ class ZoteroItem:
 
 
 def import_zotero(
-    db: Session, library: Library, zotero_dir: Path, user_id: int
+    db: Session, library: Library, zotero_dir: Path, user_id: int, confine: bool = False
 ) -> dict:
+    """Import from a Zotero data directory. ``confine`` keeps every copied
+    PDF inside ``zotero_dir`` (uploaded archives): a crafted zotero.sqlite
+    can otherwise name linked files or ``storage:../`` paths anywhere on the
+    server."""
     zotero_dir = zotero_dir.expanduser().resolve()
     sqlite_file = zotero_dir / "zotero.sqlite"
     if not sqlite_file.is_file():
@@ -63,7 +67,9 @@ def import_zotero(
         if item.pdf_path is None:
             no_pdf += 1
             continue
-        if not item.pdf_path.is_file():
+        if not item.pdf_path.is_file() or (
+            confine and not item.pdf_path.resolve().is_relative_to(zotero_dir)
+        ):
             missing_files += 1
             continue
         file_hash = _sha256(item.pdf_path)
