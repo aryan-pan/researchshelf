@@ -119,7 +119,7 @@ HTTP clients of that same API and run on other machines.
 ```sh
 uv venv && uv pip install -e ".[dev]"     # backend + test deps (incl. mcp)
 .venv/bin/pytest -q                        # 90+ tests, ~40s
-.venv/bin/ruff check researchshelf tests   # lint (CI enforces)
+.venv/bin/ruff check researchshelf tests   # lint (must stay clean)
 cd web && npm install && npm run build     # SPA → researchshelf/static/
 cd web && npm run dev                      # hot reload, proxies /api → :8340
 .venv/bin/researchshelf                    # serve on :8340
@@ -180,8 +180,9 @@ the agent, and cover it in `tests/test_mcp.py`.
 
 - Version: see `pyproject.toml`; releases are tagged `v*` by the repo
   owner (tag pushes are restricted), which triggers `release.yml`
-  (SPA build → wheel/sdist → GitHub release). CI (`ci.yml`) runs
-  pytest on 3 OS × Python 3.11/3.12 + a web build.
+  (SPA build → wheel/sdist → GitHub release). There is no CI on pushes
+  or pull requests right now: run the test, lint, and build commands
+  above locally before pushing.
 - Feature state and roadmap: the **Roadmap** section at the bottom of
   [SPEC.md](SPEC.md) is kept current (Done / Next / Then / Later).
   Notable open items: watch folders, OCR for scanned PDFs, manuscript
