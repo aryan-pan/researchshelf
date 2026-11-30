@@ -675,6 +675,10 @@ many cite them and added by identifier in one click).
   current references, and the writer's own reading, every suggestion
   carrying the reason it surfaced and papers already cited left out.
 
+- Cite from your own reading: search your highlights and notes from the
+  manuscript editor and insert the passage with its citation
+  (`GET /api/evidence`).
+
 **Next — reading depth**
 Citation refresh as a background job for large libraries.
 
