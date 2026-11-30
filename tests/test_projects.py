@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from conftest import auth
+from conftest import auth, wait_job
 from fastapi.testclient import TestClient
 from test_api import create_member
 from test_workflow import seed_library
@@ -348,7 +348,9 @@ def test_project_collaborator_cannot_reach_papers_from_libraries_they_cannot_rea
         return []
 
     monkeypatch.setattr(citations, "fetch_references_s2", fake_s2)
-    assert client.post(
+    started = client.post(
         f"/api/projects/{pid}/citations/refresh", headers=auth(collaborator)
-    ).status_code == 200
+    )
+    assert started.status_code == 202, started.text
+    wait_job(client, collaborator, started.json())
     assert fetched == [f"10.1/{shared['id']}"]
