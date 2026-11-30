@@ -35,6 +35,7 @@ from ..models import (
     SuggestionStatus,
     User,
 )
+from ..reading_order import reading_order
 from ..schemas import (
     CitationGapOut,
     CitationRefreshReport,
@@ -48,6 +49,7 @@ from ..schemas import (
     ProjectCreate,
     ProjectOut,
     ProjectPatch,
+    ReadingOrderOut,
     SuggestionBatchResult,
     SuggestionIn,
     SuggestionOut,
@@ -723,3 +725,17 @@ def project_brief(
         "posting is idempotent and safe to repeat.\n"
     )
     return PlainTextResponse("\n".join(lines), media_type="text/markdown")
+
+
+@router.get("/{project_id}/reading-order", response_model=ReadingOrderOut)
+def project_reading_order(
+    project_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """The project's papers ranked for the caller to read: prerequisites
+    before the papers that cite them, the most-cited foundations first, each
+    with a one-line reason. Papers in progress and already read are set
+    apart. Reads stored reference rows only; with none, oldest first."""
+    project = _get_project(db, user, project_id)
+    return reading_order(db, user, project)

@@ -6,6 +6,7 @@ import CitationGaps from '../components/CitationGaps.vue'
 import CitationGraph from '../components/CitationGraph.vue'
 import Modal from '../components/Modal.vue'
 import PaperList from '../components/PaperList.vue'
+import ReadingOrder from '../components/ReadingOrder.vue'
 import SharePanel from '../components/SharePanel.vue'
 
 const props = defineProps({ id: String })
@@ -401,6 +402,7 @@ async function removeMember(member) {
           @click="downloadText(`/api/projects/${id}/export.bib`, `${project.name}.bib`)"
         >↓ BibTeX</button>
       </div>
+      <ReadingOrder v-if="papers.length" :key="`${gapsVersion}:${papers.length}`" :project-id="id" @changed="load()" />
       <PaperList v-if="papers.length" :papers="papers" :removable="canEdit" @remove="removePaper" />
       <div v-else class="empty card">
         <span class="glyph">🗂️</span>

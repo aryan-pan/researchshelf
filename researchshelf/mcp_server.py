@@ -137,6 +137,15 @@ def build_server(
         return check(resp).text
 
     @mcp.tool()
+    async def get_reading_order(project_id: int) -> dict:
+        """Where to start reading in a project: its papers ranked so that
+        prerequisites come before the papers citing them and the most-cited
+        foundations come first, each with a reason. Papers the account is
+        reading or has read are listed separately. When note mentions
+        missing reference lists, the order is only by year."""
+        return await get(f"/api/projects/{project_id}/reading-order")
+
+    @mcp.tool()
     async def suggest_papers(project_id: int, suggestions: list[dict]) -> dict:
         """Propose papers for a project's inbox. Each suggestion needs a
         title plus ideally doi or arxiv_id, and a one-sentence reason why
