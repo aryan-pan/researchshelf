@@ -592,3 +592,50 @@ class Share(Base):
     expires_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     last_viewed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     view_count: Mapped[int] = mapped_column(Integer, default=0)
+
+
+class ClaimStance(str, enum.Enum):
+    supports = "supports"
+    contradicts = "contradicts"
+
+
+class ProjectClaim(Base):
+    """One assertion in a project's claim ledger ("X increases Y under Z"),
+    backed by evidence links to highlights and papers."""
+
+    __tablename__ = "project_claims"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id"), index=True)
+    text: Mapped[str] = mapped_column(Text)
+    created_by: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
+
+    author: Mapped[User] = relationship()
+
+
+class ClaimEvidence(Base):
+    """A link from a claim to the evidence for or against it: exactly one of
+    a highlight (`annotation_id`) or a whole paper (`paper_id`). A highlight
+    link reaches its paper through the annotation, so it follows the
+    highlight wherever a duplicate merge moves it."""
+
+    __tablename__ = "claim_evidence"
+    __table_args__ = (
+        UniqueConstraint("claim_id", "annotation_id"),
+        UniqueConstraint("claim_id", "paper_id"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    claim_id: Mapped[int] = mapped_column(ForeignKey("project_claims.id"), index=True)
+    annotation_id: Mapped[int | None] = mapped_column(
+        ForeignKey("annotations.id"), nullable=True, index=True
+    )
+    paper_id: Mapped[int | None] = mapped_column(
+        ForeignKey("papers.id"), nullable=True, index=True
+    )
+    stance: Mapped[ClaimStance] = mapped_column(Enum(ClaimStance))
+    note: Mapped[str] = mapped_column(Text, default="")
+    created_by: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)

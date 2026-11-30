@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 from .. import discovery
 from ..bibtex import scoped_bibtex
 from ..citations import build_graph, refresh_papers
+from ..claims import claims_markdown, delete_project_claims
 from ..deps import (
     accessible_library_ids,
     accessible_project_ids,
@@ -217,6 +218,7 @@ def delete_project(
         )
     ):
         db.delete(share)
+    delete_project_claims(db, project.id)
     for model in (ProjectPaper, ProjectSuggestion, ProjectFeed, ProjectMember):
         for row in db.scalars(select(model).where(model.project_id == project.id)):
             db.delete(row)
@@ -715,6 +717,7 @@ def project_brief(
             lines.append(f"Abstract: {paper.abstract}\n")
         if note_md and note_md.strip():
             lines.append(f"Owner's notes:\n\n{note_md.strip()}\n")
+    lines.extend(claims_markdown(db, user, project))
     lines.append(
         "## For agents\n\n"
         "To propose papers for this project, POST a JSON array to "
