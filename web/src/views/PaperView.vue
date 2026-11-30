@@ -1,6 +1,6 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
-import { api, apiForm, currentUser, downloadBlob, token } from '../api.js'
+import { api, apiForm, currentUser, downloadBlob, reportError, token } from '../api.js'
 import { formatSize } from '../format.js'
 
 const props = defineProps({ id: String })
@@ -39,6 +39,10 @@ const ocrError = ref('')
 let audioJobTimer = null
 let audioPosTimer = 0
 let ocrJobTimer = null
+let alive = true
+const loadError = ref('')
+const partialError = ref('')
+const noteUnavailable = ref(false)
 
 
 const publishedUpdate = ref(null)
@@ -69,8 +73,13 @@ const statuses = [
 ]
 
 onMounted(async () => {
-  paper.value = await api(`/api/papers/${props.id}`)
-  const [lib, state, noteData, bib, files, paperTags, paperLinks, paperAudio, update] = await Promise.all([
+  try {
+    paper.value = await api(`/api/papers/${props.id}`)
+  } catch (e) {
+    loadError.value = e.message
+    return
+  }
+  const results = await Promise.allSettled([
     api(`/api/libraries/${paper.value.library_id}`),
     api(`/api/papers/${props.id}/reading-state`),
     api(`/api/papers/${props.id}/note`),
@@ -80,23 +89,27 @@ onMounted(async () => {
     api(`/api/papers/${props.id}/links`),
     api(`/api/papers/${props.id}/audio`),
     api(`/api/papers/${props.id}/published-update`),
-  ])
-  library.value = lib
-  readingState.value = state || { status: 'unread', page: 0 }
-  note.value = savedNote = noteData?.content_md || ''
-  bibtex.value = bib
-  attachments.value = files
-  tags.value = paperTags
-  links.value = paperLinks
-  audio.value = paperAudio
-  if (paper.value.file_path) ocrStatus.value = await api(`/api/papers/${props.id}/ocr`)
-
-
-  publishedUpdate.value = update
-  ;[collections.value, myCollections.value] = await Promise.all([
+    paper.value.file_path ? api(`/api/papers/${props.id}/ocr`) : Promise.resolve(null),
     api(`/api/libraries/${paper.value.library_id}/collections`),
     api(`/api/papers/${props.id}/collections`),
   ])
+  const value = (i, fallback) => (results[i].status === 'fulfilled' ? results[i].value : fallback)
+  library.value = value(0, null)
+  readingState.value = value(1, null) || { status: 'unread', page: 0 }
+  // Without the saved note, autosave would overwrite it with an empty one.
+  noteUnavailable.value = results[2].status === 'rejected'
+  note.value = savedNote = value(2, null)?.content_md || ''
+  bibtex.value = value(3, '')
+  attachments.value = value(4, [])
+  tags.value = value(5, [])
+  links.value = value(6, null)
+  audio.value = value(7, null)
+  publishedUpdate.value = value(8, null)
+  ocrStatus.value = value(9, null)
+  collections.value = value(10, [])
+  myCollections.value = value(11, [])
+  const failed = results.find((r) => r.status === 'rejected')
+  if (failed) partialError.value = `Parts of this page couldn't load: ${failed.reason.message}`
 })
 
 const inCollections = computed(() =>
@@ -109,31 +122,49 @@ const availableCollections = computed(() =>
 async function addToCollection() {
   const id = Number(addCollectionId.value)
   if (!id) return
-  await api(`/api/collections/${id}/papers/${props.id}`, { method: 'PUT' })
-  myCollections.value = [...myCollections.value, id]
-  addCollectionId.value = ''
+  try {
+    await api(`/api/collections/${id}/papers/${props.id}`, { method: 'PUT' })
+    myCollections.value = [...myCollections.value, id]
+  } catch (e) {
+    reportError(e, "Couldn't add to the collection")
+  } finally {
+    addCollectionId.value = ''
+  }
 }
 
 async function removeFromCollection(collection) {
-  await api(`/api/collections/${collection.id}/papers/${props.id}`, { method: 'DELETE' })
-  myCollections.value = myCollections.value.filter((id) => id !== collection.id)
+  try {
+    await api(`/api/collections/${collection.id}/papers/${props.id}`, { method: 'DELETE' })
+    myCollections.value = myCollections.value.filter((id) => id !== collection.id)
+  } catch (e) {
+    reportError(e, "Couldn't remove from the collection")
+  }
 }
 
 async function addTag() {
   const name = newTag.value.trim()
   if (!name) return
   newTag.value = ''
-  tags.value = await api(`/api/papers/${props.id}/tags`, {
-    method: 'PUT',
-    body: { tags: [...tags.value, name] },
-  })
+  try {
+    tags.value = await api(`/api/papers/${props.id}/tags`, {
+      method: 'PUT',
+      body: { tags: [...tags.value, name] },
+    })
+  } catch (e) {
+    newTag.value = name
+    reportError(e, "Couldn't add the tag")
+  }
 }
 
 async function removeTag(name) {
-  tags.value = await api(`/api/papers/${props.id}/tags`, {
-    method: 'PUT',
-    body: { tags: tags.value.filter((t) => t !== name) },
-  })
+  try {
+    tags.value = await api(`/api/papers/${props.id}/tags`, {
+      method: 'PUT',
+      body: { tags: tags.value.filter((t) => t !== name) },
+    })
+  } catch (e) {
+    reportError(e, "Couldn't remove the tag")
+  }
 }
 
 async function attachPdf(file) {
@@ -170,11 +201,17 @@ async function addAttachments(fileList) {
 }
 
 async function removeAttachment(attachment) {
-  await api(`/api/attachments/${attachment.id}`, { method: 'DELETE' })
-  attachments.value = attachments.value.filter((a) => a.id !== attachment.id)
+  attachmentError.value = ''
+  try {
+    await api(`/api/attachments/${attachment.id}`, { method: 'DELETE' })
+    attachments.value = attachments.value.filter((a) => a.id !== attachment.id)
+  } catch (e) {
+    attachmentError.value = e.message
+  }
 }
 
 onBeforeUnmount(() => {
+  alive = false
   clearTimeout(noteTimer)
   clearInterval(audioJobTimer)
   clearInterval(ocrJobTimer)
@@ -189,6 +226,8 @@ async function runOcr() {
   ocrError.value = ''
   try {
     const job = await api(`/api/papers/${props.id}/ocr`, { method: 'POST' })
+    if (!alive) return
+    clearInterval(ocrJobTimer)
     ocrJobTimer = setInterval(async () => {
       try {
         const current = await api(`/api/jobs/${job.id}`)
@@ -197,9 +236,10 @@ async function runOcr() {
         ocrBusy.value = false
         if (current.status === 'failed') ocrError.value = current.error
         else ocrStatus.value = await api(`/api/papers/${props.id}/ocr`)
-      } catch {
+      } catch (e) {
         clearInterval(ocrJobTimer)
         ocrBusy.value = false
+        ocrError.value = e.message
       }
     }, 1500)
   } catch (e) {
@@ -209,8 +249,13 @@ async function runOcr() {
 }
 
 async function removeOcr() {
-  await api(`/api/papers/${props.id}/ocr`, { method: 'DELETE' })
-  ocrStatus.value = await api(`/api/papers/${props.id}/ocr`)
+  ocrError.value = ''
+  try {
+    await api(`/api/papers/${props.id}/ocr`, { method: 'DELETE' })
+    ocrStatus.value = await api(`/api/papers/${props.id}/ocr`)
+  } catch (e) {
+    ocrError.value = e.message
+  }
 }
 
 /* ---------- listen (text-to-speech narration) ---------- */
@@ -220,6 +265,8 @@ async function generateAudio() {
   audioError.value = ''
   try {
     const job = await api(`/api/papers/${props.id}/audio`, { method: 'POST' })
+    if (!alive) return
+    clearInterval(audioJobTimer)
     audioJobTimer = setInterval(async () => {
       try {
         const current = await api(`/api/jobs/${job.id}`)
@@ -228,9 +275,10 @@ async function generateAudio() {
         audioBusy.value = false
         if (current.status === 'failed') audioError.value = current.error
         else audio.value = await api(`/api/papers/${props.id}/audio`)
-      } catch {
+      } catch (e) {
         clearInterval(audioJobTimer)
         audioBusy.value = false
+        audioError.value = e.message
       }
     }, 1500)
   } catch (e) {
@@ -240,8 +288,13 @@ async function generateAudio() {
 }
 
 async function removeAudio() {
-  await api(`/api/papers/${props.id}/audio`, { method: 'DELETE' })
-  audio.value = null
+  audioError.value = ''
+  try {
+    await api(`/api/papers/${props.id}/audio`, { method: 'DELETE' })
+    audio.value = null
+  } catch (e) {
+    audioError.value = e.message
+  }
 }
 
 function setRate(rate) {
@@ -289,19 +342,26 @@ async function acceptPublishedUpdate() {
 
 async function dismissPublishedUpdate() {
   publishedUpdateBusy.value = true
+  publishedUpdateError.value = ''
   try {
     await api(`/api/papers/${props.id}/published-update/dismiss`, { method: 'POST' })
     publishedUpdate.value = null
+  } catch (e) {
+    publishedUpdateError.value = e.message
   } finally {
     publishedUpdateBusy.value = false
   }
 }
 
 async function setStatus(status) {
-  readingState.value = await api(`/api/papers/${props.id}/reading-state`, {
-    method: 'PUT',
-    body: { status, page: readingState.value.page },
-  })
+  try {
+    readingState.value = await api(`/api/papers/${props.id}/reading-state`, {
+      method: 'PUT',
+      body: { status, page: readingState.value.page },
+    })
+  } catch (e) {
+    reportError(e, "Couldn't update the reading status")
+  }
 }
 
 function onNoteInput() {
@@ -322,7 +382,12 @@ async function saveNote() {
 }
 
 async function copy(text, which) {
-  await navigator.clipboard.writeText(text)
+  try {
+    await navigator.clipboard.writeText(text)
+  } catch {
+    reportError("Couldn't copy — the browser blocked clipboard access")
+    return
+  }
   copied.value = which
   setTimeout(() => (copied.value = ''), 1400)
 }
@@ -360,10 +425,14 @@ async function saveEdit() {
 </script>
 
 <template>
+  <div v-if="loadError" class="empty card">
+    <span class="glyph">⚠️</span>Couldn't load this paper: {{ loadError }}
+  </div>
   <div v-if="paper && readingState" class="paper">
     <nav class="breadcrumb small">
       <router-link :to="`/libraries/${paper.library_id}`">← {{ library?.name || 'Library' }}</router-link>
     </nav>
+    <p v-if="partialError" class="error-text small">{{ partialError }}</p>
 
     <template v-if="!editing">
       <h1 class="display title">{{ paper.title }}</h1>
@@ -598,8 +667,11 @@ async function saveEdit() {
           {{ noteStatus === 'saved' ? 'Saved' : noteStatus === 'unsaved' ? 'Saving…' : noteStatus === 'error' ? 'Save failed' : '' }}
         </span>
       </div>
+      <p v-if="noteUnavailable" class="error-text small">
+        Your note couldn't be loaded — reload the page before editing it.
+      </p>
       <textarea
-        v-model="note" rows="6" @input="onNoteInput"
+        v-model="note" rows="6" :disabled="noteUnavailable" @input="onNoteInput"
         placeholder="Markdown. Private to you — exports into your library-wide notes document."
       />
     </section>

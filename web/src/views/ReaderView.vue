@@ -3,7 +3,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import * as pdfjs from 'pdfjs-dist'
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 import 'pdfjs-dist/web/pdf_viewer.css'
-import { api, authorizedUrl, currentUser, token } from '../api.js'
+import { api, authorizedUrl, currentUser, reportError, token } from '../api.js'
 
 pdfjs.GlobalWorkerOptions.workerSrc = workerUrl
 
@@ -46,6 +46,9 @@ let saveTimer = null
 let syncTimer = null
 let lastSavedPage = 0
 let readingStatus = 'reading'
+let alive = true
+// Bumped on every local change, so a sync that started earlier can't undo it.
+let annotationsVersion = 0
 
 const sortedAnnotations = computed(() =>
   [...annotations.value].sort((a, b) => a.page - b.page || a.id - b.id)
@@ -61,15 +64,22 @@ onMounted(async () => {
     annotations.value = anns
     const startPage = state?.page || 1
     readingStatus = state?.status === 'read' ? 'read' : 'reading'
+    if (readingStatus === 'read') status.value = 'read'
 
     const { url, headers } = authorizedUrl(`/api/papers/${props.id}/file`)
-    pdf = await pdfjs.getDocument({ url, httpHeaders: headers }).promise
+    const doc = await pdfjs.getDocument({ url, httpHeaders: headers }).promise
+    if (!alive) {
+      doc.destroy()
+      return
+    }
+    pdf = doc
     pageCount.value = pdf.numPages
 
     const first = await pdf.getPage(1)
     const viewport = first.getViewport({ scale: 1 })
     baseAspect = viewport.height / viewport.width
 
+    if (!alive) return
     await buildPlaceholders()
     if (startPage > 1 && startPage <= pdf.numPages) {
       document.getElementById(`page-${startPage}`)?.scrollIntoView()
@@ -167,6 +177,7 @@ function saveAudioPosition() {
 }
 
 onBeforeUnmount(() => {
+  alive = false
   observer?.disconnect()
   document.removeEventListener('pointerup', onPointerUp)
   clearTimeout(saveTimer)
@@ -299,8 +310,10 @@ function annotationsFingerprint(list) {
 
 async function syncAnnotations() {
   if (document.visibilityState !== 'visible') return
+  const version = annotationsVersion
   try {
     const fresh = await api(`/api/papers/${props.id}/annotations`)
+    if (version !== annotationsVersion || !alive) return
     if (annotationsFingerprint(fresh) === annotationsFingerprint(annotations.value)) return
     annotations.value = fresh
     redrawAllHighlights()
@@ -369,16 +382,23 @@ function captureSelection() {
 async function createHighlight(color, comment = null) {
   const draft = popover.value
   if (!draft) return
-  const created = await api(`/api/papers/${props.id}/annotations`, {
-    method: 'POST',
-    body: {
-      page: draft.page,
-      rects: draft.rects,
-      quote: draft.quote,
-      color,
-      comment,
-    },
-  })
+  let created
+  try {
+    created = await api(`/api/papers/${props.id}/annotations`, {
+      method: 'POST',
+      body: {
+        page: draft.page,
+        rects: draft.rects,
+        quote: draft.quote,
+        color,
+        comment,
+      },
+    })
+  } catch (e) {
+    reportError(e, "Couldn't save the highlight")
+    return
+  }
+  annotationsVersion += 1
   annotations.value = [...annotations.value, created]
   popover.value = null
   window.getSelection()?.removeAllRanges()
@@ -426,22 +446,41 @@ function jumpTo(annotation) {
 async function reply(annotation) {
   const content = (replyText.value[annotation.id] || '').trim()
   if (!content) return
-  const updated = await api(`/api/annotations/${annotation.id}/comments`, {
-    method: 'POST',
-    body: { content },
-  })
+  let updated
+  try {
+    updated = await api(`/api/annotations/${annotation.id}/comments`, {
+      method: 'POST',
+      body: { content },
+    })
+  } catch (e) {
+    reportError(e, "Couldn't post the reply")
+    return
+  }
+  annotationsVersion += 1
   annotations.value = annotations.value.map((a) => (a.id === updated.id ? updated : a))
   replyText.value[annotation.id] = ''
 }
 
 async function removeAnnotation(annotation) {
-  await api(`/api/annotations/${annotation.id}`, { method: 'DELETE' })
+  try {
+    await api(`/api/annotations/${annotation.id}`, { method: 'DELETE' })
+  } catch (e) {
+    reportError(e, "Couldn't delete the highlight")
+    return
+  }
+  annotationsVersion += 1
   annotations.value = annotations.value.filter((a) => a.id !== annotation.id)
   redrawAllHighlights()
 }
 
 async function removeComment(annotation, comment) {
-  await api(`/api/annotations/${annotation.id}/comments/${comment.id}`, { method: 'DELETE' })
+  try {
+    await api(`/api/annotations/${annotation.id}/comments/${comment.id}`, { method: 'DELETE' })
+  } catch (e) {
+    reportError(e, "Couldn't delete the comment")
+    return
+  }
+  annotationsVersion += 1
   annotation.comments = annotation.comments.filter((c) => c.id !== comment.id)
 }
 
@@ -492,6 +531,7 @@ async function markRead() {
 }
 
 async function setZoom(delta) {
+  if (!pdf) return
   zoom.value = Math.min(2.5, Math.max(0.5, Math.round((zoom.value + delta) * 10) / 10))
   const page = currentPage.value
   await buildPlaceholders()

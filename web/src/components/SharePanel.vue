@@ -22,15 +22,20 @@ const scopeWord = computed(() =>
 onMounted(load)
 watch(() => [form.value.scope, form.value.target_id], load)
 
+let request = 0
+
 async function load() {
+  const current = ++request
   error.value = ''
   justCreated.value = null
   try {
-    shares.value = await api(
+    const result = await api(
       `/api/shares?scope=${form.value.scope}&target_id=${form.value.target_id}`
     )
+    // Switching targets quickly: show the links of the target now selected.
+    if (current === request) shares.value = result
   } catch (e) {
-    error.value = e.message
+    if (current === request) error.value = e.message
   }
 }
 
@@ -80,7 +85,13 @@ async function copyLink() {
 
 async function revoke(share) {
   if (!window.confirm('Revoke this link? Anyone holding it loses access immediately.')) return
-  await api(`/api/shares/${share.id}`, { method: 'DELETE' })
+  error.value = ''
+  try {
+    await api(`/api/shares/${share.id}`, { method: 'DELETE' })
+  } catch (e) {
+    error.value = e.message
+    return
+  }
   if (justCreated.value?.id === share.id) justCreated.value = null
   await load()
 }

@@ -1,7 +1,7 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import { api, apiForm, currentUser, downloadText, pollJob } from '../api.js'
+import { api, apiForm, currentUser, downloadText, pollJob, reportError } from '../api.js'
 import { prefs } from '../prefs.js'
 import CitationGraph from '../components/CitationGraph.vue'
 import LibraryInsights from '../components/LibraryInsights.vue'
@@ -82,9 +82,17 @@ const preprintBusy = ref(false)
 const preprintNote = ref('')
 const citationMetricsBusy = ref(false)
 const citationMetricsNote = ref('')
-let jobTimer = null
+const loadError = ref('')
+// One poll per job kind, so a scan and an OCR run never share a handle.
+const jobTimers = new Map()
+let alive = true
+const isAlive = () => alive
 
-onBeforeUnmount(() => clearInterval(jobTimer))
+onBeforeUnmount(() => {
+  alive = false
+  for (const timer of jobTimers.values()) clearInterval(timer)
+  jobTimers.clear()
+})
 
 const canEdit = computed(() =>
   library.value && (['editor', 'owner'].includes(library.value.my_role) || currentUser.value?.is_admin)
@@ -101,11 +109,14 @@ const filters = [
 ]
 
 onMounted(load)
-watch([query, statusFilter, collectionFilter, tagFilter], loadPapers)
+watch([query, statusFilter, collectionFilter, tagFilter], () =>
+  loadPapers().catch((e) => reportError(e, "Couldn't load papers"))
+)
 
 async function load() {
+  loadError.value = ''
   // Nothing below reads library.value, so none of it needs to wait for it.
-  const [lib, watch, , , , , , jobs] = await Promise.all([
+  const results = await Promise.allSettled([
     api(`/api/libraries/${props.id}`),
     api(`/api/libraries/${props.id}/watch`),
     loadPapers(),
@@ -115,33 +126,63 @@ async function load() {
     loadSearches(),
     api(`/api/libraries/${props.id}/jobs`),
   ])
-  library.value = lib
-  watchInfo.value = watch
-  if (watchInfo.value) watchInterval.value = watchInfo.value.interval_minutes
-  if (viewMode.value === 'graph' && !graph.value) await loadGraph()
-  // Resume tracking a scan/import that kept running while we were away.
-  const running = jobs.find((j) => j.status === 'running' && j.kind !== 'citations-refresh')
-  if (running) trackJob(running)
-  const citationsJob = jobs.find((j) => j.status === 'running' && j.kind === 'citations-refresh')
-  if (citationsJob) fetchCitations(citationsJob)
+  const [lib, watchResult, , , , , , jobs] = results
+  if (lib.status === 'rejected') {
+    loadError.value = lib.reason.message
+    return
+  }
+  library.value = lib.value
+  if (watchResult.status === 'fulfilled') {
+    watchInfo.value = watchResult.value
+    if (watchInfo.value) watchInterval.value = watchInfo.value.interval_minutes
+  }
+  const failed = results.find((r) => r.status === 'rejected')
+  if (failed) loadError.value = `Parts of this library couldn't load: ${failed.reason.message}`
+  if (viewMode.value === 'graph' && !graph.value) {
+    await loadGraph().catch((e) => reportError(e, "Couldn't load the graph"))
+  }
+  // Resume tracking scans/imports that kept running while we were away.
+  if (jobs.status === 'fulfilled') {
+    for (const job of jobs.value.filter((j) => j.status === 'running')) {
+      if (job.kind === 'citations-refresh') fetchCitations(job)
+      else trackJob(job)
+    }
+  }
+}
+
+async function refreshAfterJob() {
+  try {
+    library.value = await api(`/api/libraries/${props.id}`)
+    await Promise.all([loadPapers(), loadActivity(), loadCollections(), loadInsights()])
+  } catch (e) {
+    reportError(e, "Couldn't refresh the library")
+  }
 }
 
 function trackJob(job) {
+  if (!alive) return
+  const kind = job.kind
   applyJobState(job)
-  clearInterval(jobTimer)
-  jobTimer = setInterval(async () => {
+  clearInterval(jobTimers.get(kind))
+  jobTimers.delete(kind)
+  if (job.status !== 'running') return
+  const timer = setInterval(async () => {
+    let current
     try {
-      const current = await api(`/api/jobs/${job.id}`)
-      applyJobState(current)
-      if (current.status !== 'running') {
-        clearInterval(jobTimer)
-        library.value = await api(`/api/libraries/${props.id}`)
-        await Promise.all([loadPapers(), loadActivity(), loadCollections(), loadInsights()])
-      }
-    } catch {
-      clearInterval(jobTimer)
+      current = await api(`/api/jobs/${job.id}`)
+    } catch (e) {
+      current = { ...job, status: 'failed', error: `lost track of the job (${e.message})` }
+    }
+    // A newer job of the same kind may have replaced this poll meanwhile.
+    if (jobTimers.get(kind) !== timer) return
+    applyJobState(current)
+    if (current.status !== 'running') {
+      clearInterval(timer)
+      jobTimers.delete(kind)
+      await refreshAfterJob()
     }
   }, 1500)
+  jobTimers.set(kind, timer)
 }
 
 const JOB_LABELS = {
@@ -183,14 +224,19 @@ function applyJobState(job) {
   }
 }
 
+let papersRequest = 0
+
 async function loadPapers() {
+  const request = ++papersRequest
   const params = new URLSearchParams()
   if (query.value) params.set('q', query.value)
   if (statusFilter.value) params.set('status', statusFilter.value)
   if (collectionFilter.value) params.set('collection_id', collectionFilter.value)
   if (tagFilter.value) params.set('tag', tagFilter.value)
   const qs = params.toString()
-  papers.value = await api(`/api/libraries/${props.id}/papers${qs ? '?' + qs : ''}`)
+  const result = await api(`/api/libraries/${props.id}/papers${qs ? '?' + qs : ''}`)
+  // A slower, older filter must not overwrite the results of a newer one.
+  if (request === papersRequest) papers.value = result
 }
 
 async function loadCollections() {
@@ -285,7 +331,9 @@ async function saveEdit(createFolder = false) {
 
 async function setViewMode(mode) {
   viewMode.value = mode
-  if (mode === 'graph' && !graph.value) await loadGraph()
+  if (mode === 'graph' && !graph.value) {
+    await loadGraph().catch((e) => reportError(e, "Couldn't load the graph"))
+  }
 }
 
 async function loadGraph() {
@@ -297,7 +345,7 @@ async function fetchCitations(running = null) {
   citationsNote.value = 'Fetching references in the background — this can take a few minutes.'
   try {
     const job = running || await api(`/api/libraries/${props.id}/citations/refresh`, { method: 'POST' })
-    const report = await pollJob(job)
+    const report = await pollJob(job, 1500, isAlive)
     await loadGraph()
     citationsNote.value = `Fetched references for ${report.papers_updated} papers` +
       (report.failed ? ` (${report.failed} lookups failed)` : '')
@@ -318,7 +366,7 @@ async function checkRetractions() {
   retractionNote.value = ''
   try {
     const job = await api(`/api/libraries/${props.id}/retractions/check`, { method: 'POST' })
-    const report = await pollJob(job)
+    const report = await pollJob(job, 1500, isAlive)
     retractionNote.value = `Checked ${report.checked} papers with a DOI — ` +
       `${report.retracted} flagged as retracted` +
       (report.failed ? `, ${report.failed} lookups failed` : '') + '.'
@@ -335,7 +383,7 @@ async function checkPreprints() {
   preprintNote.value = ''
   try {
     const job = await api(`/api/libraries/${props.id}/preprints/check`, { method: 'POST' })
-    const report = await pollJob(job)
+    const report = await pollJob(job, 1500, isAlive)
     preprintNote.value = `Checked ${report.checked} preprints — ` +
       `${report.found} may now have a published version.`
     await refreshSignals()
@@ -351,7 +399,7 @@ async function refreshCitationMetrics() {
   citationMetricsNote.value = ''
   try {
     const job = await api(`/api/libraries/${props.id}/citation-metrics/refresh`, { method: 'POST' })
-    const report = await pollJob(job)
+    const report = await pollJob(job, 1500, isAlive)
     citationMetricsNote.value = `Refreshed ${report.updated} of ${report.checked} papers` +
       (report.failed ? ` (${report.failed} lookups failed)` : '') + '.'
     await refreshSignals()
@@ -396,7 +444,11 @@ async function fetchPaper(allowFileless = false) {
 async function openImport() {
   showImport.value = true
   syncNote.value = ''
-  syncInfo.value = await api(`/api/libraries/${props.id}/sync`)
+  try {
+    syncInfo.value = await api(`/api/libraries/${props.id}/sync`)
+  } catch (e) {
+    syncNote.value = e.message
+  }
 }
 
 async function enableSync() {
@@ -431,8 +483,13 @@ async function syncNow() {
 }
 
 async function disableSync() {
-  await api(`/api/libraries/${props.id}/sync`, { method: 'DELETE' })
-  syncInfo.value = null
+  syncNote.value = ''
+  try {
+    await api(`/api/libraries/${props.id}/sync`, { method: 'DELETE' })
+    syncInfo.value = null
+  } catch (e) {
+    syncNote.value = e.message
+  }
 }
 
 function openWatch() {
@@ -467,8 +524,13 @@ async function watchScanNow() {
 }
 
 async function disableWatch() {
-  await api(`/api/libraries/${props.id}/watch`, { method: 'DELETE' })
-  watchInfo.value = null
+  watchNote.value = ''
+  try {
+    await api(`/api/libraries/${props.id}/watch`, { method: 'DELETE' })
+    watchInfo.value = null
+  } catch (e) {
+    watchNote.value = e.message
+  }
 }
 
 async function ocrLibrary() {
@@ -539,17 +601,21 @@ async function saveCurrentSearch() {
     query.value || tagFilter.value || 'My search'
   )
   if (!name?.trim()) return
-  await api(`/api/libraries/${props.id}/searches`, {
-    method: 'POST',
-    body: {
-      name: name.trim(),
-      query: query.value,
-      status: statusFilter.value,
-      tag: tagFilter.value,
-      collection_id: collectionFilter.value || null,
-    },
-  })
-  await loadSearches()
+  try {
+    await api(`/api/libraries/${props.id}/searches`, {
+      method: 'POST',
+      body: {
+        name: name.trim(),
+        query: query.value,
+        status: statusFilter.value,
+        tag: tagFilter.value,
+        collection_id: collectionFilter.value || null,
+      },
+    })
+    await loadSearches()
+  } catch (e) {
+    reportError(e, "Couldn't save the search")
+  }
 }
 
 function applySearch(search) {
@@ -560,15 +626,24 @@ function applySearch(search) {
 }
 
 async function removeSearch(search) {
-  await api(`/api/libraries/${props.id}/searches/${search.id}`, { method: 'DELETE' })
-  savedSearches.value = savedSearches.value.filter((s) => s.id !== search.id)
+  try {
+    await api(`/api/libraries/${props.id}/searches/${search.id}`, { method: 'DELETE' })
+    savedSearches.value = savedSearches.value.filter((s) => s.id !== search.id)
+  } catch (e) {
+    reportError(e, "Couldn't delete the saved search")
+  }
 }
 
 async function openDuplicates() {
   showDuplicates.value = true
   mergeError.value = ''
   duplicateGroups.value = null
-  duplicateGroups.value = await api(`/api/libraries/${props.id}/duplicates`)
+  try {
+    duplicateGroups.value = await api(`/api/libraries/${props.id}/duplicates`)
+  } catch (e) {
+    mergeError.value = e.message
+    return
+  }
   for (const [i, group] of duplicateGroups.value.entries()) {
     mergeKeep.value[i] = (group.find((p) => p.file_path) || group[0]).id
   }
@@ -609,17 +684,26 @@ async function createCollection() {
 
 async function renameCollection(collection) {
   const name = window.prompt('Collection name', collection.name)
-  if (name?.trim()) {
+  if (!name?.trim()) return
+  collectionError.value = ''
+  try {
     await api(`/api/collections/${collection.id}`, { method: 'PATCH', body: { name: name.trim() } })
     await loadCollections()
+  } catch (e) {
+    collectionError.value = e.message
   }
 }
 
 async function deleteCollection(collection) {
   if (!window.confirm(`Delete "${collection.name}"? Papers stay in the library.`)) return
-  await api(`/api/collections/${collection.id}`, { method: 'DELETE' })
-  if (collectionFilter.value === collection.id) collectionFilter.value = ''
-  await loadCollections()
+  collectionError.value = ''
+  try {
+    await api(`/api/collections/${collection.id}`, { method: 'DELETE' })
+    if (collectionFilter.value === collection.id) collectionFilter.value = ''
+    await loadCollections()
+  } catch (e) {
+    collectionError.value = e.message
+  }
 }
 
 async function addMember() {
@@ -651,6 +735,9 @@ function timeAgo(iso) {
 </script>
 
 <template>
+  <div v-if="!library && loadError" class="empty card">
+    <span class="glyph">⚠️</span>Couldn't load this library: {{ loadError }}
+  </div>
   <div v-if="library" class="library">
     <header class="page-head">
       <div>
@@ -689,6 +776,7 @@ function timeAgo(iso) {
       </div>
     </header>
 
+    <p v-if="loadError" class="small scan-report error-text">{{ loadError }}</p>
     <p v-if="jobBanner" class="small scan-report" :class="{ 'error-text': jobBanner.includes('failed') }">
       <span v-if="scanning || importBusy || ocrBusy" class="job-spinner"></span>{{ jobBanner }}
     </p>
@@ -990,8 +1078,8 @@ function timeAgo(iso) {
     </Modal>
 
     <Modal v-if="showDuplicates" title="Duplicates" @close="showDuplicates = false">
-      <p v-if="duplicateGroups === null" class="muted small">Scanning for duplicates…</p>
-      <p v-else-if="!duplicateGroups.length" class="muted small">
+      <p v-if="duplicateGroups === null && !mergeError" class="muted small">Scanning for duplicates…</p>
+      <p v-else-if="duplicateGroups && !duplicateGroups.length" class="muted small">
         No duplicates found — entries sharing a DOI, arXiv id, or title would
         show up here (the classic case: a preprint and its published version).
       </p>
