@@ -1,3 +1,7 @@
+import os
+import shutil
+import subprocess
+import tempfile
 from pathlib import Path
 
 import pytest
@@ -5,6 +9,7 @@ from conftest import auth, wait_job
 from fastapi.testclient import TestClient
 from test_gaps import seed
 
+from researchshelf import latex as latex_module
 from researchshelf.latex import detect_engine
 
 needs_engine = pytest.mark.skipif(
@@ -214,3 +219,195 @@ def test_broken_tex_reports_log_not_failure(client: TestClient, admin_token: str
         f"/api/manuscripts/{manuscript['id']}/log", headers=auth(admin_token)
     )
     assert log.status_code == 200
+
+
+def _compile_source(client: TestClient, token: str, content: str) -> dict:
+    manuscript = client.post(
+        "/api/manuscripts", json={"name": "Probe"}, headers=auth(token)
+    ).json()
+    client.patch(
+        f"/api/manuscripts/{manuscript['id']}", json={"content": content},
+        headers=auth(token),
+    )
+    job = client.post(
+        f"/api/manuscripts/{manuscript['id']}/compile", headers=auth(token)
+    ).json()
+    return wait_job(client, token, job, timeout=120)
+
+
+def _read_probe(path: str) -> str:
+    """LaTeX that reads the first line of ``path`` and echoes it to the log."""
+    return (
+        "\\documentclass{article}\\begin{document}"
+        "\\newread\\probe\\openin\\probe=" + path + " "
+        "\\ifeof\\probe\\typeout{PROBE-BLOCKED}\\else"
+        "\\read\\probe to\\line\\typeout{PROBE:\\line}\\closein\\probe\\fi"
+        " x\\end{document}"
+    )
+
+
+@needs_engine
+def test_compile_cannot_read_server_files(
+    client: TestClient, admin_token: str, tmp_path: Path
+):
+    secret = tmp_path / "server-secret.txt"
+    secret.write_text("TOPSECRETVALUE\n", encoding="utf-8")
+    # Absolute, and relative from the scratch directory (a child of the
+    # system temp dir) back up to the same file.
+    relative = "../" + os.path.relpath(secret, tempfile.gettempdir())
+    for path in (str(secret), relative):
+        report = _compile_source(client, admin_token, _read_probe(path))
+        assert "PROBE" in report["log_tail"] or report["ok"] is False
+        assert "TOPSECRETVALUE" not in report["log_tail"], path
+        for produced in (tmp_path / "data" / "manuscripts").glob("ms-*"):
+            assert b"TOPSECRETVALUE" not in produced.read_bytes(), path
+
+
+@pytest.mark.skipif(shutil.which("latexmk") is None, reason="latexmk not installed")
+def test_uploaded_latexmkrc_never_runs(
+    client: TestClient, admin_token: str, tmp_path: Path, monkeypatch
+):
+    from researchshelf.routers import manuscripts as router_module
+
+    monkeypatch.setattr(latex_module, "detect_engine", lambda: "latexmk")
+    monkeypatch.setattr(router_module, "detect_engine", lambda: "latexmk")
+    marker = tmp_path / "latexmkrc-ran"
+    manuscript = client.post(
+        "/api/manuscripts", json={"name": "Rc"}, headers=auth(admin_token)
+    ).json()
+    client.post(
+        f"/api/manuscripts/{manuscript['id']}/files",
+        files=[("files", ("latexmkrc", f"system('touch {marker}');".encode(),
+                          "text/plain"))],
+        headers=auth(admin_token),
+    )
+    job = client.post(
+        f"/api/manuscripts/{manuscript['id']}/compile", headers=auth(admin_token)
+    ).json()
+    wait_job(client, admin_token, job, timeout=120)
+    assert not marker.exists()
+
+
+def _capture_runs(monkeypatch, engine: str) -> list[tuple[list[str], dict]]:
+    from researchshelf.routers import manuscripts as router_module
+
+    calls: list[tuple[list[str], dict]] = []
+
+    def fake_run(cmd, cwd, env):
+        calls.append((cmd, env))
+        (Path(cwd) / "main.pdf").write_bytes(b"%PDF-1.4\n%%EOF\n")
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+    monkeypatch.setattr(latex_module, "detect_engine", lambda: engine)
+    monkeypatch.setattr(router_module, "detect_engine", lambda: engine)
+    monkeypatch.setattr(latex_module, "_run", fake_run)
+    return calls
+
+
+def _start_compile(client: TestClient, token: str) -> dict:
+    manuscript = client.post(
+        "/api/manuscripts", json={"name": "M"}, headers=auth(token)
+    ).json()
+    job = client.post(
+        f"/api/manuscripts/{manuscript['id']}/compile", headers=auth(token)
+    ).json()
+    return wait_job(client, token, job)
+
+
+@pytest.mark.parametrize("engine", ["pdflatex", "latexmk"])
+def test_texlive_runs_are_paranoid(
+    client: TestClient, admin_token: str, monkeypatch, engine: str
+):
+    calls = _capture_runs(monkeypatch, engine)
+    assert _start_compile(client, admin_token)["ok"] is True
+
+    programs = [cmd[0] for cmd, _ in calls]
+    assert programs[0] == engine
+    if engine == "pdflatex":
+        assert "bibtex" in programs
+    else:
+        assert "-norc" in calls[0][0]
+    for cmd, env in calls:
+        assert env["openin_any"] == "p", cmd
+        assert env["openout_any"] == "p", cmd
+        if cmd[0] != "bibtex":
+            assert "-no-shell-escape" in cmd
+
+
+def test_tectonic_runs_untrusted_in_a_sandbox(
+    client: TestClient, admin_token: str, tmp_path: Path, monkeypatch
+):
+    cache = tmp_path / "tectonic-cache"
+    monkeypatch.setenv("TECTONIC_CACHE_DIR", str(cache))
+    monkeypatch.setenv("RESEARCHSHELF_TEST_SECRET", "hunter2")
+    for name in latex_module._CA_ENV:
+        monkeypatch.delenv(name, raising=False)
+    calls = _capture_runs(monkeypatch, "tectonic")
+    assert _start_compile(client, admin_token)["ok"] is True
+
+    [(cmd, env)] = calls
+    assert cmd[0] == "bwrap"
+    assert "--clearenv" in cmd and "--unshare-all" in cmd
+    engine_args = cmd[cmd.index("--untrusted") - 1:]
+    assert Path(engine_args[0]).name == "tectonic"
+    assert engine_args[1:] == ["--untrusted", "--keep-logs", "main.tex"]
+    assert env["TECTONIC_UNTRUSTED_MODE"] == "1"
+    assert "RESEARCHSHELF_TEST_SECRET" not in env
+    assert "hunter2" not in " ".join(cmd)
+
+    # Only system paths, the tectonic binary, its cache and the scratch
+    # directory are mounted: never the data dir, home or all of /etc.
+    workdir = cmd[cmd.index("--chdir") + 1]
+    mounts = [
+        (arg, cmd[i + 2]) for i, arg in enumerate(cmd)
+        if arg in ("--bind", "--ro-bind", "--ro-bind-try", "--bind-try")
+    ]
+    mounted = {target for _, target in mounts}
+    allowed = set(latex_module._SANDBOX_RO_PATHS) | {workdir, str(cache), engine_args[0]}
+    assert mounted <= allowed, mounted - allowed
+    assert {"/", "/etc", str(tmp_path / "data"), str(Path.home())}.isdisjoint(mounted)
+    writable = {target for kind, target in mounts if kind in ("--bind", "--bind-try")}
+    assert writable == {workdir, str(cache)}
+
+
+def test_tectonic_is_not_used_without_a_sandbox(monkeypatch):
+    present = {"tectonic"}
+    monkeypatch.setattr(
+        latex_module.shutil, "which",
+        lambda name: f"/usr/bin/{name}" if name in present else None,
+    )
+    assert latex_module.detect_engine() is None
+    assert "bubblewrap" in latex_module.missing_engine_message()
+    present.add("pdflatex")
+    assert latex_module.detect_engine() == "pdflatex"
+    present.add("bwrap")
+    assert latex_module.detect_engine() == "tectonic"
+
+
+@pytest.mark.skipif(shutil.which("bwrap") is None, reason="bubblewrap not installed")
+def test_tectonic_sandbox_hides_server_files(tmp_path: Path, monkeypatch):
+    """The real sandbox around a stand-in 'tectonic' that tries to read
+    files outside its scratch directory and the server's environment."""
+    fake_bin = tmp_path / "bin"
+    fake_bin.mkdir()
+    secret = tmp_path / "server-secret.txt"
+    secret.write_text("TOPSECRETVALUE", encoding="utf-8")
+    fake = fake_bin / "tectonic"
+    fake.write_text(
+        f"#!/bin/sh\ncat {secret} 2>/dev/null\n"
+        "echo \"env:$RESEARCHSHELF_TEST_SECRET\"\ncat main.tex\n",
+        encoding="utf-8",
+    )
+    fake.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{fake_bin}:{os.environ['PATH']}")
+    monkeypatch.setenv("TECTONIC_CACHE_DIR", str(tmp_path / "cache"))
+    monkeypatch.setenv("RESEARCHSHELF_TEST_SECRET", "hunter2")
+    work = tmp_path / "work"
+    work.mkdir()
+    (work / "main.tex").write_text("SCRATCH-VISIBLE", encoding="utf-8")
+
+    cmd, env = latex_module.tectonic_command(str(work))
+    proc = latex_module._run(cmd, str(work), env)
+    assert "SCRATCH-VISIBLE" in proc.stdout, proc.stderr
+    assert "TOPSECRETVALUE" not in proc.stdout
+    assert "hunter2" not in proc.stdout

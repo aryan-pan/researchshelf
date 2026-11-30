@@ -24,6 +24,7 @@ from ..latex import (
     compile_manuscript,
     detect_engine,
     files_dir,
+    missing_engine_message,
     safe_project_filename,
 )
 from ..manuscript_audit import audit as run_audit
@@ -334,9 +335,8 @@ def compile_endpoint(
     if detect_engine() is None:
         raise HTTPException(
             422,
-            "No LaTeX engine on the server, so PDF export is unavailable. "
-            "Install tectonic (a single binary — tectonic-typesetting."
-            "github.io) or TeX Live, then restart ResearchShelf.",
+            "No usable LaTeX engine on the server, so PDF export is unavailable. "
+            + missing_engine_message(),
         )
     data_dir = settings.data_dir
     rich = get_mode(db, manuscript.id) == MODE_RICH

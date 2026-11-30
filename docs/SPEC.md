@@ -202,6 +202,12 @@ using the same deterministic map (`GET /api/manuscripts/citekeys`), so
 citations resolve without any .bib management. The engine is auto-detected
 — tectonic (recommended: single self-contained binary), latexmk, or a bare
 pdflatex+bibtex loop — with shell-escape disabled and a hard timeout.
+Manuscript sources are untrusted, so a compile can only read and write its
+own scratch directory and the engine's packages: TeX Live runs in kpathsea's
+paranoid mode (`openin_any=p`/`openout_any=p`, covering bibtex too) and
+latexmk ignores rc files; tectonic runs with `--untrusted` inside a
+bubblewrap (`bwrap`) sandbox, and is skipped when bubblewrap is missing
+because its own file layer still opens absolute and `..` paths.
 LaTeX errors are a normal outcome delivered in the job report's log tail,
 not a job failure, and missing packages/files are parsed out of the log
 into `missing_files` so the UI can name them with install guidance.

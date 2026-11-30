@@ -108,7 +108,8 @@ primitive — not an add-on.
   package is fetched automatically, and missing packages are reported by
   name with install guidance
 - Compiles run server-side on tectonic, latexmk, or pdflatex — whichever
-  the server has (a friendly message tells the admin if none is installed)
+  the server has (a friendly message tells the admin if none is installed),
+  confined to the manuscript's own files (tectonic needs bubblewrap for this)
 
 **Projects — workspaces with a discovery inbox**
 - A project holds a written brief, keywords, and papers pulled from any of

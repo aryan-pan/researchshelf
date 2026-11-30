@@ -13,7 +13,7 @@ from ..deps import (
     get_settings_dep,
     require_admin,
 )
-from ..latex import detect_engine
+from ..latex import detect_engine, missing_engine_message
 from ..models import Annotation, ApiKey, Library, Paper, Role, User
 from ..schemas import (
     ApiKeyCreate,
@@ -138,7 +138,7 @@ def setup_status(
             ),
             action=None
             if engine
-            else "Install tectonic (one binary) or TeX Live on the server, then restart.",
+            else missing_engine_message(),
             link=None if engine else "https://tectonic-typesetting.github.io",
             link_text=None if engine else "Get tectonic ↗",
         )
