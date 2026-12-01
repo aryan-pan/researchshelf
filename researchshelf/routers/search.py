@@ -7,7 +7,7 @@ import re
 from concurrent.futures import ThreadPoolExecutor
 from itertools import zip_longest
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
@@ -27,7 +27,7 @@ from ..models import (
     User,
 )
 from ..schemas import MineHit, SearchResult
-from ..server_settings import get_setting
+from ..server_settings import discovery_enabled, get_setting
 
 router = APIRouter(prefix="/api", tags=["search"])
 
@@ -185,6 +185,12 @@ def search_papers(
     """Search arXiv and OpenAlex; interleave and de-duplicate by identifier
     or title so both sources show near the top. Short queries return
     nothing rather than flooding the services."""
+    if not discovery_enabled(db):
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN,
+            "Searching arXiv and OpenAlex is turned off on this server "
+            "(an admin can enable it under Settings → Server).",
+        )
     q = q.strip()
     if len(q) < 3:
         return []

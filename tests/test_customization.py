@@ -186,3 +186,73 @@ def test_discovery_toggle_gates_refresh(client: TestClient, admin_token: str, mo
         f"/api/projects/{project['id']}/refresh", headers=auth(admin_token)
     ).json()
     assert result["added"] == 1
+
+
+def test_admin_can_turn_crossref_on_when_the_environment_disables_it(
+    client: TestClient, admin_token: str
+):
+    """The test server runs with Crossref off by environment. The Settings
+    toggle shows the effective state and writes an explicit override, so
+    switching it on has to actually turn enrichment on."""
+    info = client.get("/api/server-info", headers=auth(admin_token)).json()
+    assert info["crossref_env_enabled"] is False
+
+    def crossref_ready() -> bool:
+        items = client.get("/api/setup-status", headers=auth(admin_token)).json()["items"]
+        return next(i for i in items if i["key"] == "crossref")["ready"]
+
+    assert crossref_ready() is False
+    client.put("/api/server-settings", json={"crossref_enabled": "1"}, headers=auth(admin_token))
+    assert crossref_ready() is True
+    client.put("/api/server-settings", json={"crossref_enabled": "0"}, headers=auth(admin_token))
+    assert crossref_ready() is False
+
+
+def test_external_search_honors_the_discovery_switch(
+    client: TestClient, admin_token: str, monkeypatch
+):
+    from researchshelf import discovery
+
+    calls: list[str] = []
+    monkeypatch.setattr(discovery, "fetch_arxiv", lambda *a, **k: calls.append("arxiv") or [])
+    monkeypatch.setattr(
+        discovery, "fetch_openalex", lambda *a, **k: calls.append("openalex") or []
+    )
+    assert client.get("/api/search?q=attention", headers=auth(admin_token)).status_code == 200
+    assert sorted(calls) == ["arxiv", "openalex"]
+
+    calls.clear()
+    client.put(
+        "/api/server-settings", json={"discovery_enabled": "0"}, headers=auth(admin_token)
+    )
+    resp = client.get("/api/search?q=attention", headers=auth(admin_token))
+    assert resp.status_code == 403
+    assert "turned off" in resp.json()["detail"]
+    assert calls == []
+    # The user's own shelf stays searchable.
+    assert client.get("/api/search/mine?q=attention", headers=auth(admin_token)).status_code == 200
+
+
+def test_setup_status_covers_ocr_and_latex_confinement(
+    client: TestClient, admin_token: str, monkeypatch
+):
+    from researchshelf import ocr
+
+    monkeypatch.setattr(ocr, "ocr_available", lambda: (False, "Install tesseract."))
+    monkeypatch.setattr("researchshelf.routers.admin.detect_engine", lambda: "latexmk")
+    items = {
+        i["key"]: i
+        for i in client.get("/api/setup-status", headers=auth(admin_token)).json()["items"]
+    }
+    assert items["ocr"]["ready"] is False
+    assert items["ocr"]["action"] == "Install tesseract."
+    assert "restricted" in items["latex"]["summary"]
+
+    monkeypatch.setattr(ocr, "ocr_available", lambda: (True, ""))
+    monkeypatch.setattr("researchshelf.routers.admin.detect_engine", lambda: "tectonic")
+    items = {
+        i["key"]: i
+        for i in client.get("/api/setup-status", headers=auth(admin_token)).json()["items"]
+    }
+    assert items["ocr"]["ready"] is True
+    assert "bubblewrap" in items["latex"]["summary"]
