@@ -478,6 +478,9 @@ class ServerInfo(BaseModel):
     papers: int
     annotations: int
     platform: str
+    # Crossref enrichment as set by RESEARCHSHELF_CROSSREF, which applies
+    # while the admin hasn't overridden it.
+    crossref_env_enabled: bool = True
 
 
 class SetupItem(BaseModel):
