@@ -134,7 +134,7 @@ def test_audit_flags_a_cited_preprint_with_a_published_version(
     monkeypatch.setattr(
         integrity,
         "find_published_version",
-        lambda title, timeout=15: {
+        lambda title, timeout=15, threshold=0.8: {
             "doi": "10.5555/published",
             "venue": "NeurIPS",
             "year": 2017,

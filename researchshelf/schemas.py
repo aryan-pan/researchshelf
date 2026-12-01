@@ -4,6 +4,7 @@ from typing import Literal
 from pydantic import BaseModel, EmailStr, Field
 
 from .models import ReadingStatus, Role, ShareScope, SuggestionStatus
+from .settings_registry import ServerSettingsIn, ServerSettingsOut  # noqa: F401
 
 
 class RegisterRequest(BaseModel):
@@ -416,26 +417,9 @@ class Prefs(BaseModel):
     library_default_filter: Literal["all", "unread", "reading", "read"] = "all"
 
 
-class ServerSettingsModel(BaseModel):
-    server_name: str = ""
-    registration_open: str = "0"
-    crossref_enabled: str = ""
-    discovery_enabled: str = "1"
-    research_integrity_enabled: str = "1"
-    contact_email: str = ""
-    grobid_url: str = ""
-    elsevier_api_key: str = ""
-    springer_api_key: str = ""
-    ieee_api_key: str = ""
-    tts_provider: str = ""
-    tts_voice: str = ""
-    openai_api_key: str = ""
-    elevenlabs_api_key: str = ""
-    llm_provider: str = ""
-    llm_base_url: str = ""
-    llm_model: str = ""
-    llm_api_key: str = ""
-    llm_max_tokens: str = "1200"
+# Generated from the settings registry, so the API can't drift from it:
+# writes are validated per field, reads are plain strings.
+ServerSettingsModel = ServerSettingsIn
 
 
 class ResolveRequest(BaseModel):
@@ -624,6 +608,10 @@ class ProjectOut(BaseModel):
     pending_count: int = 0
     my_role: Role | None = None
     shared: bool = False
+    # Discovery as this server runs it: whether refreshing does anything, and
+    # how old the last refresh may be before opening the project refreshes.
+    discovery_enabled: bool = True
+    discovery_stale_seconds: int = 6 * 60 * 60
 
     model_config = {"from_attributes": True}
 
@@ -706,7 +694,8 @@ class ShareCreate(BaseModel):
     target_id: int
     label: str = Field(default="", max_length=255)
     allow_downloads: bool = False
-    expires_in_days: int | None = Field(default=None, ge=1, le=3650)
+    # None uses the server's default expiry; 0 never expires.
+    expires_in_days: int | None = Field(default=None, ge=0, le=3650)
 
 
 class ShareOut(BaseModel):
@@ -994,6 +983,9 @@ class DraftingStatus(BaseModel):
     remote: bool = False
     mode: str
     papers: list[DraftCandidate] = []
+    # What a draft's prompt may carry from the writer's own reading.
+    includes_notes: bool = True
+    includes_highlights: bool = True
 
 
 class ProfilePatch(BaseModel):
@@ -1025,3 +1017,66 @@ class SessionOut(BaseModel):
 
 class SessionsEnded(BaseModel):
     ended: int
+
+
+class ExternalServiceOut(BaseModel):
+    """One outbound integration: where it goes, why, what it sends, which
+    settings control it, and whether it would make calls right now."""
+
+    id: str
+    name: str
+    hosts: list[str]
+    used_for: str
+    sends: str
+    settings: list[str]
+    enabled: bool
+    configured: bool
+    remote: bool | None = None
+
+
+class AdminShareCreator(BaseModel):
+    id: int
+    name: str
+    email: str
+
+
+class AdminShareOut(BaseModel):
+    """A public share link as the server admin sees it. The token is never
+    recoverable; status is "active", "expired", "orphaned" (its creator no
+    longer owns the target) or "disabled" (sharing is off server-wide)."""
+
+    id: int
+    scope: ShareScope
+    target_id: int
+    target_name: str | None
+    label: str
+    created_by: AdminShareCreator | None
+    created_at: datetime
+    expires_at: datetime | None
+    allow_downloads: bool
+    view_count: int
+    last_viewed_at: datetime | None
+    status: str
+
+
+class AutomationRun(BaseModel):
+    library_id: int
+    library_name: str
+    enabled: bool
+    interval_minutes: int
+    created_by: str | None
+    last_run_at: datetime | None
+    next_run_at: datetime | None
+    last_report: dict | None
+    last_error: str | None
+    zotero_dir: str | None = None
+
+
+class AutomationOut(BaseModel):
+    """Everything the server runs on its own: watched folders and Zotero
+    syncs across every library, and how often the scheduler checks them."""
+
+    watch_poll_seconds: int
+    sync_poll_seconds: int
+    watches: list[AutomationRun]
+    syncs: list[AutomationRun]

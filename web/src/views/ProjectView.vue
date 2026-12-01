@@ -61,7 +61,8 @@ const loadError = ref('')
 const canEdit = computed(() => ['editor', 'owner'].includes(project.value?.my_role))
 const canOwn = computed(() => project.value?.my_role === 'owner')
 
-const STALE_MS = 6 * 60 * 60 * 1000
+// The server says how old an inbox may get before opening the project refreshes it.
+const DEFAULT_STALE_SECONDS = 6 * 60 * 60
 
 const sources = computed(() => [...new Set(suggestions.value.map((s) => s.source))])
 const visibleSuggestions = computed(() =>
@@ -157,9 +158,10 @@ async function removeFeed(feed) {
 }
 
 function autoRefresh() {
-  if (!project.value?.keywords) return
+  if (!project.value?.keywords || project.value.discovery_enabled === false) return
   const last = project.value.last_refreshed_at
-  const stale = !last || Date.now() - new Date(last + (last.endsWith('Z') ? '' : 'Z')).getTime() > STALE_MS
+  const staleMs = (project.value.discovery_stale_seconds ?? DEFAULT_STALE_SECONDS) * 1000
+  const stale = !last || Date.now() - new Date(last + (last.endsWith('Z') ? '' : 'Z')).getTime() > staleMs
   if (stale) refresh()
 }
 

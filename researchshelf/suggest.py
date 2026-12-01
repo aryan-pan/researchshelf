@@ -45,21 +45,35 @@ from .models import (
     User,
 )
 from .richtext import cited_keys
+from .server_settings import value
+from .settings_registry import default_value
 
 logger = logging.getLogger(__name__)
 
-MAX_UNIGRAMS = 8
-MAX_PHRASES = 4
 MAX_REASON_TERMS = 3
-RECENT_DAYS = 21
 
-TITLE_WEIGHT = 3.0
-ABSTRACT_WEIGHT = 2.0
-BODY_WEIGHT = 1.0
-PHRASE_BONUS = 1.5
-COCITATION_WEIGHT = 2.5
-MAX_COCITING = 3
-ENGAGEMENT_CAP = 2.5
+# Ranking knobs, each an admin setting (``suggest_<name>``); these are the
+# defaults, and `tuning` reads the live values.
+TUNING_KEYS = (
+    "title_weight",
+    "abstract_weight",
+    "body_weight",
+    "phrase_bonus",
+    "cocitation_weight",
+    "max_cociting",
+    "engagement_cap",
+    "recent_days",
+    "max_terms",
+    "max_phrases",
+)
+DEFAULT_TUNING = {name: default_value(f"suggest_{name}") for name in TUNING_KEYS}
+MAX_UNIGRAMS = DEFAULT_TUNING["max_terms"]
+MAX_PHRASES = DEFAULT_TUNING["max_phrases"]
+
+
+def tuning(db: Session) -> dict:
+    """The ranking knobs as the admin has set them."""
+    return {name: value(db, f"suggest_{name}") for name in TUNING_KEYS}
 
 _TEX_CITE_RE = re.compile(r"\\[a-zA-Z]*cite[a-zA-Z]*\s*(?:\[[^\]]*\])*\s*\{([^}]*)\}")
 _COMMENT_RE = re.compile(r"(?<!\\)%.*")
@@ -128,7 +142,9 @@ def plain_passage(text: str) -> str:
     return text.replace("{", " ").replace("}", " ")
 
 
-def salient_terms(text: str) -> list[str]:
+def salient_terms(
+    text: str, max_unigrams: int = MAX_UNIGRAMS, max_phrases: int = MAX_PHRASES
+) -> list[str]:
     """The terms worth searching for: the most frequent content words of the
     passage, plus the phrases they form where they sit side by side. A
     paragraph is not a query — this is what turns one into a query."""
@@ -137,7 +153,7 @@ def salient_terms(text: str) -> list[str]:
     if not kept:
         return []
     counts = Counter(kept)
-    unigrams = [w for w, _ in counts.most_common(MAX_UNIGRAMS)]
+    unigrams = [w for w, _ in counts.most_common(max_unigrams)]
     chosen = set(unigrams)
 
     phrases: Counter[str] = Counter()
@@ -148,7 +164,7 @@ def salient_terms(text: str) -> list[str]:
         phrases,
         key=lambda p: (-phrases[p], -counts[p.split()[0]] - counts[p.split()[1]], p),
     )
-    return ranked[:MAX_PHRASES] + unigrams
+    return ranked[:max_phrases] + unigrams
 
 
 def _body_matches(db: Session, term: str) -> set[int]:
@@ -177,6 +193,7 @@ def _relevance(
     fields: dict[int, tuple[str, str]],
     body: dict[str, set[int]],
     paper_id: int,
+    knobs: dict = DEFAULT_TUNING,
 ) -> tuple[float, list[tuple[float, str]]]:
     title, abstract = fields[paper_id]
     score = 0.0
@@ -184,15 +201,15 @@ def _relevance(
     for term in terms:
         padded = f" {term} "
         if padded in title:
-            weight = TITLE_WEIGHT
+            weight = knobs["title_weight"]
         elif padded in abstract:
-            weight = ABSTRACT_WEIGHT
+            weight = knobs["abstract_weight"]
         elif paper_id in body.get(term, ()):
-            weight = BODY_WEIGHT
+            weight = knobs["body_weight"]
         else:
             continue
         if " " in term:
-            weight *= PHRASE_BONUS
+            weight *= knobs["phrase_bonus"]
         score += weight
         matched.append((weight, term))
     return score, matched
@@ -228,9 +245,11 @@ def _is_recent(moment: datetime | None, cutoff: datetime) -> bool:
     return moment >= cutoff
 
 
-def _engagement(db: Session, user: User) -> dict[int, tuple[float, str]]:
+def _engagement(
+    db: Session, user: User, knobs: dict = DEFAULT_TUNING
+) -> dict[int, tuple[float, str]]:
     """paper id → (boost, reason) for papers this user has actually touched."""
-    cutoff = datetime.now(timezone.utc) - timedelta(days=RECENT_DAYS)
+    cutoff = datetime.now(timezone.utc) - timedelta(days=knobs["recent_days"])
     highlights: Counter[int] = Counter()
     recent_highlight: set[int] = set()
     for paper_id, created_at in db.execute(
@@ -264,7 +283,7 @@ def _engagement(db: Session, user: User) -> dict[int, tuple[float, str]]:
             entry = (1.2 if recent else 0.8, "You've read this")
         boost, reason = out.get(paper_id, (0.0, ""))
         out[paper_id] = (
-            min(boost + entry[0], ENGAGEMENT_CAP),
+            min(boost + entry[0], knobs["engagement_cap"]),
             reason or entry[1],
         )
     return out
@@ -305,19 +324,20 @@ def suggest_citations(
     if not candidates:
         return {"terms": [], "excluded": len(cited_ids), "suggestions": []}
 
-    terms = salient_terms(text or "")
+    knobs = tuning(db)
+    terms = salient_terms(text or "", knobs["max_terms"], knobs["max_phrases"])
     body = {term: _body_matches(db, term) for term in terms}
     fields = {paper.id: _searchable(paper) for paper in candidates} if terms else {}
     cociting = _cocitations(db, cited_ids, candidates)
-    engagement = _engagement(db, user)
+    engagement = _engagement(db, user, knobs)
 
     ranked: list[tuple[float, float, int, dict]] = []
     fallbacks: list[tuple[float, int, dict]] = []
     for paper in candidates:
         relevance, matched = (
-            _relevance(terms, fields, body, paper.id) if terms else (0.0, [])
+            _relevance(terms, fields, body, paper.id, knobs) if terms else (0.0, [])
         )
-        co = min(cociting.get(paper.id, 0), MAX_COCITING)
+        co = min(cociting.get(paper.id, 0), knobs["max_cociting"])
         boost, engagement_reason = engagement.get(paper.id, (0.0, ""))
         row = {
             "paper_id": paper.id,
@@ -328,7 +348,7 @@ def suggest_citations(
             "year": paper.year,
         }
         if relevance or co:
-            score = relevance + co * COCITATION_WEIGHT + boost
+            score = relevance + co * knobs["cocitation_weight"] + boost
             row["reason"] = _reason(matched, co, engagement_reason)
             row["score"] = round(score, 3)
             ranked.append((-score, -relevance, paper.id, row))

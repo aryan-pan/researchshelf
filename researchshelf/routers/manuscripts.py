@@ -17,8 +17,6 @@ from ..deps import (
 )
 from ..latex import (
     MANUSCRIPTS_DIR,
-    MAX_FILE_BYTES,
-    MAX_FILES,
     TEMPLATE,
     build_bibliography,
     citekey_map,
@@ -59,7 +57,7 @@ from ..schemas import (
     ManuscriptPatch,
     RelatedWorkRequest,
 )
-from ..server_settings import all_settings
+from ..server_settings import all_settings, conf_value, get_int, get_str
 from ..suggest import suggest_citations
 
 router = APIRouter(prefix="/api/manuscripts", tags=["manuscripts"])
@@ -136,7 +134,7 @@ def create_manuscript(
     db.commit()
     detail = ManuscriptDetail.model_validate(manuscript)
     detail.mode = req.mode
-    detail.engine = detect_engine()
+    detail.engine = detect_engine(get_str(db, "latex_engine"))
     detail.docx_available = docx_available()
     return detail
 
@@ -186,7 +184,7 @@ def get_manuscript(
     ).is_file()
     detail.has_docx = docx_path(settings.data_dir, manuscript).is_file()
     detail.mode = get_mode(db, manuscript.id)
-    detail.engine = detect_engine()
+    detail.engine = detect_engine(get_str(db, "latex_engine"))
     detail.docx_available = docx_available()
     return detail
 
@@ -271,10 +269,11 @@ def upload_files(
     directory = files_dir(settings.data_dir, manuscript.id)
     directory.mkdir(parents=True, exist_ok=True)
     existing = sum(1 for f in directory.iterdir() if f.is_file())
+    max_mb, max_files = get_int(db, "latex_max_file_mb"), get_int(db, "latex_max_files")
     for upload in files:
         content = upload.file.read()
-        if not content or len(content) > MAX_FILE_BYTES:
-            raise HTTPException(422, f"{upload.filename}: empty or over 25 MB.")
+        if not content or len(content) > max_mb * 1024 * 1024:
+            raise HTTPException(422, f"{upload.filename}: empty or over {max_mb} MB.")
         name = safe_project_filename(upload.filename)
         if name in ("main.tex",):
             raise HTTPException(
@@ -282,8 +281,8 @@ def upload_files(
             )
         if not (directory / name).exists():
             existing += 1
-            if existing > MAX_FILES:
-                raise HTTPException(422, f"A manuscript holds at most {MAX_FILES} files.")
+            if existing > max_files:
+                raise HTTPException(422, f"A manuscript holds at most {max_files} files.")
         (directory / name).write_bytes(content)
     return list_files(manuscript_id, db, user, settings)
 
@@ -336,7 +335,7 @@ def compile_endpoint(
     land in the report's log_tail, not as a job failure. Rich-text
     manuscripts are converted to LaTeX first and take the same path."""
     manuscript = _get_manuscript(db, user, manuscript_id, Role.editor)
-    if detect_engine() is None:
+    if detect_engine(get_str(db, "latex_engine")) is None:
         raise HTTPException(
             422,
             "No usable LaTeX engine on the server, so PDF export is unavailable. "
@@ -513,6 +512,8 @@ def drafting_status(
         remote=ready and llm.is_remote(conf),
         mode=get_mode(db, manuscript.id),
         papers=drafting.candidates(db, user, manuscript),
+        includes_notes=conf_value(conf, "drafting_include_notes"),
+        includes_highlights=conf_value(conf, "drafting_include_highlights"),
     )
 
 
@@ -533,7 +534,7 @@ def draft_related_work(
     ready, reason = llm.readiness(conf)
     if not ready:
         raise HTTPException(422, reason)
-    chosen, skipped = drafting.select_papers(db, user, manuscript, req.paper_ids)
+    chosen, skipped = drafting.select_papers(db, user, manuscript, req.paper_ids, conf)
     if not chosen:
         raise HTTPException(
             422,
@@ -542,8 +543,8 @@ def draft_related_work(
             else "None of the chosen papers are on shelves you can read.",
         )
     rich = get_mode(db, manuscript.id) == MODE_RICH
-    blocks = drafting.paper_context(db, user, chosen)
-    system, prompt = drafting.build_prompt(blocks, rich, req.instruction, manuscript.name)
+    blocks = drafting.paper_context(db, user, chosen, conf)
+    system, prompt = drafting.build_prompt(blocks, rich, req.instruction, manuscript.name, conf)
     allowed = {key for _, key in chosen}
     papers = [{"paper_id": p.id, "citekey": key, "title": p.title} for p, key in chosen]
     mode = MODE_RICH if rich else "latex"

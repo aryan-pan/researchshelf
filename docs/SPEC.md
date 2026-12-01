@@ -534,11 +534,30 @@ suggestion→paper matching.
   then 429 with `Retry-After`. Session length comes from the
   `session_ttl_days` server setting when set, else
   `RESEARCHSHELF_TOKEN_TTL_DAYS`.
-- **Admin server settings** (`GET/PUT /api/server-settings`): server display
-  name (branding in the header and sign-in page), open/closed
-  self-registration, and kill-switches for external calls (Crossref
-  enrichment, arXiv discovery). Stored in `server_settings`, overriding
-  environment defaults; `GET /api/auth/status` exposes the public subset.
+- **Admin server settings** (`GET/PUT /api/server-settings`): every
+  setting is declared once in a registry (type, default, section, help,
+  bounds, unit, advanced flag, whether it sends data off the server,
+  dependencies) and `GET /api/server-settings/schema` serves it grouped by
+  section (general, privacy, integrations, library, ocr, listening,
+  writing, latex, sharing, jobs) so the Settings UI renders forms
+  generically, with power-user knobs flagged `advanced`. Writes are
+  validated per field (422 names it); every API key is masked on read and
+  kept when the mask is sent back. Levers cover one switch per outbound
+  service (Crossref, arXiv and OpenAlex as sources, project discovery and
+  Find papers separately, feeds, Semantic Scholar, open-access downloads,
+  each integrity check), timeouts and result counts, OCR languages/page
+  cap, narration spend cap and provider models, writing-assistant
+  timeout/context/temperature/prompt budgets and whether the writer's
+  notes and highlights may be sent, the preferred LaTeX engine and compile
+  limits, public share links on/off (off suspends existing links without
+  deleting them), share downloads and default expiry, session length,
+  upload size, job history, scheduler intervals, and ranking/parsing
+  tunables. `GET /api/auth/status` exposes the public subset.
+- **Admin overviews**: `GET /api/admin/external-services` (every outbound
+  integration: hosts, purpose, data sent, controlling settings, enabled
+  now), `GET/DELETE /api/admin/shares` (every public link on the server,
+  revocable), `GET /api/admin/automation` (every watch folder and Zotero
+  sync with interval, last run and last error).
 - **Transparency**: `GET /api/server-info` (admin) reports version, data
   directory, database size, content counts, and runtime;
   `GET /api/jobs` lists recent background jobs with status and errors —
@@ -760,8 +779,8 @@ cite-from-shelf, Zotero auto-sync (a library follows a Zotero folder on
 an interval), project-bound manuscripts, a guided setup checklist and
 first-run onboarding for non-technical admins, one search box over the
 whole shelf (papers, full text, notes, highlights, projects, drafts)
-alongside external search (arXiv + OpenAlex; follows the same admin
-switch as project discovery) with one-click add-to-library, shared projects with viewer/editor/owner roles spanning
+alongside external search (arXiv + OpenAlex; its own admin switch) with
+one-click add-to-library, shared projects with viewer/editor/owner roles spanning
 Zotero auto-sync (a library follows a Zotero folder on an interval),
 project-bound manuscripts, a guided setup checklist and first-run
 onboarding for non-technical admins, one search box over the whole shelf
@@ -779,6 +798,12 @@ read-only share links (library, collection, or project) with scoped
 BibTeX export, and a project citation-gap finder (works several of a
 project's papers cite that no accessible library holds, ranked by how
 many cite them and added by identifier in one click).
+
+- Server settings registry: every admin setting declared once with type,
+  bounds, help and section; a schema endpoint for generic forms; every
+  hard-coded tunable and environment-only option exposed (advanced ones
+  flagged); per-service privacy switches; admin overviews of outbound
+  services, share links and automation.
 
 - Account self-service: change your own name, email, and password
   (changing it signs out your other sessions), review and revoke sign-in

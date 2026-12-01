@@ -28,7 +28,8 @@ HTTP clients of that same API and run on other machines.
 | `deps.py` | Auth dependencies: `get_current_user`, `resolve_token` (raw token → user), `current_session_hash`, `PasswordGuard` (429 brute-force guard around a password check), `require_admin`, `get_library_with_role` |
 | `security.py` | scrypt password hashing (`verify_password_or_dummy` for equal-cost misses), token generation/hashing, `AttemptLimiter` (in-memory failed-password throttle) |
 | `sessions.py` | Sign-in sessions: `start_session` (the one place tokens are minted; TTL via `session_ttl_days`), last-used tracking, list/end sessions (never API keys), User-Agent → client label |
-| `server_settings.py` | Admin-editable settings in the DB (`DEFAULTS` dict is the schema) |
+| `settings_registry.py` | THE declaration of every admin setting (type, default, section, help, bounds, unit, `advanced`, `external`, `depends_on`, env backing); derives `DEFAULTS`, the `/api/server-settings` models, validation, the `/schema` listing, and `SERVICES` (the outbound-integration overview) |
+| `server_settings.py` | Storage (string key/value rows) and typed accessors: `get_bool`/`get_int`/`get_float`/`get_str`, `conf_value` for a loaded dict, `effective_settings` (env-backed overrides), `reader` for long-lived threads |
 | `jobs.py` | `JobManager`: background threads with own sessions; jobs are library-scoped or user-scoped |
 | `fts.py` | FTS5 index: `extract_text` (surrogate/NUL scrubbing!), `index_pdf` (never raises), `search` |
 | `ingest.py` | Shared ingestion: `ingest_pdf` (bytes → paper), `create_fileless`, `attach_pdf`, `set_paper_tags`, filename/sha helpers |
@@ -118,9 +119,14 @@ HTTP clients of that same API and run on other machines.
    `used` set, iterated in a stable order (`library_id, id`). The
    manuscript bibliography, the citekeys map, and library export must
    keep using the same ordering or `\cite` keys shift under users.
-7. **Settings keys live in three places**: `server_settings.DEFAULTS`,
-   `schemas.ServerSettingsModel`, and the Settings UI form. Partial PUTs
-   use `exclude_unset` — never blank unsent keys.
+7. **Settings are declared once**, in `settings_registry.SETTINGS`.
+   `DEFAULTS`, the request/response models and the schema endpoint the
+   Settings UI renders from all derive from it. Stored values stay
+   strings (bools `"1"`/`"0"`, `""` = default or "follow the environment");
+   never rename a key or change what a stored value means — old databases
+   must read identically. Partial PUTs use `exclude_unset` — never blank
+   unsent keys. Read settings at call time (inside a job's `work()` with
+   the job's session), never at import time.
 8. **Repo hygiene**: no implementation-journey comments, no model names
    in artifacts, no agent-session links in commit messages or PR bodies,
    additive tests per feature file (`tests/test_<area>.py`), ruff clean
@@ -169,9 +175,18 @@ cd web && npm run dev                      # hot reload, proxies /api → :8340
 role check first), schemas in `schemas.py`, test in the feature's test
 file, and — if the UI needs it — the view change plus `npm run build`.
 
-**New server setting**: add to `server_settings.DEFAULTS` +
-`ServerSettingsModel` + the Settings view form (with a "get a key" link
-if it's a credential). Read with `get_setting(db, key)` or `all_settings`.
+**New server setting**: add one `Setting(...)` to
+`settings_registry.SETTINGS` — type, default (wire format), section,
+label, plain-language help saying what it does and what it costs or
+sends where, bounds/unit, `advanced=True` for power-user knobs,
+`external=True` if it sends data off the server (and list it in a
+`SERVICES` entry), `depends_on` for settings that only matter when
+another is on, a `link` for credentials. Secrets (`type="secret"`) are
+masked automatically. Read it with `get_bool/get_int/...(db, key)` or
+`conf_value(conf, key)` where the code runs; if it is a module constant
+today, keep the name as `default_value(key)` for callers. The Settings
+UI renders it from `/api/server-settings/schema`; cover gating in
+`tests/test_settings_registry.py`.
 
 **New background job**: wrap the work in a closure taking a fresh
 session, `jobs.start(kind, library_id, work)` (or `user_id=` for

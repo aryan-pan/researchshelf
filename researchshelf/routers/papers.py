@@ -59,7 +59,7 @@ from ..schemas import (
     ReferencesPutResult,
     TagsPut,
 )
-from ..server_settings import all_settings
+from ..server_settings import all_settings, oversized_upload
 
 router = APIRouter(prefix="/api/papers", tags=["papers"])
 
@@ -143,6 +143,8 @@ def attach_paper_file(
     paper = _get_paper(db, user, paper_id, Role.editor)
     if paper.file_path:
         raise HTTPException(409, "This paper already has a PDF.")
+    if refusal := oversized_upload(db, [file]):
+        raise HTTPException(413, refusal)
     content = file.file.read()
     if not content.startswith(b"%PDF"):
         raise HTTPException(422, "Not a valid PDF file.")
@@ -291,7 +293,7 @@ def get_ocr_status(
     paper = _get_paper(db, user, paper_id, Role.viewer)
     has_text = paper.id in fts.indexed_paper_ids(db)
     record = db.scalar(select(PaperOcr).where(PaperOcr.paper_id == paper.id))
-    available, reason = ocr.ocr_available()
+    available, reason = ocr.readiness(db)
     return OcrStatusOut(
         has_text=has_text,
         ocr=PaperOcrOut.model_validate(record) if record else None,
@@ -311,7 +313,7 @@ def run_ocr(
     """Recognize text in a scanned PDF and index it for search, as a
     background job; poll GET /api/jobs/{id}."""
     paper = _get_paper(db, user, paper_id, Role.editor)
-    available, reason = ocr.ocr_available()
+    available, reason = ocr.readiness(db)
     if not available:
         raise HTTPException(422, reason)
     if not paper.file_path:
@@ -529,6 +531,8 @@ def add_attachments(
     paper = _get_paper(db, user, paper_id, Role.editor)
     library_root = Path(paper.library.folder_path).resolve()
     dest_root = library_root / ATTACHMENTS_DIR / f"paper-{paper.id}"
+    if refusal := oversized_upload(db, files):
+        raise HTTPException(413, refusal)
 
     created = []
     for upload in files:

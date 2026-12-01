@@ -26,10 +26,12 @@ from sqlalchemy import select
 
 from . import fts
 from .models import PaperAudio
+from .server_settings import conf_value
+from .settings_registry import default_value
 
 AUDIO_DIR = "audio"
-MAX_SPEECH_CHARS = 150_000  # ~4h of audio; guards runaway API spend
-CHUNK_CHARS = 3_500  # under every provider's per-request limit
+MAX_SPEECH_CHARS = default_value("tts_max_chars")  # ~4h of audio; caps API spend
+CHUNK_CHARS = default_value("tts_chunk_chars")  # under every provider's request limit
 
 OPENAI_TTS_API = "https://api.openai.com/v1/audio/speech"
 ELEVENLABS_TTS_API = "https://api.elevenlabs.io/v1/text-to-speech/{voice}"
@@ -45,10 +47,10 @@ _REFERENCES_RE = re.compile(
 )
 
 
-def speech_text(pdf_path: Path) -> str:
+def speech_text(pdf_path: Path, max_chars: int = MAX_SPEECH_CHARS) -> str:
     """The paper's text prepared for narration: bibliography dropped,
-    wrap-hyphenation joined, whitespace collapsed."""
-    text = fts.extract_text(pdf_path)
+    wrap-hyphenation joined, whitespace collapsed, capped at ``max_chars``."""
+    text = fts.extract_text(pdf_path, max(fts.MAX_CHARS, 2 * max_chars))
     # Cut at the last references heading, if it sits in the second half —
     # nobody wants forty minutes of citation strings read aloud.
     matches = list(_REFERENCES_RE.finditer(text))
@@ -56,7 +58,7 @@ def speech_text(pdf_path: Path) -> str:
         text = text[: matches[-1].start()]
     text = re.sub(r"(\w)-\n(\w)", r"\1\2", text)  # line-wrap hyphenation
     text = re.sub(r"\s+", " ", text).strip()
-    return text[:MAX_SPEECH_CHARS]
+    return text[:max_chars]
 
 
 def chunk_text(text: str, limit: int = CHUNK_CHARS) -> list[str]:
@@ -82,12 +84,18 @@ def chunk_text(text: str, limit: int = CHUNK_CHARS) -> list[str]:
     return chunks
 
 
-def _openai_chunk(text: str, voice: str, api_key: str, timeout: float = 300) -> bytes:
+def _openai_chunk(
+    text: str,
+    voice: str,
+    api_key: str,
+    timeout: float = 300,
+    model: str = "gpt-4o-mini-tts",
+) -> bytes:
     resp = httpx.post(
         OPENAI_TTS_API,
         headers={"Authorization": f"Bearer {api_key}"},
         json={
-            "model": "gpt-4o-mini-tts",
+            "model": model,
             "voice": voice,
             "input": text,
             "response_format": "mp3",
@@ -98,12 +106,18 @@ def _openai_chunk(text: str, voice: str, api_key: str, timeout: float = 300) -> 
     return resp.content
 
 
-def _elevenlabs_chunk(text: str, voice: str, api_key: str, timeout: float = 300) -> bytes:
+def _elevenlabs_chunk(
+    text: str,
+    voice: str,
+    api_key: str,
+    timeout: float = 300,
+    model: str = "eleven_multilingual_v2",
+) -> bytes:
     resp = httpx.post(
         ELEVENLABS_TTS_API.format(voice=voice),
         params={"output_format": "mp3_44100_128"},
         headers={"xi-api-key": api_key},
-        json={"text": text, "model_id": "eleven_multilingual_v2"},
+        json={"text": text, "model_id": model},
         timeout=timeout,
     )
     resp.raise_for_status()
@@ -170,18 +184,23 @@ def synthesize(chunks: list[str], conf: dict[str, str]) -> tuple[bytes, str]:
     """Render chunks with the configured provider. Returns (bytes, extension)."""
     provider = conf.get("tts_provider", "")
     voice = conf.get("tts_voice") or DEFAULT_VOICES.get(provider, "")
+    timeout = conf_value(conf, "tts_request_timeout")
     if provider == "kokoro":
         return _kokoro_wav(chunks, voice), "wav"
     if provider == "openai":
         key = conf.get("openai_api_key", "")
         if not key:
             raise RuntimeError("OpenAI TTS needs an API key in server settings.")
-        return b"".join(_openai_chunk(c, voice, key) for c in chunks), "mp3"
+        model = conf_value(conf, "tts_openai_model") or default_value("tts_openai_model")
+        audio = [_openai_chunk(c, voice, key, timeout=timeout, model=model) for c in chunks]
+        return b"".join(audio), "mp3"
     if provider == "elevenlabs":
         key = conf.get("elevenlabs_api_key", "")
         if not key:
             raise RuntimeError("ElevenLabs TTS needs an API key in server settings.")
-        return b"".join(_elevenlabs_chunk(c, voice, key) for c in chunks), "mp3"
+        model = conf_value(conf, "tts_elevenlabs_model") or default_value("tts_elevenlabs_model")
+        audio = [_elevenlabs_chunk(c, voice, key, timeout=timeout, model=model) for c in chunks]
+        return b"".join(audio), "mp3"
     raise RuntimeError("No text-to-speech provider is configured in server settings.")
 
 
@@ -190,12 +209,12 @@ def generate_paper_audio(db, paper, conf: dict[str, str], data_dir: Path) -> dic
     pdf_path = Path(paper.library.folder_path) / paper.file_path
     if not paper.file_path or not pdf_path.is_file():
         raise RuntimeError("This paper has no PDF to narrate.")
-    text = speech_text(pdf_path)
+    text = speech_text(pdf_path, conf_value(conf, "tts_max_chars"))
     if len(text) < 200:
         raise RuntimeError(
             "No readable text in this PDF — it may be scanned images."
         )
-    chunks = chunk_text(text)
+    chunks = chunk_text(text, conf_value(conf, "tts_chunk_chars"))
     content, ext = synthesize(chunks, conf)
 
     rel_path = f"{AUDIO_DIR}/paper-{paper.id}.{ext}"
