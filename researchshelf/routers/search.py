@@ -189,7 +189,8 @@ def search_papers(
         raise HTTPException(
             status.HTTP_403_FORBIDDEN,
             "Searching arXiv and OpenAlex is turned off on this server "
-            "(an admin can enable Find papers under Settings → Server).",
+            "(an admin can enable Find papers under Settings → Server → External "
+            "services & privacy).",
         )
     use_arxiv = get_bool(db, "discovery_arxiv_enabled")
     use_openalex = get_bool(db, "discovery_openalex_enabled")
@@ -197,7 +198,8 @@ def search_papers(
         raise HTTPException(
             status.HTTP_403_FORBIDDEN,
             "Both search sources (arXiv and OpenAlex) are turned off on this server "
-            "(an admin can enable them under Settings → Server).",
+            "(an admin can enable them under Settings → Server → External services "
+            "& privacy).",
         )
     q = q.strip()
     if len(q) < 3:

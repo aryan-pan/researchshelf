@@ -32,7 +32,7 @@ MAX_PAGES = default_value("ocr_max_pages")  # guards runaway jobs on huge scanne
 MIN_CHARS = default_value("ocr_min_chars")  # below this, "nothing readable"
 DISABLED = (
     "OCR is turned off on this server. An admin can turn it on under "
-    "Settings → Server → Scanned PDFs."
+    "Settings → Server → Scanned PDFs (OCR)."
 )
 
 

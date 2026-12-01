@@ -143,7 +143,8 @@ def setup_status(
             ),
             action=None
             if eff.crossref_enabled
-            else "Turn on Crossref enrichment below to complete metadata automatically.",
+            else "Turn on Crossref metadata under External services & privacy to "
+            "complete metadata automatically.",
         )
     )
     items.append(_discovery_item(s))
@@ -160,7 +161,8 @@ def setup_status(
             ),
             action=None
             if s["contact_email"]
-            else "Add a contact email below so lookups run in the faster pool.",
+            else "Add a contact email under External services & privacy so lookups "
+            "run in the faster pool.",
         )
     )
     preferred = s["latex_engine"]
@@ -233,7 +235,8 @@ def setup_status(
             ),
             action=None
             if s["grobid_url"]
-            else "Optional: run GROBID and add its URL below to read references from PDFs.",
+            else "Optional: run GROBID and add its URL under Integrations to read "
+            "references from PDFs.",
             link=None if s["grobid_url"] else "https://github.com/kermitt2/grobid",
             link_text=None if s["grobid_url"] else "About GROBID ↗",
         )
@@ -251,7 +254,8 @@ def setup_status(
             ),
             action=None
             if pub_keys
-            else "Optional: add free Elsevier/Springer/IEEE keys below for richer metadata.",
+            else "Optional: add free Elsevier/Springer/IEEE keys under Integrations "
+            "for richer metadata.",
         )
     )
     items.append(_drafting_item(s))
@@ -269,10 +273,31 @@ def setup_status(
             ),
             action=None
             if key_count
-            else "Create an API key under “Connect an agent” below.",
+            else "Create an API key under Account → API keys, then follow "
+            "“Connect an agent”.",
         )
     )
+    for item in items:
+        item.section, item.setting = _FIXED_IN.get(item.key, (None, None))
     return SetupStatus(items=items)
+
+
+# Where each checklist item is fixed on the Settings page: a page id and the
+# setting to jump to (None for the page as a whole).
+_FIXED_IN: dict[str, tuple[str, str | None]] = {
+    "crossref": ("privacy", "crossref_enabled"),
+    "discovery": ("privacy", "discovery_enabled"),
+    "search": ("privacy", "external_search_enabled"),
+    "contact_email": ("privacy", "contact_email"),
+    "latex": ("latex", "latex_engine"),
+    "ocr": ("ocr", "ocr_enabled"),
+    "tts": ("listening", "tts_provider"),
+    "grobid": ("integrations", "grobid_url"),
+    "publishers": ("integrations", "elsevier_api_key"),
+    "drafting": ("writing", "llm_provider"),
+    "sharing": ("sharing", "shares_enabled"),
+    "agents": ("api-keys", None),
+}
 
 
 def _discovery_item(s: dict[str, str]) -> SetupItem:
@@ -281,10 +306,10 @@ def _discovery_item(s: dict[str, str]) -> SetupItem:
     ready = on and bool(sources)
     if not on:
         summary = "Off — project inboxes won't surface new papers."
-        action = "Turn on project discovery below."
+        action = "Turn on Project inbox discovery under External services & privacy."
     elif not sources:
         summary = "On, but arXiv and OpenAlex are both switched off as sources."
-        action = "Turn on arXiv or OpenAlex as a source below."
+        action = "Turn on arXiv or OpenAlex as a source under External services & privacy."
     else:
         summary = f"On — projects watch {sources} for their keywords."
         action = None
@@ -300,10 +325,13 @@ def _search_item(s: dict[str, str]) -> SetupItem:
     ready = on and bool(sources)
     if not on:
         summary = "Off — Find papers only searches your own shelf."
-        action = "Turn on Find papers below to search arXiv and OpenAlex."
+        action = (
+            "Turn on Find papers under External services & privacy to search "
+            "arXiv and OpenAlex."
+        )
     elif not sources:
         summary = "On, but arXiv and OpenAlex are both switched off as sources."
-        action = "Turn on arXiv or OpenAlex as a source below."
+        action = "Turn on arXiv or OpenAlex as a source under External services & privacy."
     else:
         summary = f"On — Find papers searches {sources}."
         action = None
@@ -334,7 +362,7 @@ def _sharing_item(db: Session, s: dict[str, str]) -> SetupItem:
                 f"Off — new links are refused and {live} existing "
                 f"link{'s' if live != 1 else ''} stop answering until it is back on."
             ),
-            action="Optional: turn public share links on under Sharing below.",
+            action="Optional: turn public share links on under Sharing.",
         )
     downloads = server_settings.conf_value(s, "shares_allow_downloads")
     return SetupItem(
@@ -355,7 +383,7 @@ def _drafting_item(s: dict[str, str]) -> SetupItem:
         return SetupItem(
             key="drafting", title=title, ready=False,
             summary="Off — the manuscript editor's drafting assistant is unavailable.",
-            action="Optional: run a local model with Ollama and select it below.",
+            action="Optional: run a local model with Ollama and select it under Writing assistant.",
             link="https://ollama.com", link_text="Get Ollama ↗",
         )
     if not ready:
@@ -422,6 +450,7 @@ def external_services(
                 used_for=service.used_for,
                 sends=service.sends,
                 settings=list(service.settings),
+                switches=list(service.switches),
                 enabled=enabled,
                 configured=configured,
                 remote=remote,

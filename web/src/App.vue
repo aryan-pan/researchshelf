@@ -70,7 +70,7 @@ onUnmounted(() => {
       </div>
     </header>
     <main class="content">
-      <router-view :key="route.path" />
+      <router-view :key="route.meta.viewKey || route.path" />
     </main>
     <FindPapers v-if="showFind" @close="showFind = false" />
   </div>

@@ -1,6 +1,6 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { api, apiForm, currentUser, downloadText, pollJob, reportError } from '../api.js'
 import { prefs } from '../prefs.js'
 import CitationGraph from '../components/CitationGraph.vue'
@@ -28,6 +28,7 @@ const importBusy = ref(false)
 const importError = ref('')
 const importReport = ref(null)
 const router = useRouter()
+const route = useRoute()
 const viewMode = ref(prefs.value.default_library_view || 'list')
 const graph = ref(null)
 const citationsBusy = ref(false)
@@ -164,6 +165,7 @@ async function load() {
     watchInfo.value = watchResult.value
     if (watchInfo.value) watchInterval.value = watchInfo.value.interval_minutes
   }
+  openRequestedPanel()
   const failed = results.find((r) => r.status === 'rejected')
   if (failed) loadError.value = `Parts of this library couldn't load: ${failed.reason.message}`
   if (viewMode.value === 'graph' && !graph.value) {
@@ -518,6 +520,19 @@ async function disableSync() {
   } catch (e) {
     syncNote.value = e.message
   }
+}
+
+// Settings → Libraries & projects links straight to a panel: ?open=<panel>.
+function openRequestedPanel() {
+  const panels = {
+    edit: [canOwn, openEdit],
+    members: [canOwn, () => (showMembers.value = true)],
+    watch: [canOwn, openWatch],
+    share: [canOwn, () => (showShare.value = true)],
+    import: [canEdit, openImport],
+  }
+  const [allowed, open] = panels[route.query.open] || []
+  if (allowed?.value) open()
 }
 
 function openWatch() {
