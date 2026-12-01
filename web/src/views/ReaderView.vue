@@ -1,11 +1,12 @@
 <script setup>
-import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import * as pdfjs from 'pdfjs-dist'
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 import 'pdfjs-dist/web/pdf_viewer.css'
 import { api, authorizedUrl, currentUser, pollJob, reportError, token } from '../api.js'
 import { useRoute } from 'vue-router'
 import AddToClaim from '../components/AddToClaim.vue'
+import { prefs } from '../prefs.js'
 
 pdfjs.GlobalWorkerOptions.workerSrc = workerUrl
 
@@ -13,6 +14,13 @@ const props = defineProps({ id: String })
 const route = useRoute()
 
 const COLORS = ['yellow', 'green', 'blue', 'pink']
+const highlightColor = computed(() =>
+  COLORS.includes(prefs.value.reader_highlight_color) ? prefs.value.reader_highlight_color : 'yellow'
+)
+const colorChoices = computed(() => [
+  highlightColor.value,
+  ...COLORS.filter((c) => c !== highlightColor.value),
+])
 
 const paper = ref(null)
 const pageCount = ref(0)
@@ -51,6 +59,7 @@ const adding = ref({}) // target key -> 'adding' | error message
 let pdf = null
 let observer = null
 let baseAspect = 1.4
+let basePageWidth = 612
 const rendered = new Map()
 let saveTimer = null
 let syncTimer = null
@@ -60,8 +69,13 @@ let alive = true
 // Bumped on every local change, so a sync that started earlier can't undo it.
 let annotationsVersion = 0
 
+const visibleAnnotations = computed(() =>
+  prefs.value.reader_show_others_highlights
+    ? annotations.value
+    : annotations.value.filter((a) => a.user?.id === currentUser.value?.id)
+)
 const sortedAnnotations = computed(() =>
-  [...annotations.value].sort((a, b) => a.page - b.page || a.id - b.id)
+  [...visibleAnnotations.value].sort((a, b) => a.page - b.page || a.id - b.id)
 )
 
 onMounted(async () => {
@@ -74,7 +88,8 @@ onMounted(async () => {
     annotations.value = anns
     // A deep link (?page=N&hl=ID, e.g. from a claim's evidence) wins over
     // the saved reading position.
-    const startPage = Number(route.query.page) || state?.page || 1
+    const savedPage = prefs.value.reader_reopen_last_page ? state?.page : null
+    const startPage = Number(route.query.page) || savedPage || 1
     if (route.query.hl) {
       activeId.value = Number(route.query.hl)
       panelOpen.value = window.innerWidth > 760
@@ -94,6 +109,7 @@ onMounted(async () => {
     const first = await pdf.getPage(1)
     const viewport = first.getViewport({ scale: 1 })
     baseAspect = viewport.height / viewport.width
+    basePageWidth = viewport.width
 
     if (!alive) return
     await buildPlaceholders()
@@ -105,7 +121,7 @@ onMounted(async () => {
     document.addEventListener('pointerup', onPointerUp)
     syncTimer = setInterval(syncAnnotations, 5000)
     loadNarration()
-    loadBibliography()
+    if (prefs.value.reader_citation_markers) loadBibliography()
   } catch (e) {
     error.value = e.message || 'Could not load PDF'
   }
@@ -176,6 +192,17 @@ function onAudioLoaded() {
   const saved = Number(localStorage.getItem(`rs-audio-pos-${props.id}`) || 0)
   const el = audioEl.value
   if (el && saved > 5 && saved < el.duration - 5) el.currentTime = saved
+  if (el) el.playbackRate = prefs.value.narration_speed
+}
+
+watch(() => prefs.value.narration_speed, (rate) => {
+  if (audioEl.value) audioEl.value.playbackRate = rate
+})
+
+function skipAudio(seconds) {
+  const el = audioEl.value
+  if (!el) return
+  el.currentTime = Math.min(Math.max(0, el.currentTime + seconds), el.duration || Infinity)
 }
 
 function onAudioTime() {
@@ -227,10 +254,31 @@ async function buildPlaceholders() {
   }
 }
 
-function pageWidth() {
-  const available = Math.min(scroller.value.clientWidth - 16, 860)
-  return Math.round(available * zoom.value)
+const FIXED_ZOOM = { 100: 1, 125: 1.25, 150: 1.5 }
+
+/** Page width before the +/− buttons: the reader's default zoom preference. */
+function baseWidth() {
+  const fitWidth = Math.min(scroller.value.clientWidth - 16, 860)
+  const mode = prefs.value.reader_zoom
+  if (mode === 'fit_page') {
+    return Math.min(fitWidth, (scroller.value.clientHeight - 24) / baseAspect)
+  }
+  // PDF points to CSS pixels (72 → 96 dpi), as pdf.js shows "100%".
+  if (FIXED_ZOOM[mode]) return basePageWidth * (96 / 72) * FIXED_ZOOM[mode]
+  return fitWidth
 }
+
+function pageWidth() {
+  return Math.round(baseWidth() * zoom.value)
+}
+
+watch(() => prefs.value.reader_zoom, async () => {
+  if (!pdf) return
+  zoom.value = 1
+  const page = currentPage.value
+  await buildPlaceholders()
+  document.getElementById(`page-${page}`)?.scrollIntoView()
+})
 
 function onIntersect(entries) {
   for (const entry of entries) {
@@ -338,6 +386,7 @@ function isCitation(marker, context) {
 
 /** Wrap recognisable citation markers in a page's text layer in clickable spans. */
 function markCitations(layer) {
+  if (!prefs.value.reader_citation_markers) return
   if (!bib.value || !layer || layer.dataset.cites) return
   layer.dataset.cites = '1'
   const pattern = bib.value.style === 'numbered' ? NUMERIC_MARKER : PAREN_MARKER
@@ -372,6 +421,24 @@ function markCitations(layer) {
     node.replaceWith(fragment)
   }
 }
+
+function unmarkCitations(layer) {
+  layer.querySelectorAll('.cite-hot').forEach((hot) => hot.replaceWith(hot.textContent))
+  layer.normalize()
+  delete layer.dataset.cites
+}
+
+watch(() => prefs.value.reader_citation_markers, (on) => {
+  const layers = scroller.value?.querySelectorAll('.textLayer') || []
+  if (!on) {
+    closeCitation()
+    layers.forEach(unmarkCitations)
+  } else if (bib.value) {
+    layers.forEach(markCitations)
+  } else if (pdf) {
+    loadBibliography()
+  }
+})
 
 let citeRequest = 0
 
@@ -473,7 +540,7 @@ function scholarUrl(target) {
 
 function drawHighlights(pageNum, layer) {
   layer.replaceChildren()
-  for (const annotation of annotations.value) {
+  for (const annotation of visibleAnnotations.value) {
     if (annotation.page !== pageNum) continue
     for (const rect of annotation.rects) {
       const div = document.createElement('div')
@@ -488,8 +555,13 @@ function drawHighlights(pageNum, layer) {
   }
 }
 
+watch(
+  () => [prefs.value.reader_show_others_highlights, currentUser.value?.id],
+  () => redrawAllHighlights()
+)
+
 function redrawAllHighlights() {
-  scroller.value.querySelectorAll('.page').forEach((holder) => {
+  scroller.value?.querySelectorAll('.page').forEach((holder) => {
     const layer = holder.querySelector('.hl-layer')
     if (layer) drawHighlights(Number(holder.dataset.page), layer)
   })
@@ -615,7 +687,10 @@ async function createHighlight(color, comment = null) {
 function onPageClick(event, pageNum, holder) {
   const selection = window.getSelection()
   if (selection && !selection.isCollapsed) return
-  const marker = event.target instanceof Element ? event.target.closest('.cite-hot') : null
+  const marker =
+    prefs.value.reader_citation_markers && event.target instanceof Element
+      ? event.target.closest('.cite-hot')
+      : null
   if (marker) {
     openCitation(marker)
     return
@@ -623,7 +698,7 @@ function onPageClick(event, pageNum, holder) {
   const pageRect = holder.getBoundingClientRect()
   const x = (event.clientX - pageRect.left) / pageRect.width
   const y = (event.clientY - pageRect.top) / pageRect.height
-  const hit = annotations.value.find(
+  const hit = visibleAnnotations.value.find(
     (a) =>
       a.page === pageNum &&
       a.rects.some((r) => x >= r[0] && x <= r[2] && y >= r[1] && y <= r[3])
@@ -765,7 +840,7 @@ async function setZoom(delta) {
         </button>
         <button class="btn btn-ghost" :class="{ 'panel-toggle-active': panelOpen }"
           @click="panelOpen = !panelOpen">
-          ✎ {{ annotations.length }}
+          ✎ {{ visibleAnnotations.length }}
         </button>
         <button class="btn" :class="{ 'btn-primary': status !== 'read' }" :disabled="status === 'read'" @click="markRead">
           {{ status === 'read' ? 'Read ✓' : 'Mark read' }}
@@ -779,6 +854,14 @@ async function setZoom(delta) {
         ref="audioEl" controls preload="metadata" class="listen-audio" :src="audioSrc"
         @loadedmetadata="onAudioLoaded" @timeupdate="onAudioTime" @pause="saveAudioPosition"
       />
+      <button
+        class="btn btn-ghost listen-skip" :aria-label="`Back ${prefs.narration_skip_back_seconds} seconds`"
+        @click="skipAudio(-prefs.narration_skip_back_seconds)"
+      >⟲ {{ prefs.narration_skip_back_seconds }}s</button>
+      <button
+        class="btn btn-ghost listen-skip" :aria-label="`Forward ${prefs.narration_skip_forward_seconds} seconds`"
+        @click="skipAudio(prefs.narration_skip_forward_seconds)"
+      >{{ prefs.narration_skip_forward_seconds }}s ⟳</button>
       <span class="muted small listen-hint" :class="{ 'error-text': listenNote }">
         {{ listenNote || 'Click any sentence in the paper to listen from there.' }}
       </span>
@@ -792,6 +875,10 @@ async function setZoom(delta) {
         <p v-if="!annotations.length" class="muted small panel-empty">
           Select text in the paper to highlight it or start a comment thread.
           Everyone with access to this library sees them.
+        </p>
+        <p v-if="visibleAnnotations.length < annotations.length" class="muted small panel-empty">
+          {{ annotations.length - visibleAnnotations.length }} teammate highlight(s) hidden by
+          your reader settings.
         </p>
         <div
           v-for="a in sortedAnnotations" :key="a.id"
@@ -898,7 +985,7 @@ async function setZoom(delta) {
     >
       <template v-if="popover.mode === 'bar'">
         <button
-          v-for="c in COLORS" :key="c" class="color-dot" :class="`dot-${c}`"
+          v-for="c in colorChoices" :key="c" class="color-dot" :class="`dot-${c}`"
           :aria-label="`Highlight ${c}`" @click="createHighlight(c)"
         ></button>
         <button class="btn btn-ghost popover-comment" @click="popover.mode = 'comment'">💬 Comment</button>
@@ -907,7 +994,7 @@ async function setZoom(delta) {
           @click="listenFromSelection"
         >🎧 From here</button>
       </template>
-      <form v-else class="popover-form" @submit.prevent="createHighlight('yellow', popover.text)">
+      <form v-else class="popover-form" @submit.prevent="createHighlight(highlightColor, popover.text)">
         <textarea
           v-model="popover.text" rows="2" placeholder="Add a comment for the group…"
           class="popover-textarea" autofocus
@@ -967,6 +1054,7 @@ async function setZoom(delta) {
 }
 .listen-audio { height: 36px; flex: 1; min-width: 240px; max-width: 520px; }
 .listen-hint { flex: 1; min-width: 200px; }
+.listen-skip { flex: none; font-size: 12.5px; padding: 4px 8px; }
 @media (max-width: 640px) {
   .listen-hint { display: none; }
 }
@@ -978,11 +1066,14 @@ async function setZoom(delta) {
   overflow: auto;
   display: flex;
   flex-direction: column;
-  align-items: center;
+  align-items: flex-start;
   gap: 14px;
   padding: 16px 8px calc(24px + env(safe-area-inset-bottom));
 }
+/* Auto margins centre a page that fits and start one wider than the
+   viewport at its left edge, so a zoomed page scrolls instead of clipping. */
 .scroller :deep(.page) {
+  margin-inline: auto;
   background: #fff;
   box-shadow: var(--shadow);
   border-radius: 3px;

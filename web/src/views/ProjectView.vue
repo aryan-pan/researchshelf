@@ -2,6 +2,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { api, downloadText, pollJob, reportError } from '../api.js'
+import { prefs } from '../prefs.js'
 import CitationGaps from '../components/CitationGaps.vue'
 import CitationGraph from '../components/CitationGraph.vue'
 import ClaimLedger from '../components/ClaimLedger.vue'
@@ -105,7 +106,7 @@ async function load() {
 }
 
 function openNewManuscript() {
-  newManuscript.value = { name: `${project.value.name} draft`, mode: 'rich' }
+  newManuscript.value = { name: `${project.value.name} draft`, mode: prefs.value.editor_default_mode }
   manuscriptError.value = ''
   showNewManuscript.value = true
 }
