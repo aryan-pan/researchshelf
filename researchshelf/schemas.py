@@ -500,6 +500,10 @@ class SetupItem(BaseModel):
     action: str | None = None
     link: str | None = None
     link_text: str | None = None
+    # Where the Settings page fixes it: a page id (a settings-registry
+    # section, or "api-keys") and, optionally, the setting to jump to.
+    section: str | None = None
+    setting: str | None = None
 
 
 class SetupStatus(BaseModel):
@@ -1029,6 +1033,9 @@ class ExternalServiceOut(BaseModel):
     used_for: str
     sends: str
     settings: list[str]
+    # The on/off settings that must all be on for it to run; empty when it
+    # runs whenever it is configured (a key, URL or provider is set).
+    switches: list[str] = []
     enabled: bool
     configured: bool
     remote: bool | None = None

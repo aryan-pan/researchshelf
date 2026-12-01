@@ -78,6 +78,14 @@ HTTP clients of that same API and run on other machines.
 - `views/` — one file per screen: Home, Library, Paper, Reader, Project,
   Manuscript, Settings, Login. `components/` — Modal, PaperList,
   CitationGraph, CitationGaps, LibraryInsights.
+- `views/SettingsView.vue` + `views/settings/` — the Settings shell
+  (`/settings/:section`, sidebar or phone picker, search, unsaved-changes
+  guard) and its pages. `sections.js` is the page map and search index;
+  server pages render from `/api/server-settings/schema` through
+  `ServerSectionPage` → `SettingField` (one control per registry type),
+  with drafts, dirty tracking and partial saves in `serverStore.js`.
+  Preferences pages are declared in `sections.js` (`PREF_PAGES`) and save
+  instantly through `prefs.js`.
 - Jobs UX pattern: POST returns `202 {id,...}` → poll `/api/jobs/{id}`
   every ~1.5s → apply report; resume tracking on page load via
   `/api/libraries/{id}/jobs`.

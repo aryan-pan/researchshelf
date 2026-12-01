@@ -896,13 +896,13 @@ def _require_integrity_enabled(db: Session, switch: str) -> None:
         raise HTTPException(
             422,
             "Research integrity checks are disabled by the admin. An admin can "
-            "turn them back on under Settings → Server.",
+            "turn them back on under Settings → Server → External services & privacy.",
         )
     if not get_bool(db, switch):
         raise HTTPException(
             422,
             f"{_INTEGRITY_CHECKS[switch]} are turned off on this server. An admin "
-            "can turn them back on under Settings → Server.",
+            "can turn them back on under Settings → Server → External services & privacy.",
         )
 
 

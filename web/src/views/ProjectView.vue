@@ -16,7 +16,8 @@ const props = defineProps({ id: String })
 const project = ref(null)
 const papers = ref([])
 const suggestions = ref([])
-const initialTab = useRoute().query.tab
+const route = useRoute()
+const initialTab = route.query.tab
 const tab = ref(['inbox', 'graph', 'write'].includes(initialTab) ? initialTab : 'papers')
 if (initialTab === 'claims') tab.value = 'claims'
 const claimCount = ref(null)
@@ -77,6 +78,9 @@ const visibleSuggestions = computed(() =>
 onMounted(async () => {
   await load()
   if (!project.value) return
+  // Settings → Libraries & projects links straight to a panel: ?open=<panel>.
+  if (route.query.open === 'settings' && canEdit.value) openSettings()
+  else if (route.query.open === 'share' && canOwn.value) showShare.value = true
   if (tab.value === 'graph') await loadGraph().catch((e) => reportError(e, "Couldn't load the graph"))
   autoRefresh()
 })
@@ -587,7 +591,7 @@ async function removeMember(member) {
         This is the Markdown an LLM agent receives for this project — the
         brief, keywords, collected papers, and your notes — followed by
         instructions for posting suggestions back. Connect an agent (MCP or
-        API key) under <router-link to="/settings">Settings → Connect an
+        API key) under <router-link to="/settings/agents">Settings → Connect an
         agent</router-link>.
       </p>
       <div class="brief-actions">
