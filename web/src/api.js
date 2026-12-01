@@ -102,6 +102,15 @@ export async function loadCurrentUser() {
 }
 
 export function logout() {
+  // End the session on the server too, so the token stops working even if
+  // a copy of it lingers somewhere.
+  if (token.value) {
+    fetch('/api/auth/logout', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token.value}` },
+      keepalive: true,
+    }).catch(() => {})
+  }
   setToken(null)
   currentUser.value = null
   window.location.assign('/login')
