@@ -202,6 +202,12 @@ using the same deterministic map (`GET /api/manuscripts/citekeys`), so
 citations resolve without any .bib management. The engine is auto-detected
 — tectonic (recommended: single self-contained binary), latexmk, or a bare
 pdflatex+bibtex loop — with shell-escape disabled and a hard timeout.
+Manuscript sources are untrusted, so a compile can only read and write its
+own scratch directory and the engine's packages: TeX Live runs in kpathsea's
+paranoid mode (`openin_any=p`/`openout_any=p`, covering bibtex too) and
+latexmk ignores rc files; tectonic runs with `--untrusted` inside a
+bubblewrap (`bwrap`) sandbox, and is skipped when bubblewrap is missing
+because its own file layer still opens absolute and `..` paths.
 LaTeX errors are a normal outcome delivered in the job report's log tail,
 not a job failure, and missing packages/files are parsed out of the log
 into `missing_files` so the UI can name them with install guidance.
@@ -451,9 +457,14 @@ suggestion→paper matching.
 
 - **Managed library folders**: creating a library without a path gives it a
   folder under `<data_dir>/libraries/<slug>`, so users never need to know
-  server paths. A custom path that doesn't exist
-  triggers a create-it? prompt in the UI (422 with a `FOLDER_MISSING`
-  marker); library name and folder are editable by owners afterwards.
+  server paths. Naming a server path (a library's custom folder, moving
+  it, a Zotero data-dir import or auto-sync) is reserved for server admins,
+  since it lets the server read whatever lives there; everyone else gets a
+  403 and a managed folder, and the UI only offers path fields to admins.
+  Uploaded Zotero archives only import PDFs stored inside the archive. A
+  custom path that doesn't exist triggers a create-it? prompt in the UI
+  (422 with a `FOLDER_MISSING` marker); library names are editable by
+  owners afterwards, folders by admins.
 - **Background jobs**: scans and Zotero imports run in worker threads with
   their own sessions (`POST` returns 202 + a job id; poll
   `GET /api/jobs/{id}`). The UI shows a progress banner, resumes tracking
@@ -545,7 +556,7 @@ POST /api/libraries/{id}/resolve             editor: add by DOI/arXiv id (OA PDF
 POST /api/libraries/{id}/papers              editor: metadata-only entry (no PDF yet)
 GET  /api/libraries/{id}/graph               citation graph across the library
 POST /api/libraries/{id}/citations/refresh   editor: fetch references from S2 (job)
-POST /api/libraries/{id}/import/zotero       editor: import a Zotero data dir path
+POST /api/libraries/{id}/import/zotero       editor + server admin: import a Zotero data dir path
 POST /api/libraries/{id}/import/zotero-archive  editor: import an uploaded zip
 GET/POST /api/libraries/{id}/searches        my saved searches (DELETE .../{sid})
 GET  /api/libraries/{id}/export.bib          always-current BibTeX
@@ -580,7 +591,7 @@ DELETE /api/attachments/{id}
 
 GET/POST /api/projects
 GET/PATCH/DELETE /api/projects/{id}
-GET  /api/projects/{id}/papers
+GET  /api/projects/{id}/papers               papers from libraries the caller can't read: openable=false, no library_id/file_path/tags
 PUT/DELETE /api/projects/{id}/papers/{pid}
 GET  /api/projects/{id}/brief                Markdown project context for agents
 GET  /api/projects/{id}/graph                citation graph among project papers

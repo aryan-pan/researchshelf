@@ -7,8 +7,19 @@ containing exactly two files: the manuscript and references.bib, generated
 from every library the *compiling user* can access, so ``\\cite{<citekey>}``
 works with the citekeys ResearchShelf shows on their paper pages. Shell
 escape stays disabled; compiles get a hard timeout.
+
+Manuscript sources are untrusted, so a compile may only read and write
+files inside its scratch directory (plus the engine's own packages).
+TeX Live is confined by kpathsea's paranoid mode (``openin_any=p`` /
+``openout_any=p``: no absolute paths, no ``..``, no dotfiles), which
+pdflatex, latexmk and bibtex all honour. Tectonic has no equivalent:
+``--untrusted`` only turns off shell escape and extra search paths, and its
+file layer still opens absolute and ``..`` paths. So tectonic runs inside a
+bubblewrap sandbox that exposes only system libraries, its package cache
+and the scratch directory, and is not used when bubblewrap is missing.
 """
 
+import os
 import re
 import shutil
 import subprocess
@@ -86,9 +97,28 @@ your libraries at compile time.
 
 def detect_engine() -> str | None:
     for engine in ("tectonic", "latexmk", "pdflatex"):
-        if shutil.which(engine):
-            return engine
+        if not shutil.which(engine):
+            continue
+        if engine == "tectonic" and not shutil.which("bwrap"):
+            continue  # tectonic can't confine file reads on its own
+        return engine
     return None
+
+
+def missing_engine_message() -> str:
+    """Why no compile engine is usable, phrased for whoever installs one."""
+    if shutil.which("tectonic"):
+        return (
+            "tectonic is installed but can't confine a compile to the "
+            "manuscript's own files without bubblewrap. Install bubblewrap "
+            "(the bwrap command, e.g. apt install bubblewrap) or TeX Live "
+            "(latexmk/pdflatex), then restart ResearchShelf."
+        )
+    return (
+        "Install tectonic (a single binary from tectonic-typesetting.github.io) "
+        "together with bubblewrap, or TeX Live (latexmk/pdflatex), then "
+        "restart ResearchShelf."
+    )
 
 
 def _accessible_papers(db: Session, owner: User) -> list[Paper]:
@@ -129,9 +159,78 @@ def citekey_map(db: Session, owner: User) -> dict[int, str]:
     return {p.id: key for p, key in papers_with_citekeys(db, owner)}
 
 
-def _run(cmd: list[str], cwd: str) -> subprocess.CompletedProcess:
+def texlive_env() -> dict[str, str]:
+    """Environment for TeX Live tools. kpathsea's paranoid mode keeps every
+    read and write (\\input, \\openin, \\openout, graphics, bibtex's
+    .bib/.bst) inside the working directory and the TeX tree."""
+    return {**os.environ, "openin_any": "p", "openout_any": "p", "shell_escape": "f"}
+
+
+# Environment variables tectonic may need inside the sandbox (proxies and
+# TLS trust for fetching packages). Everything else is dropped so server
+# secrets in the environment can't be read back through /proc.
+_TECTONIC_ENV_PASSTHROUGH = (
+    "PATH", "LANG", "LC_ALL", "TZ",
+    "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "no_proxy",
+    "SSL_CERT_FILE", "SSL_CERT_DIR", "CURL_CA_BUNDLE",
+)
+_CA_ENV = ("SSL_CERT_FILE", "SSL_CERT_DIR", "CURL_CA_BUNDLE")
+
+# System paths tectonic needs read-only: its libraries, TLS roots and DNS.
+_SANDBOX_RO_PATHS = (
+    "/usr", "/bin", "/sbin", "/lib", "/lib32", "/lib64",
+    "/etc/ssl", "/etc/pki", "/etc/ca-certificates", "/etc/resolv.conf",
+    "/etc/hosts", "/etc/nsswitch.conf", "/etc/localtime",
+)
+
+
+def tectonic_cache_dir() -> Path:
+    if os.environ.get("TECTONIC_CACHE_DIR"):
+        return Path(os.environ["TECTONIC_CACHE_DIR"])
+    base = os.environ.get("XDG_CACHE_HOME") or str(Path.home() / ".cache")
+    return Path(base) / "Tectonic"
+
+
+def tectonic_command(workdir: str) -> tuple[list[str], dict[str, str]]:
+    """The tectonic invocation in untrusted mode, wrapped in a bubblewrap
+    sandbox whose only visible user paths are the scratch directory and
+    tectonic's package cache."""
+    binary = str(Path(shutil.which("tectonic") or "tectonic").resolve())
+    cache = tectonic_cache_dir()
+    cache.mkdir(parents=True, exist_ok=True)
+
+    env = {k: os.environ[k] for k in _TECTONIC_ENV_PASSTHROUGH if k in os.environ}
+    env.setdefault("PATH", "/usr/local/bin:/usr/bin:/bin")
+    env["HOME"] = str(Path.home())
+    env["TECTONIC_CACHE_DIR"] = str(cache)
+    env["TECTONIC_UNTRUSTED_MODE"] = "1"
+
+    cmd = ["bwrap", "--unshare-all", "--share-net", "--die-with-parent",
+           "--new-session", "--clearenv"]
+    for key, value in env.items():
+        cmd += ["--setenv", key, value]
+    for path in _SANDBOX_RO_PATHS:
+        if os.path.islink(path):
+            cmd += ["--symlink", os.readlink(path), path]
+        else:
+            cmd += ["--ro-bind-try", path, path]
+    for name in _CA_ENV:
+        if env.get(name):
+            cmd += ["--ro-bind-try", env[name], env[name]]
+    cmd += [
+        "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp",
+        "--ro-bind", binary, binary,
+        "--bind", str(cache), str(cache),
+        "--bind", workdir, workdir,
+        "--chdir", workdir,
+        binary, "--untrusted", "--keep-logs", "main.tex",
+    ]
+    return cmd, env
+
+
+def _run(cmd: list[str], cwd: str, env: dict[str, str]) -> subprocess.CompletedProcess:
     return subprocess.run(
-        cmd, cwd=cwd, capture_output=True, text=True, timeout=COMPILE_TIMEOUT
+        cmd, cwd=cwd, env=env, capture_output=True, text=True, timeout=COMPILE_TIMEOUT
     )
 
 
@@ -148,11 +247,7 @@ def compile_manuscript(
     Markdown is converted to LaTeX and run through this same path."""
     engine = detect_engine()
     if engine is None:
-        raise RuntimeError(
-            "No LaTeX engine on the server. Install tectonic (recommended — "
-            "a single binary from tectonic-typesetting.github.io) or TeX "
-            "Live (latexmk/pdflatex) and restart."
-        )
+        raise RuntimeError("No usable LaTeX engine on the server. " + missing_engine_message())
     # The bibliography is built from whoever asked for the compile, not the
     # manuscript's owner. A project collaborator can edit a shared manuscript,
     # so building from the owner let them write \nocite{*} and read back the
@@ -178,23 +273,27 @@ def compile_manuscript(
             )
         try:
             if engine == "tectonic":
-                proc = _run(["tectonic", "--keep-logs", "main.tex"], tmp)
+                cmd, env = tectonic_command(tmp)
+                proc = _run(cmd, tmp, env)
                 log = proc.stderr + proc.stdout
             elif engine == "latexmk":
                 proc = _run(
-                    ["latexmk", "-pdf", "-interaction=nonstopmode",
+                    # -norc: an uploaded latexmkrc is Perl and must never run.
+                    ["latexmk", "-norc", "-pdf", "-interaction=nonstopmode",
                      "-no-shell-escape", "main.tex"],
                     tmp,
+                    texlive_env(),
                 )
                 log = proc.stdout + proc.stderr
             else:  # bare pdflatex + bibtex loop
+                env = texlive_env()
                 args = ["pdflatex", "-interaction=nonstopmode", "-no-shell-escape", "main.tex"]
-                proc = _run(args, tmp)
+                proc = _run(args, tmp, env)
                 log = proc.stdout
                 if proc.returncode == 0:
-                    _run(["bibtex", "main"], tmp)  # no \cite yet is fine
-                    _run(args, tmp)
-                    proc = _run(args, tmp)
+                    _run(["bibtex", "main"], tmp, env)  # no \cite yet is fine
+                    _run(args, tmp, env)
+                    proc = _run(args, tmp, env)
                     log = proc.stdout
         except subprocess.TimeoutExpired as exc:
             raise RuntimeError(

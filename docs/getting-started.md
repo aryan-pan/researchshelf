@@ -34,7 +34,9 @@ Other runtime add-ons, all optional and auto-detected:
 
 - **LaTeX engine** for manuscripts —
   [tectonic](https://tectonic-typesetting.github.io) (recommended: a
-  single binary that fetches any LaTeX package on demand) or TeX Live
+  single binary that fetches any LaTeX package on demand; it also needs
+  bubblewrap, `apt install bubblewrap`, which confines compiles to the
+  manuscript's own files) or TeX Live
 - **GROBID** for offline reference extraction —
   `docker compose --profile grobid up`
 
@@ -63,8 +65,8 @@ like narrations and compiled manuscripts).
 ## The five-minute tour
 
 1. **Create a library** (Home → New library). Leave the folder empty and
-   ResearchShelf manages one for you, or point at an existing folder of
-   PDFs and hit **Scan**.
+   ResearchShelf manages one for you, or (as a server admin) point at an
+   existing folder of PDFs and hit **Scan**.
 2. **Add papers**: drag-and-drop PDFs, **Fetch paper** with a DOI/arXiv
    id, [import from Zotero](guides/zotero.md), or hit **Search** in the
    top bar (or press <kbd>/</kbd>) to find new papers on arXiv and

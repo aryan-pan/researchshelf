@@ -394,7 +394,7 @@ async function rename() {
     <p v-if="engineMissing && !rich" class="error-text small ms-note">
       No LaTeX engine on the server — install
       <a href="https://tectonic-typesetting.github.io" target="_blank" rel="noopener">tectonic</a>
-      (single binary) or TeX Live, then restart ResearchShelf.
+      (single binary, plus bubblewrap) or TeX Live, then restart ResearchShelf.
     </p>
     <p v-else-if="engineMissing && rich" class="muted small ms-note">
       PDF export needs a LaTeX engine on the server

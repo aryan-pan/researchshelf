@@ -46,7 +46,7 @@ HTTP clients of that same API and run on other machines.
 | `exports.py` | CSL-JSON and RIS export |
 | `annotated_pdf.py` | Embeds shared highlights as standard PDF annotations (pypdf; top-left fractions → bottom-up points) |
 | `tts.py` | Narration: text cleanup, sentence chunking, providers (kokoro/openai/elevenlabs), transcript sidecar |
-| `latex.py` | Manuscript compile: engine detection (tectonic/latexmk/pdflatex), generated `references.bib`, scratch-dir compile |
+| `latex.py` | Manuscript compile: engine detection (tectonic+bwrap/latexmk/pdflatex), generated `references.bib`, confined scratch-dir compile (TeX Live paranoid env, tectonic in a bwrap sandbox) |
 | `manuscript_audit.py` | Pre-submission audit: LaTeX cite-key parsing, unresolved keys, cited retractions/supersessions, uncited project papers |
 | `richtext.py` | Rich-text (Markdown) manuscripts: mode table helpers, Markdown parse, Markdown→LaTeX, .docx render (optional `python-docx`) |
 | `zotero.py` | Zotero data-dir import (sqlite snapshot, storage/, notes, collections, tags) |

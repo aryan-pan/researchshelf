@@ -340,8 +340,12 @@ class PaperOut(BaseModel):
 
 class PaperListItem(PaperOut):
     """Paper plus the requesting user's own reading state, note flag, tags,
-    and (for full-text hits) a matching snippet."""
+    and (for full-text hits) a matching snippet. In a project listing, a
+    paper from a library the caller can't read has ``openable`` false and
+    no ``library_id``, file path or tags."""
 
+    library_id: int | None
+    openable: bool = True
     reading_status: ReadingStatus = ReadingStatus.unread
     reading_page: int = 0
     has_note: bool = False

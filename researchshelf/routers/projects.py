@@ -9,6 +9,7 @@ from .. import discovery
 from ..bibtex import scoped_bibtex
 from ..citations import build_graph, refresh_papers
 from ..deps import (
+    accessible_library_ids,
     accessible_project_ids,
     get_current_user,
     get_db,
@@ -303,15 +304,23 @@ def list_project_papers(
         .where(ProjectPaper.project_id == project.id)
         .order_by(ProjectPaper.added_at.desc())
     )
+    readable = accessible_library_ids(db, user)
     items = []
     for paper, state, note_id in rows:
         item = PaperListItem.model_validate(paper)
+        if readable is not None and paper.library_id not in readable:
+            # A collaborator sees what the project collected, but not where
+            # it lives or anything only the library's members may open.
+            item.library_id = None
+            item.file_path = ""
+            item.file_size = 0
+            item.openable = False
         if state:
             item.reading_status = state.status
             item.reading_page = state.page
         item.has_note = note_id is not None
         items.append(item)
-    tags_by_paper = _tags_for_papers(db, [item.id for item in items])
+    tags_by_paper = _tags_for_papers(db, [item.id for item in items if item.openable])
     for item in items:
         item.tags = tags_by_paper.get(item.id, [])
     return items
@@ -632,10 +641,16 @@ def refresh_project_citations(
     project = _get_project(db, user, project_id, Role.editor)
     grobid_url = get_setting(db, "grobid_url")
     project_id = project.id
+    # Only papers the caller can read: GROBID would otherwise parse a private
+    # PDF on behalf of a collaborator who cannot open it.
+    readable = accessible_library_ids(db, user)
 
     def work(job_db: Session) -> dict:
         project = job_db.get(Project, project_id)
-        papers = _project_papers(job_db, project) if project else []
+        papers = [
+            p for p in (_project_papers(job_db, project) if project else [])
+            if readable is None or p.library_id in readable
+        ]
         report = refresh_papers(job_db, papers, grobid_url=grobid_url)
         return CitationRefreshReport(**report).model_dump()
 
