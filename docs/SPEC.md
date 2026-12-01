@@ -740,6 +740,15 @@ many cite them and added by identifier in one click).
   Claims tab or from a highlight in the reader, and included in the agent
   brief (`/api/projects/{id}/claims`).
 
+- Clickable in-text citations in the reader: a background job parses the
+  PDF's own bibliography into a cached entry list (`paper_bibliographies`,
+  keyed to the PDF's hash); clicking `[14]` or `[3, 7–9]` opens the cited
+  entries — in your library (open it), identified by DOI/arXiv (add it
+  through the resolver), or the raw entry text. Numbered styles map by
+  entry number; author–year markers resolve only on a unique
+  surname + year match, and superscript markers are not linked
+  (`GET /api/papers/{id}/bibliography/lookup`).
+
 **Next — reading depth**
 Citation refresh as a background job for large libraries.
 
