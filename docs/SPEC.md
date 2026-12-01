@@ -726,8 +726,8 @@ cite-from-shelf, Zotero auto-sync (a library follows a Zotero folder on
 an interval), project-bound manuscripts, a guided setup checklist and
 first-run onboarding for non-technical admins, one search box over the
 whole shelf (papers, full text, notes, highlights, projects, drafts)
-alongside external search (arXiv + OpenAlex) with one-click
-add-to-library, shared projects with viewer/editor/owner roles spanning
+alongside external search (arXiv + OpenAlex; follows the same admin
+switch as project discovery) with one-click add-to-library, shared projects with viewer/editor/owner roles spanning
 Zotero auto-sync (a library follows a Zotero folder on an interval),
 project-bound manuscripts, a guided setup checklist and first-run
 onboarding for non-technical admins, one search box over the whole shelf
