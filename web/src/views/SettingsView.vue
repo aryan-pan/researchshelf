@@ -341,7 +341,14 @@ async function resetPassword(user) {
             type="checkbox" :checked="serverSettings.discovery_enabled !== '0'"
             @change="serverSettings.discovery_enabled = $event.target.checked ? '1' : '0'"
           />
-          arXiv and OpenAlex search (external calls for project inbox discovery and Find papers)
+          Project inbox discovery (external calls to arXiv and OpenAlex for project keywords)
+        </label>
+        <label class="toggle-row">
+          <input
+            type="checkbox" :checked="serverSettings.external_search_enabled !== '0'"
+            @change="serverSettings.external_search_enabled = $event.target.checked ? '1' : '0'"
+          />
+          Find papers (external calls to arXiv and OpenAlex with what members search for)
         </label>
         <label class="toggle-row">
           <input

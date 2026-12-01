@@ -22,12 +22,18 @@ from sqlalchemy.orm import Session
 
 from . import bibliography, fts
 from .models import Paper, PaperOcr
+from .server_settings import get_bool, get_int, get_str
+from .settings_registry import default_value
 
 logger = logging.getLogger(__name__)
 
 OCR_DIR = "ocr"
-MAX_PAGES = 200  # guards runaway jobs on huge scanned volumes
-MIN_CHARS = 40  # below this, treat the OCR result as "nothing readable"
+MAX_PAGES = default_value("ocr_max_pages")  # guards runaway jobs on huge scanned volumes
+MIN_CHARS = default_value("ocr_min_chars")  # below this, "nothing readable"
+DISABLED = (
+    "OCR is turned off on this server. An admin can turn it on under "
+    "Settings → Server → Scanned PDFs."
+)
 
 
 def ocr_available() -> tuple[bool, str]:
@@ -57,18 +63,38 @@ def ocr_available() -> tuple[bool, str]:
     return True, ""
 
 
-def _ocr_pdf_text(pdf_path: Path) -> str:
+def readiness(db: Session) -> tuple[bool, str]:
+    """Can members run OCR right now: switched on by the admin and
+    installed on the server. One definition for the endpoints and the setup
+    checklist."""
+    if not get_bool(db, "ocr_enabled"):
+        return False, DISABLED
+    return ocr_available()
+
+
+def options(db: Session) -> dict:
+    """Recognition options from the admin's settings, read when OCR runs."""
+    return {
+        "languages": get_str(db, "ocr_languages") or "eng",
+        "max_pages": get_int(db, "ocr_max_pages"),
+        "dpi": get_int(db, "ocr_dpi"),
+    }
+
+
+def _ocr_pdf_text(
+    pdf_path: Path, languages: str = "eng", max_pages: int = MAX_PAGES, dpi: int = 200
+) -> str:
     import pdf2image
     import pytesseract
 
-    images = pdf2image.convert_from_path(pdf_path, dpi=200)
-    chunks = [pytesseract.image_to_string(image) for image in images[:MAX_PAGES]]
+    images = pdf2image.convert_from_path(pdf_path, dpi=dpi, first_page=1, last_page=max_pages)
+    chunks = [pytesseract.image_to_string(image, lang=languages) for image in images[:max_pages]]
     return "\n".join(chunks)
 
 
 def _store_ocr_text(db: Session, paper: Paper, text: str, data_dir: Path) -> dict:
-    cleaned = fts.scrub(text)
-    if len(cleaned.strip()) < MIN_CHARS:
+    cleaned = fts.scrub(text, get_int(db, "fts_max_chars"))
+    if len(cleaned.strip()) < get_int(db, "ocr_min_chars"):
         raise RuntimeError(
             "OCR ran but found no readable text in this PDF — it may be a "
             "blank scan or too low-resolution to recognize."
@@ -98,7 +124,7 @@ def run_ocr(db: Session, paper: Paper, data_dir: Path) -> dict:
     """OCR a single paper's PDF and index the result for full-text search.
     Raises RuntimeError with a user-facing message on any expected
     failure (no PDF, OCR unavailable, nothing recognized)."""
-    ok, reason = ocr_available()
+    ok, reason = readiness(db)
     if not ok:
         raise RuntimeError(reason)
     if not paper.file_path:
@@ -107,17 +133,18 @@ def run_ocr(db: Session, paper: Paper, data_dir: Path) -> dict:
     if not pdf_path.is_file():
         raise RuntimeError("File missing from the library folder.")
 
-    text = _ocr_pdf_text(pdf_path)
+    text = _ocr_pdf_text(pdf_path, **options(db))
     return _store_ocr_text(db, paper, text, data_dir)
 
 
 def run_library_ocr(db: Session, library_id: int, data_dir: Path) -> dict:
     """OCR every paper in the library that has a PDF but no full-text
     index entry yet (i.e. nothing extracted and no prior OCR)."""
-    ok, reason = ocr_available()
+    ok, reason = readiness(db)
     if not ok:
         raise RuntimeError(reason)
 
+    opts = options(db)
     indexed = fts.indexed_paper_ids(db)
     papers = db.scalars(select(Paper).where(Paper.library_id == library_id)).all()
     processed, skipped, errors = 0, 0, []
@@ -130,7 +157,7 @@ def run_library_ocr(db: Session, library_id: int, data_dir: Path) -> dict:
             errors.append(f"{paper.title or paper.file_path}: file missing")
             continue
         try:
-            text = _ocr_pdf_text(pdf_path)
+            text = _ocr_pdf_text(pdf_path, **opts)
             _store_ocr_text(db, paper, text, data_dir)
             processed += 1
         except Exception as exc:

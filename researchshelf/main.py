@@ -6,7 +6,7 @@ from fastapi.staticfiles import StaticFiles
 from sqlalchemy import create_engine, event
 from sqlalchemy.orm import sessionmaker
 
-from . import __version__, fts, sync, watch
+from . import __version__, fts, server_settings, sync, watch
 from .config import Settings, get_settings
 from .jobs import JobManager
 from .models import Base
@@ -60,7 +60,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app = FastAPI(title="ResearchShelf", version=__version__)
     app.state.settings = settings
     app.state.sessionmaker = sessionmaker(bind=engine, expire_on_commit=False)
-    app.state.jobs = JobManager(app.state.sessionmaker)
+    app.state.jobs = JobManager(
+        app.state.sessionmaker,
+        history_size=server_settings.reader(app.state.sessionmaker, "job_history_size"),
+    )
     sync.start_scheduler(app.state.sessionmaker)
     watch.start_scheduler(app.state.sessionmaker, settings)
 

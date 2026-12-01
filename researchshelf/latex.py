@@ -32,12 +32,10 @@ from sqlalchemy.orm import Session
 
 from .bibtex import _citekey, library_to_bibtex
 from .models import Library, LibraryMember, Manuscript, Paper, User
+from .server_settings import get_int, get_str
 
 MANUSCRIPTS_DIR = "manuscripts"
-COMPILE_TIMEOUT = 180
-LOG_TAIL_CHARS = 6_000
-MAX_FILE_BYTES = 25 * 1024 * 1024
-MAX_FILES = 40
+ENGINES = ("tectonic", "latexmk", "pdflatex")
 
 # TeX Live reports absent packages/files like this; tectonic fetches
 # packages on demand so the pattern rarely fires there.
@@ -95,14 +93,31 @@ your libraries at compile time.
 """
 
 
-def detect_engine() -> str | None:
-    for engine in ("tectonic", "latexmk", "pdflatex"):
-        if not shutil.which(engine):
-            continue
-        if engine == "tectonic" and not shutil.which("bwrap"):
-            continue  # tectonic can't confine file reads on its own
-        return engine
-    return None
+def usable(engine: str) -> bool:
+    if not shutil.which(engine):
+        return False
+    # tectonic can't confine file reads on its own.
+    return engine != "tectonic" or shutil.which("bwrap") is not None
+
+
+def detect_engine(preferred: str = "auto") -> str | None:
+    """The engine compiles run with: the admin's preferred one when it is
+    usable here, otherwise the first usable one in tectonic, latexmk,
+    pdflatex order."""
+    if preferred in ENGINES and usable(preferred):
+        return preferred
+    return next((engine for engine in ENGINES if usable(engine)), None)
+
+
+def preference_note(preferred: str, engine: str | None) -> str | None:
+    """Why compiles don't use the admin's preferred engine, if they don't."""
+    if preferred not in ENGINES or engine == preferred or engine is None:
+        return None
+    if preferred == "tectonic" and shutil.which("tectonic"):
+        reason = "tectonic is installed but bubblewrap (the bwrap command) is not"
+    else:
+        reason = f"{preferred} is not installed"
+    return f"{preferred} is preferred, but {reason}, so compiles use {engine}."
 
 
 def missing_engine_message() -> str:
@@ -228,9 +243,11 @@ def tectonic_command(workdir: str) -> tuple[list[str], dict[str, str]]:
     return cmd, env
 
 
-def _run(cmd: list[str], cwd: str, env: dict[str, str]) -> subprocess.CompletedProcess:
+def _run(
+    cmd: list[str], cwd: str, env: dict[str, str], timeout: float
+) -> subprocess.CompletedProcess:
     return subprocess.run(
-        cmd, cwd=cwd, env=env, capture_output=True, text=True, timeout=COMPILE_TIMEOUT
+        cmd, cwd=cwd, env=env, capture_output=True, text=True, timeout=timeout
     )
 
 
@@ -245,9 +262,11 @@ def compile_manuscript(
     outcome reported in the log, not a job failure. ``source`` overrides the
     stored document, which is how rich-text manuscripts compile: their
     Markdown is converted to LaTeX and run through this same path."""
-    engine = detect_engine()
+    engine = detect_engine(get_str(db, "latex_engine"))
     if engine is None:
         raise RuntimeError("No usable LaTeX engine on the server. " + missing_engine_message())
+    timeout = get_int(db, "latex_compile_timeout")
+    log_tail = get_int(db, "latex_log_tail_chars")
     # The bibliography is built from whoever asked for the compile, not the
     # manuscript's owner. A project collaborator can edit a shared manuscript,
     # so building from the owner let them write \nocite{*} and read back the
@@ -274,7 +293,7 @@ def compile_manuscript(
         try:
             if engine == "tectonic":
                 cmd, env = tectonic_command(tmp)
-                proc = _run(cmd, tmp, env)
+                proc = _run(cmd, tmp, env, timeout)
                 log = proc.stderr + proc.stdout
             elif engine == "latexmk":
                 proc = _run(
@@ -283,21 +302,22 @@ def compile_manuscript(
                      "-no-shell-escape", "main.tex"],
                     tmp,
                     texlive_env(),
+                    timeout,
                 )
                 log = proc.stdout + proc.stderr
             else:  # bare pdflatex + bibtex loop
                 env = texlive_env()
                 args = ["pdflatex", "-interaction=nonstopmode", "-no-shell-escape", "main.tex"]
-                proc = _run(args, tmp, env)
+                proc = _run(args, tmp, env, timeout)
                 log = proc.stdout
                 if proc.returncode == 0:
-                    _run(["bibtex", "main"], tmp, env)  # no \cite yet is fine
-                    _run(args, tmp, env)
-                    proc = _run(args, tmp, env)
+                    _run(["bibtex", "main"], tmp, env, timeout)  # no \cite yet is fine
+                    _run(args, tmp, env, timeout)
+                    proc = _run(args, tmp, env, timeout)
                     log = proc.stdout
         except subprocess.TimeoutExpired as exc:
             raise RuntimeError(
-                f"Compile timed out after {COMPILE_TIMEOUT}s."
+                f"Compile timed out after {timeout}s."
             ) from exc
 
         log_file = Path(tmp) / "main.log"
@@ -309,7 +329,7 @@ def compile_manuscript(
         dest_dir = data_dir / MANUSCRIPTS_DIR
         dest_dir.mkdir(parents=True, exist_ok=True)
         (dest_dir / f"ms-{manuscript.id}.log").write_text(
-            log[-LOG_TAIL_CHARS * 4 :], encoding="utf-8"
+            log[-log_tail * 4 :], encoding="utf-8"
         )
         if ok:
             shutil.copyfile(pdf, dest_dir / f"ms-{manuscript.id}.pdf")
@@ -319,7 +339,7 @@ def compile_manuscript(
     return {
         "ok": ok,
         "engine": engine,
-        "log_tail": log[-LOG_TAIL_CHARS:],
+        "log_tail": log[-log_tail:],
         "missing_files": missing_files(log),
         "unsupported_characters": unsupported_characters(log),
     }

@@ -51,7 +51,7 @@ def test_compile_without_engine_is_friendly(
     manuscript = client.post(
         "/api/manuscripts", json={"name": "M"}, headers=auth(admin_token)
     ).json()
-    monkeypatch.setattr(router_module, "detect_engine", lambda: None)
+    monkeypatch.setattr(router_module, "detect_engine", lambda *_: None)
     resp = client.post(
         f"/api/manuscripts/{manuscript['id']}/compile", headers=auth(admin_token)
     )
@@ -269,8 +269,8 @@ def test_uploaded_latexmkrc_never_runs(
 ):
     from researchshelf.routers import manuscripts as router_module
 
-    monkeypatch.setattr(latex_module, "detect_engine", lambda: "latexmk")
-    monkeypatch.setattr(router_module, "detect_engine", lambda: "latexmk")
+    monkeypatch.setattr(latex_module, "detect_engine", lambda *_: "latexmk")
+    monkeypatch.setattr(router_module, "detect_engine", lambda *_: "latexmk")
     marker = tmp_path / "latexmkrc-ran"
     manuscript = client.post(
         "/api/manuscripts", json={"name": "Rc"}, headers=auth(admin_token)
@@ -293,13 +293,13 @@ def _capture_runs(monkeypatch, engine: str) -> list[tuple[list[str], dict]]:
 
     calls: list[tuple[list[str], dict]] = []
 
-    def fake_run(cmd, cwd, env):
+    def fake_run(cmd, cwd, env, timeout=None):
         calls.append((cmd, env))
         (Path(cwd) / "main.pdf").write_bytes(b"%PDF-1.4\n%%EOF\n")
         return subprocess.CompletedProcess(cmd, 0, "", "")
 
-    monkeypatch.setattr(latex_module, "detect_engine", lambda: engine)
-    monkeypatch.setattr(router_module, "detect_engine", lambda: engine)
+    monkeypatch.setattr(latex_module, "detect_engine", lambda *_: engine)
+    monkeypatch.setattr(router_module, "detect_engine", lambda *_: engine)
     monkeypatch.setattr(latex_module, "_run", fake_run)
     return calls
 
@@ -407,7 +407,7 @@ def test_tectonic_sandbox_hides_server_files(tmp_path: Path, monkeypatch):
     (work / "main.tex").write_text("SCRATCH-VISIBLE", encoding="utf-8")
 
     cmd, env = latex_module.tectonic_command(str(work))
-    proc = latex_module._run(cmd, str(work), env)
+    proc = latex_module._run(cmd, str(work), env, 60)
     assert "SCRATCH-VISIBLE" in proc.stdout, proc.stderr
     assert "TOPSECRETVALUE" not in proc.stdout
     assert "hunter2" not in proc.stdout

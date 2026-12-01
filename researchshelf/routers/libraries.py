@@ -81,7 +81,14 @@ from ..schemas import (
     YearCount,
     ZoteroImportRequest,
 )
-from ..server_settings import all_settings, effective_settings, get_setting
+from ..server_settings import (
+    all_settings,
+    effective_settings,
+    get_bool,
+    get_float,
+    get_setting,
+    oversized_upload,
+)
 from ..zotero import import_zotero
 
 router = APIRouter(prefix="/api/libraries", tags=["libraries"])
@@ -336,6 +343,8 @@ def upload_papers(
     """Upload PDFs directly: each file is stored in the library's uploads
     folder and indexed through the same pipeline as a scan."""
     library = get_library_with_role(db, user, library_id, Role.editor)
+    if refusal := oversized_upload(db, files):
+        raise HTTPException(413, refusal)
     settings = effective_settings(db, settings)
     report = UploadReport()
     for upload in files:
@@ -865,23 +874,35 @@ def refresh_citations(
     Scholar by DOI/arXiv id, then GROBID parsing the PDFs when configured.
     Background job; poll GET /api/jobs/{id} for a CitationRefreshReport."""
     library = get_library_with_role(db, user, library_id, Role.editor)
-    grobid_url = get_setting(db, "grobid_url")
     library_id = library.id
 
     def work(job_db: Session) -> dict:
         papers = job_db.scalars(select(Paper).where(Paper.library_id == library_id)).all()
-        report = refresh_papers(job_db, papers, grobid_url=grobid_url)
+        report = refresh_papers(job_db, papers)
         return CitationRefreshReport(**report).model_dump()
 
     return request.app.state.jobs.start("citations-refresh", library_id, work)
 
 
-def _require_integrity_enabled(db: Session) -> None:
-    if all_settings(db).get("research_integrity_enabled") == "0":
+_INTEGRITY_CHECKS = {
+    "integrity_retractions_enabled": "Retraction checks",
+    "integrity_preprints_enabled": "Preprint → published checks",
+    "integrity_cited_by_enabled": "Cited-by counts",
+}
+
+
+def _require_integrity_enabled(db: Session, switch: str) -> None:
+    if not get_bool(db, "research_integrity_enabled"):
         raise HTTPException(
             422,
             "Research integrity checks are disabled by the admin. An admin can "
             "turn them back on under Settings → Server.",
+        )
+    if not get_bool(db, switch):
+        raise HTTPException(
+            422,
+            f"{_INTEGRITY_CHECKS[switch]} are turned off on this server. An admin "
+            "can turn them back on under Settings → Server.",
         )
 
 
@@ -897,12 +918,14 @@ def check_retractions(
     (which also carries the Retraction Watch dataset) and flag any that
     have been retracted. Background job; poll GET /api/jobs/{id}."""
     library = get_library_with_role(db, user, library_id, Role.editor)
-    _require_integrity_enabled(db)
+    _require_integrity_enabled(db, "integrity_retractions_enabled")
     library_id = library.id
 
     def work(job_db: Session) -> dict:
         papers = job_db.scalars(select(Paper).where(Paper.library_id == library_id)).all()
-        return integrity.sweep_retractions(job_db, papers)
+        return integrity.sweep_retractions(
+            job_db, papers, timeout=get_float(job_db, "external_timeout")
+        )
 
     return request.app.state.jobs.start("retraction-check", library_id, work)
 
@@ -920,12 +943,17 @@ def check_preprints(
     accept or dismiss — nothing is overwritten automatically. Background
     job; poll GET /api/jobs/{id}."""
     library = get_library_with_role(db, user, library_id, Role.editor)
-    _require_integrity_enabled(db)
+    _require_integrity_enabled(db, "integrity_preprints_enabled")
     library_id = library.id
 
     def work(job_db: Session) -> dict:
         papers = job_db.scalars(select(Paper).where(Paper.library_id == library_id)).all()
-        return integrity.sweep_published_updates(job_db, papers)
+        return integrity.sweep_published_updates(
+            job_db,
+            papers,
+            timeout=get_float(job_db, "external_timeout"),
+            threshold=get_float(job_db, "integrity_title_threshold"),
+        )
 
     return request.app.state.jobs.start("preprint-check", library_id, work)
 
@@ -941,13 +969,17 @@ def refresh_citation_metrics(
     Cached, not fetched on ordinary page loads — this is the on-demand
     refresh. Background job; poll GET /api/jobs/{id}."""
     library = get_library_with_role(db, user, library_id, Role.editor)
-    _require_integrity_enabled(db)
-    email = get_setting(db, "contact_email")
+    _require_integrity_enabled(db, "integrity_cited_by_enabled")
     library_id = library.id
 
     def work(job_db: Session) -> dict:
         papers = job_db.scalars(select(Paper).where(Paper.library_id == library_id)).all()
-        return integrity.refresh_citation_metrics(job_db, papers, email=email)
+        return integrity.refresh_citation_metrics(
+            job_db,
+            papers,
+            email=get_setting(job_db, "contact_email"),
+            timeout=get_float(job_db, "external_timeout"),
+        )
 
     return request.app.state.jobs.start("citation-metrics-refresh", library_id, work)
 
@@ -1153,7 +1185,7 @@ def ocr_library(
     """OCR every paper in the library that has a PDF but no searchable
     text yet, as a background job; poll GET /api/jobs/{id}."""
     library = get_library_with_role(db, user, library_id, Role.editor)
-    available, reason = ocr.ocr_available()
+    available, reason = ocr.readiness(db)
     if not available:
         raise HTTPException(422, reason)
     library_id = library.id

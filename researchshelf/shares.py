@@ -31,8 +31,32 @@ from .models import (
 )
 from .schemas import PublicPaperOut
 from .security import hash_token
+from .server_settings import get_bool
 
 NOT_FOUND = "This share link is not valid (it may have been revoked or expired)."
+DISABLED = (
+    "Public share links are turned off on this server. An admin can turn "
+    "them back on under Settings → Server → Sharing."
+)
+DOWNLOADS_DISABLED = "PDF downloads through share links are turned off on this server."
+
+
+def sharing_enabled(db: Session) -> bool:
+    return get_bool(db, "shares_enabled")
+
+
+def downloads_enabled(db: Session, share: Share) -> bool:
+    """A share offers PDFs only when its owner allowed it and the server does."""
+    return share.allow_downloads and get_bool(db, "shares_allow_downloads")
+
+
+def is_expired(share: Share) -> bool:
+    if share.expires_at is None:
+        return False
+    expires = share.expires_at
+    if expires.tzinfo is None:
+        expires = expires.replace(tzinfo=timezone.utc)
+    return expires < datetime.now(timezone.utc)
 
 
 def authorize_target(db: Session, user: User, scope: ShareScope, target_id: int) -> str:
@@ -53,18 +77,14 @@ def authorize_target(db: Session, user: User, scope: ShareScope, target_id: int)
 
 def resolve_share(db: Session, token: str) -> Share:
     """The share behind a raw token. Unknown, malformed, and expired tokens
-    are indistinguishable to the caller."""
+    are indistinguishable to the caller, and so is every token while the
+    admin has sharing switched off (the rows stay, and answer again once it
+    is back on)."""
     share = None
-    if token:
+    if token and sharing_enabled(db):
         share = db.scalar(select(Share).where(Share.token_hash == hash_token(token)))
-    if share is None:
+    if share is None or is_expired(share):
         raise HTTPException(status.HTTP_404_NOT_FOUND, NOT_FOUND)
-    if share.expires_at is not None:
-        expires = share.expires_at
-        if expires.tzinfo is None:
-            expires = expires.replace(tzinfo=timezone.utc)
-        if expires < datetime.now(timezone.utc):
-            raise HTTPException(status.HTTP_404_NOT_FOUND, NOT_FOUND)
     return share
 
 

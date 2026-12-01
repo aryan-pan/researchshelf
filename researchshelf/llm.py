@@ -15,36 +15,22 @@ notes and highlights to it; ``is_remote`` drives the disclosure the
 Settings page, the setup checklist and the drafting dialog show.
 """
 
-import ipaddress
 from urllib.parse import urlsplit
 
 import httpx
 
+from .server_settings import conf_value
+from .settings_registry import SECRET_MASK, is_masked, is_private_host, mask_secret
+
+__all__ = ["SECRET_MASK", "is_masked", "mask_secret"]
+
 PROVIDERS = ("ollama", "openai_compatible")
 PROVIDER_LABELS = {"ollama": "Ollama", "openai_compatible": "OpenAI-compatible endpoint"}
 OLLAMA_DEFAULT_URL = "http://localhost:11434"
-DEFAULT_MAX_TOKENS = 1200
-MIN_TOKENS, MAX_TOKENS = 100, 8000
-REQUEST_TIMEOUT = 300.0  # local models on CPU are slow; a draft is one request
-OLLAMA_CONTEXT = 8192  # Ollama's default window silently truncates long prompts
-
-SECRET_MASK = "••••••••"
-_LOCAL_SUFFIXES = (".localhost", ".local", ".lan", ".internal", ".home.arpa")
 
 
 class LLMError(RuntimeError):
     """A failure worth telling the writer about, already in plain language."""
-
-
-def mask_secret(value: str) -> str:
-    """What the browser sees of a stored key: enough to recognize it."""
-    if not value:
-        return ""
-    return SECRET_MASK + value[-4:] if len(value) > 8 else SECRET_MASK
-
-
-def is_masked(value: str) -> bool:
-    return value.startswith(SECRET_MASK)
 
 
 def base_url(conf: dict[str, str]) -> str:
@@ -63,25 +49,12 @@ def is_remote(conf: dict[str, str]) -> bool:
     private-network address — i.e. drafting context leaves the lab."""
     if not conf.get("llm_provider"):
         return False
-    host = endpoint_host(conf).lower()
-    if not host:
-        return False
-    if host == "localhost" or host.endswith(_LOCAL_SUFFIXES):
-        return False
-    try:
-        addr = ipaddress.ip_address(host)
-    except ValueError:
-        # A bare single-label name ("ollama") is a container or LAN host.
-        return "." in host
-    return not (addr.is_loopback or addr.is_private or addr.is_link_local)
+    # A bare single-label name ("ollama") is a container or LAN host.
+    return not is_private_host(endpoint_host(conf))
 
 
 def max_tokens(conf: dict[str, str]) -> int:
-    try:
-        value = int(conf.get("llm_max_tokens") or DEFAULT_MAX_TOKENS)
-    except ValueError:
-        value = DEFAULT_MAX_TOKENS
-    return max(MIN_TOKENS, min(MAX_TOKENS, value))
+    return conf_value(conf, "llm_max_tokens")
 
 
 def readiness(conf: dict[str, str]) -> tuple[bool, str]:
@@ -132,6 +105,7 @@ def complete(conf: dict[str, str], system: str, prompt: str) -> str:
         {"role": "user", "content": prompt},
     ]
     headers: dict[str, str] = {}
+    temperature = conf_value(conf, "llm_temperature")
     if provider == "ollama":
         url = f"{root}/api/chat"
         payload = {
@@ -139,9 +113,10 @@ def complete(conf: dict[str, str], system: str, prompt: str) -> str:
             "messages": messages,
             "stream": False,
             "options": {
-                "temperature": 0.3,
+                "temperature": temperature,
                 "num_predict": max_tokens(conf),
-                "num_ctx": OLLAMA_CONTEXT,
+                # Ollama's own default window silently truncates long prompts.
+                "num_ctx": conf_value(conf, "llm_context_tokens"),
             },
         }
     else:
@@ -149,14 +124,14 @@ def complete(conf: dict[str, str], system: str, prompt: str) -> str:
         payload = {
             "model": model,
             "messages": messages,
-            "temperature": 0.3,
+            "temperature": temperature,
             "max_tokens": max_tokens(conf),
         }
         if conf.get("llm_api_key"):
             headers["Authorization"] = f"Bearer {conf['llm_api_key']}"
 
     try:
-        data = _post_json(url, payload, headers, REQUEST_TIMEOUT)
+        data = _post_json(url, payload, headers, conf_value(conf, "llm_timeout"))
     except httpx.TimeoutException as exc:
         raise LLMError(
             f"The model at {root} took too long to answer. A smaller model or "

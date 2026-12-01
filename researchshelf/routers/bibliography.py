@@ -14,6 +14,7 @@ from ..deps import (
 )
 from ..models import Paper, Role, User
 from ..schemas import BibliographyOut, CitationTarget, JobOut
+from ..server_settings import get_int
 
 router = APIRouter(prefix="/api/papers", tags=["papers"])
 
@@ -70,6 +71,10 @@ def lookup_citation(
     if row is None:
         return []
     entries = bibliography.entries_for_marker(
-        row.style, json.loads(row.entries_json), marker[:300], context[-200:]
+        row.style,
+        json.loads(row.entries_json),
+        marker[:300],
+        context[-200:],
+        max_range=get_int(db, "bibliography_max_range"),
     )
     return bibliography.resolve_entries(db, paper, entries, accessible_library_ids(db, user))

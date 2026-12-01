@@ -26,8 +26,9 @@ cd web && npm run build                     # SPA → researchshelf/static/ (req
 - Long-running work (> ~1s) runs through `JobManager` (202 + poll), not
   in the request.
 - Library access via `deps.get_library_with_role`; non-members get 404.
-- New server settings go in three places: `server_settings.DEFAULTS`,
-  `schemas.ServerSettingsModel`, the Settings view.
+- New server settings are declared once in `settings_registry.SETTINGS`
+  (everything else derives from it); never rename keys or change stored
+  value meanings.
 - Derived files live under `data_dir` and are removed with their rows;
   user files stay in library folders untouched.
 - No implementation-journey comments in code or docs; keep ruff clean;

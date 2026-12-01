@@ -1,10 +1,12 @@
+import json
 import platform
+from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from .. import __version__, llm, ocr, server_settings, sessions, tts
+from .. import __version__, llm, ocr, server_settings, sessions, settings_registry, shares, tts
 from ..config import Settings
 from ..deps import (
     current_session_hash,
@@ -14,15 +16,31 @@ from ..deps import (
     get_settings_dep,
     require_admin,
 )
-from ..latex import detect_engine, missing_engine_message
-from ..models import Annotation, ApiKey, Library, Paper, Role, User
+from ..latex import detect_engine, missing_engine_message, preference_note
+from ..models import (
+    Annotation,
+    ApiKey,
+    Library,
+    LibrarySync,
+    LibraryWatch,
+    Paper,
+    Role,
+    Share,
+    User,
+)
 from ..schemas import (
+    AdminShareCreator,
+    AdminShareOut,
     ApiKeyCreate,
     ApiKeyCreated,
     ApiKeyOut,
+    AutomationOut,
+    AutomationRun,
+    ExternalServiceOut,
     JobOut,
     ServerInfo,
     ServerSettingsModel,
+    ServerSettingsOut,
     SetupItem,
     SetupStatus,
     UserOut,
@@ -33,29 +51,50 @@ from ..security import hash_password, new_token
 router = APIRouter(prefix="/api", tags=["admin"])
 
 
-@router.get("/server-settings", response_model=ServerSettingsModel)
+@router.get("/server-settings", response_model=ServerSettingsOut)
 def get_server_settings(
     db: Session = Depends(get_db), _admin: User = Depends(require_admin)
 ):
+    """Every setting in wire format (see /server-settings/schema), with
+    every secret masked."""
     return _masked(server_settings.all_settings(db))
 
 
-@router.put("/server-settings", response_model=ServerSettingsModel)
+@router.put("/server-settings", response_model=ServerSettingsOut)
 def put_server_settings(
     req: ServerSettingsModel,
     db: Session = Depends(get_db),
     _admin: User = Depends(require_admin),
 ):
+    """Partial update: only the keys sent change. Each value is validated
+    against the registry (422 names the field). A secret sent back as its
+    mask keeps the stored value; an empty string clears it."""
     updates = req.model_dump(exclude_unset=True)
-    # The browser only ever sees the masked writing-assistant key; sending
-    # the mask back means "unchanged".
-    if llm.is_masked(updates.get("llm_api_key", "")):
-        del updates["llm_api_key"]
+    for key in settings_registry.SECRET_KEYS:
+        if settings_registry.is_masked(updates.get(key, "")):
+            del updates[key]
     return _masked(server_settings.update_settings(db, updates))
 
 
+@router.get("/server-settings/schema")
+def server_settings_schema(
+    _admin: User = Depends(require_admin),
+    settings: Settings = Depends(get_settings_dep),
+) -> dict:
+    """Every server setting's type, default, bounds, section, help and
+    dependencies, grouped by section in display order — enough to render
+    the Settings forms without hard-coding them."""
+    return settings_registry.schema(server_settings.env_values(settings))
+
+
 def _masked(values: dict[str, str]) -> dict[str, str]:
-    return {**values, "llm_api_key": llm.mask_secret(values.get("llm_api_key", ""))}
+    return {
+        **values,
+        **{
+            key: settings_registry.mask_secret(values.get(key, ""))
+            for key in settings_registry.SECRET_KEYS
+        },
+    }
 
 
 @router.get("/server-info", response_model=ServerInfo)
@@ -107,20 +146,8 @@ def setup_status(
             else "Turn on Crossref enrichment below to complete metadata automatically.",
         )
     )
-    discovery_on = s["discovery_enabled"] != "0"
-    items.append(
-        SetupItem(
-            key="discovery",
-            title="Discovery inbox",
-            ready=discovery_on,
-            summary=(
-                "On — projects watch arXiv and OpenAlex for their keywords."
-                if discovery_on
-                else "Off — project inboxes won't surface new papers."
-            ),
-            action=None if discovery_on else "Turn on project discovery below.",
-        )
-    )
+    items.append(_discovery_item(s))
+    items.append(_search_item(s))
     items.append(
         SetupItem(
             key="contact_email",
@@ -136,7 +163,9 @@ def setup_status(
             else "Add a contact email below so lookups run in the faster pool.",
         )
     )
-    engine = detect_engine()
+    preferred = s["latex_engine"]
+    engine = detect_engine(preferred)
+    note = preference_note(preferred, engine)
     items.append(
         SetupItem(
             key="latex",
@@ -144,6 +173,7 @@ def setup_status(
             ready=engine is not None,
             summary=(
                 f"Ready — compiling with {engine}, {_confinement(engine)}."
+                + (f" {note}" if note else "")
                 if engine
                 else "No LaTeX engine found — manuscripts won't compile."
             ),
@@ -154,7 +184,7 @@ def setup_status(
             link_text=None if engine else "Get tectonic ↗",
         )
     )
-    ocr_ready, ocr_reason = ocr.ocr_available()
+    ocr_ready, ocr_reason = ocr.readiness(db)
     items.append(
         SetupItem(
             key="ocr",
@@ -225,6 +255,7 @@ def setup_status(
         )
     )
     items.append(_drafting_item(s))
+    items.append(_sharing_item(db, s))
     key_count = db.scalar(select(func.count(ApiKey.id))) or 0
     items.append(
         SetupItem(
@@ -242,6 +273,77 @@ def setup_status(
         )
     )
     return SetupStatus(items=items)
+
+
+def _discovery_item(s: dict[str, str]) -> SetupItem:
+    on = server_settings.conf_value(s, "discovery_enabled")
+    sources = _sources(s)
+    ready = on and bool(sources)
+    if not on:
+        summary = "Off — project inboxes won't surface new papers."
+        action = "Turn on project discovery below."
+    elif not sources:
+        summary = "On, but arXiv and OpenAlex are both switched off as sources."
+        action = "Turn on arXiv or OpenAlex as a source below."
+    else:
+        summary = f"On — projects watch {sources} for their keywords."
+        action = None
+    return SetupItem(
+        key="discovery", title="Discovery inbox", ready=ready, summary=summary, action=action
+    )
+
+
+def _search_item(s: dict[str, str]) -> SetupItem:
+    """Same switches GET /api/search enforces."""
+    on = server_settings.conf_value(s, "external_search_enabled")
+    sources = _sources(s)
+    ready = on and bool(sources)
+    if not on:
+        summary = "Off — Find papers only searches your own shelf."
+        action = "Turn on Find papers below to search arXiv and OpenAlex."
+    elif not sources:
+        summary = "On, but arXiv and OpenAlex are both switched off as sources."
+        action = "Turn on arXiv or OpenAlex as a source below."
+    else:
+        summary = f"On — Find papers searches {sources}."
+        action = None
+    return SetupItem(
+        key="search", title="Find papers", ready=ready, summary=summary, action=action
+    )
+
+
+def _sources(s: dict[str, str]) -> str:
+    names = [
+        name
+        for key, name in (
+            ("discovery_arxiv_enabled", "arXiv"),
+            ("discovery_openalex_enabled", "OpenAlex"),
+        )
+        if server_settings.conf_value(s, key)
+    ]
+    return " and ".join(names)
+
+
+def _sharing_item(db: Session, s: dict[str, str]) -> SetupItem:
+    on = server_settings.conf_value(s, "shares_enabled")
+    live = db.scalar(select(func.count(Share.id))) or 0
+    if not on:
+        return SetupItem(
+            key="sharing", title="Public share links", ready=False,
+            summary=(
+                f"Off — new links are refused and {live} existing "
+                f"link{'s' if live != 1 else ''} stop answering until it is back on."
+            ),
+            action="Optional: turn public share links on under Sharing below.",
+        )
+    downloads = server_settings.conf_value(s, "shares_allow_downloads")
+    return SetupItem(
+        key="sharing", title="Public share links", ready=True,
+        summary=(
+            f"On — {live} link{'s' if live != 1 else ''} published"
+            + ("; owners may offer PDF downloads." if downloads else "; PDF downloads are off.")
+        ),
+    )
 
 
 def _drafting_item(s: dict[str, str]) -> SetupItem:
@@ -263,12 +365,169 @@ def _drafting_item(s: dict[str, str]) -> SetupItem:
         summary = (
             f"Ready — drafting with {model} at {host}, which is not on this "
             "server or its network: each draft sends the selected papers' "
-            "metadata and abstracts and the writer's own notes and highlights "
-            "to that service."
+            f"metadata and abstracts{_reading_shared(s)} to that service."
         )
     else:
         summary = f"Ready — drafting with {model} on {host}; nothing leaves your network."
     return SetupItem(key="drafting", title=title, ready=True, summary=summary)
+
+
+def _reading_shared(s: dict[str, str]) -> str:
+    """What of the writer's own reading a draft's prompt carries."""
+    parts = [
+        label
+        for key, label in (
+            ("drafting_include_notes", "notes"),
+            ("drafting_include_highlights", "highlights"),
+        )
+        if server_settings.conf_value(s, key)
+    ]
+    return f" and the writer's own {' and '.join(parts)}" if parts else ""
+
+
+@router.get("/admin/external-services", response_model=list[ExternalServiceOut])
+def external_services(
+    db: Session = Depends(get_db),
+    _admin: User = Depends(require_admin),
+    settings: Settings = Depends(get_settings_dep),
+):
+    """Every outbound integration: where it goes, what it is for, what it
+    sends, the settings that control it, and whether it would make calls
+    right now. Built from the settings registry."""
+    s = server_settings.all_settings(db)
+    eff = server_settings.effective_settings(db, settings)
+    typed = {key: server_settings.conf_value(s, key) for key in s}
+    typed["crossref_enabled"] = eff.crossref_enabled
+    typed["_latex_engine"] = detect_engine(s["latex_engine"])
+    out = []
+    for service in settings_registry.SERVICES:
+        configured = all(typed.get(k) for k in service.requires) and all(
+            typed.get(k) == v for k, v in service.match.items()
+        )
+        enabled = configured and all(typed.get(k) for k in service.switches)
+        hosts = list(service.hosts)
+        remote = None
+        if service.host_from:
+            host = settings_registry.url_host(s[service.host_from])
+            if service.id == "writing_model":
+                host = llm.endpoint_host(s)
+            if host:
+                hosts = [host]
+            remote = bool(host) and not settings_registry.is_private_host(host)
+        out.append(
+            ExternalServiceOut(
+                id=service.id,
+                name=service.name,
+                hosts=hosts,
+                used_for=service.used_for,
+                sends=service.sends,
+                settings=list(service.settings),
+                enabled=enabled,
+                configured=configured,
+                remote=remote,
+            )
+        )
+    return out
+
+
+def _admin_share(db: Session, share: Share, sharing_on: bool) -> AdminShareOut:
+    name = shares.target_name(db, share)
+    creator = db.get(User, share.created_by)
+    if name is None:
+        state = "orphaned"
+    elif shares.is_expired(share):
+        state = "expired"
+    elif not sharing_on:
+        state = "disabled"
+    else:
+        state = "active"
+    return AdminShareOut(
+        id=share.id,
+        scope=share.scope,
+        target_id=share.target_id,
+        target_name=name,
+        label=share.label,
+        created_by=AdminShareCreator(id=creator.id, name=creator.name, email=creator.email)
+        if creator
+        else None,
+        created_at=share.created_at,
+        expires_at=share.expires_at,
+        allow_downloads=share.allow_downloads,
+        view_count=share.view_count,
+        last_viewed_at=share.last_viewed_at,
+        status=state,
+    )
+
+
+@router.get("/admin/shares", response_model=list[AdminShareOut])
+def admin_list_shares(db: Session = Depends(get_db), _admin: User = Depends(require_admin)):
+    """Every public share link on the server, newest first. Tokens are
+    stored hashed, so a link itself can't be shown again — only revoked."""
+    sharing_on = shares.sharing_enabled(db)
+    rows = db.scalars(select(Share).order_by(Share.created_at.desc(), Share.id.desc())).all()
+    return [_admin_share(db, share, sharing_on) for share in rows]
+
+
+@router.delete("/admin/shares/{share_id}", status_code=204)
+def admin_revoke_share(
+    share_id: int, db: Session = Depends(get_db), _admin: User = Depends(require_admin)
+):
+    """Revoke any link on the server; it stops resolving at once."""
+    share = db.get(Share, share_id)
+    if share is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Share not found")
+    db.delete(share)
+    db.commit()
+
+
+def _automation_run(
+    db: Session, row, last_run: datetime | None, enabled: bool, zotero_dir: str | None = None
+) -> AutomationRun:
+    library = db.get(Library, row.library_id)
+    creator = db.get(User, row.created_by)
+    report = None
+    if row.last_report:
+        try:
+            report = json.loads(row.last_report)
+        except ValueError:
+            report = {"error": row.last_report}
+    if last_run is not None and last_run.tzinfo is None:
+        last_run = last_run.replace(tzinfo=timezone.utc)
+    if not enabled:
+        next_run = None
+    elif last_run is None:
+        next_run = datetime.now(timezone.utc)
+    else:
+        next_run = last_run + timedelta(minutes=row.interval_minutes)
+    error = report.get("error") if isinstance(report, dict) else None
+    return AutomationRun(
+        library_id=row.library_id,
+        library_name=library.name if library else "(deleted library)",
+        enabled=enabled,
+        interval_minutes=row.interval_minutes,
+        created_by=creator.name if creator else None,
+        last_run_at=last_run,
+        next_run_at=next_run,
+        last_report=report if isinstance(report, dict) else None,
+        last_error=str(error) if error else None,
+        zotero_dir=zotero_dir,
+    )
+
+
+@router.get("/admin/automation", response_model=AutomationOut)
+def admin_automation(db: Session = Depends(get_db), _admin: User = Depends(require_admin)):
+    """What runs on its own: every watched folder and Zotero sync across
+    all libraries, with its interval, last run and last outcome."""
+    watches = db.scalars(select(LibraryWatch).order_by(LibraryWatch.library_id)).all()
+    syncs = db.scalars(select(LibrarySync).order_by(LibrarySync.library_id)).all()
+    return AutomationOut(
+        watch_poll_seconds=server_settings.get_int(db, "watch_poll_seconds"),
+        sync_poll_seconds=server_settings.get_int(db, "sync_poll_seconds"),
+        watches=[_automation_run(db, w, w.last_scanned_at, w.enabled) for w in watches],
+        syncs=[
+            _automation_run(db, sy, sy.last_synced_at, True, sy.zotero_dir) for sy in syncs
+        ],
+    )
 
 
 @router.get("/jobs", response_model=list[JobOut])
