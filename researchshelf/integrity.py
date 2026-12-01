@@ -52,7 +52,14 @@ def check_retraction(doi: str, timeout: float = 15) -> dict | None:
     if work is None:
         return None
     updates = work.get("update-to") or []
-    notice = next((u for u in updates if (u.get("type") or "").lower() == "retraction"), None)
+    notice = next(
+        (
+            u
+            for u in updates
+            if isinstance(u, dict) and (u.get("type") or "").lower() == "retraction"
+        ),
+        None,
+    )
     if notice is None:
         return {"retracted": False, "source_url": None}
     notice_doi = notice.get("DOI")
@@ -100,7 +107,7 @@ def find_published_version(title: str, timeout: float = 15) -> dict | None:
     doi = candidate.get("DOI")
     if not titles or not doi:
         return None
-    ours, theirs = _words(title), _words(titles[0])
+    ours, theirs = _words(title), _words(titles[0] or "")
     if not ours or not theirs:
         return None
     overlap = len(ours & theirs) / len(ours | theirs)

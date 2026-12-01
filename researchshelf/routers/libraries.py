@@ -827,17 +827,26 @@ def library_graph(
     return build_graph(db, papers, user.id)
 
 
-@router.post("/{library_id}/citations/refresh", response_model=CitationRefreshReport)
+@router.post("/{library_id}/citations/refresh", response_model=JobOut, status_code=202)
 def refresh_citations(
     library_id: int,
+    request: Request,
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
     """Fetch reference lists for papers with none stored yet — Semantic
-    Scholar by DOI/arXiv id, then GROBID parsing the PDFs when configured."""
+    Scholar by DOI/arXiv id, then GROBID parsing the PDFs when configured.
+    Background job; poll GET /api/jobs/{id} for a CitationRefreshReport."""
     library = get_library_with_role(db, user, library_id, Role.editor)
-    papers = db.scalars(select(Paper).where(Paper.library_id == library.id)).all()
-    return refresh_papers(db, papers, grobid_url=get_setting(db, "grobid_url"))
+    grobid_url = get_setting(db, "grobid_url")
+    library_id = library.id
+
+    def work(job_db: Session) -> dict:
+        papers = job_db.scalars(select(Paper).where(Paper.library_id == library_id)).all()
+        report = refresh_papers(job_db, papers, grobid_url=grobid_url)
+        return CitationRefreshReport(**report).model_dump()
+
+    return request.app.state.jobs.start("citations-refresh", library_id, work)
 
 
 def _require_integrity_enabled(db: Session) -> None:

@@ -120,8 +120,10 @@ async function load() {
   if (watchInfo.value) watchInterval.value = watchInfo.value.interval_minutes
   if (viewMode.value === 'graph' && !graph.value) await loadGraph()
   // Resume tracking a scan/import that kept running while we were away.
-  const running = jobs.find((j) => j.status === 'running')
+  const running = jobs.find((j) => j.status === 'running' && j.kind !== 'citations-refresh')
   if (running) trackJob(running)
+  const citationsJob = jobs.find((j) => j.status === 'running' && j.kind === 'citations-refresh')
+  if (citationsJob) fetchCitations(citationsJob)
 }
 
 function trackJob(job) {
@@ -288,11 +290,12 @@ async function loadGraph() {
   graph.value = await api(`/api/libraries/${props.id}/graph`)
 }
 
-async function fetchCitations() {
+async function fetchCitations(running = null) {
   citationsBusy.value = true
-  citationsNote.value = ''
+  citationsNote.value = 'Fetching references in the background — this can take a few minutes.'
   try {
-    const report = await api(`/api/libraries/${props.id}/citations/refresh`, { method: 'POST' })
+    const job = running || await api(`/api/libraries/${props.id}/citations/refresh`, { method: 'POST' })
+    const report = await pollJob(job)
     await loadGraph()
     citationsNote.value = `Fetched references for ${report.papers_updated} papers` +
       (report.failed ? ` (${report.failed} lookups failed)` : '')
@@ -761,7 +764,7 @@ function timeAgo(iso) {
 
         <template v-else-if="graph">
           <div class="graph-toolbar">
-            <button v-if="canEdit" class="btn" :disabled="citationsBusy" @click="fetchCitations">
+            <button v-if="canEdit" class="btn" :disabled="citationsBusy" @click="fetchCitations()">
               {{ citationsBusy ? 'Fetching…' : '⇣ Fetch citations' }}
             </button>
             <span v-if="citationsNote" class="muted small">{{ citationsNote }}</span>

@@ -3,6 +3,7 @@ from pathlib import Path
 from conftest import auth
 from fastapi.testclient import TestClient
 from test_api import create_library
+from test_citations import refresh_citations
 from test_uploads import pdf_bytes
 
 from researchshelf import citations, grobid
@@ -75,9 +76,9 @@ def test_refresh_falls_back_to_grobid(
         lambda pdf, url, timeout=120: grobid.parse_tei_references(TEI),
     )
 
-    report = client.post(
-        f"/api/libraries/{library_id}/citations/refresh", headers=auth(admin_token)
-    ).json()
+    report = refresh_citations(
+        client, admin_token, f"/api/libraries/{library_id}/citations/refresh"
+    )
     # Both papers went through GROBID (neither had an id for S2).
     assert report["papers_updated"] == 2
     assert report["failed"] == 0
@@ -103,7 +104,7 @@ def test_refresh_without_grobid_skips_unidentified_papers(
         headers=auth(admin_token),
     )
     monkeypatch.setattr(citations, "fetch_references_s2", lambda *a, **kw: None)
-    report = client.post(
-        f"/api/libraries/{library_id}/citations/refresh", headers=auth(admin_token)
-    ).json()
+    report = refresh_citations(
+        client, admin_token, f"/api/libraries/{library_id}/citations/refresh"
+    )
     assert report == {"papers_updated": 0, "references_added": 0, "failed": 0}

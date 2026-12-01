@@ -88,16 +88,19 @@ HTTP clients of that same API and run on other machines.
    is deleted.
 3. **External calls fail soft** (log + return None/[]), and **tests never
    touch the network**: `tests/conftest.py` has an autouse fixture
-   stubbing arXiv/OpenAlex/S2 fetchers. New external fetchers must be
-   added to that fixture — CI runners have open egress and real results
-   once broke the suite (see git history of `tests/conftest.py`).
+   stubbing every network entry point (`NETWORK_ENTRY_POINTS`) and
+   making httpx's real transports refuse and record requests, failing any
+   test that tries one. New external fetchers must be added to that list
+   — CI runners have open egress and real results once broke the suite
+   (see git history of `tests/conftest.py`). A test that drives a real
+   fetcher against a fake `httpx.get` restores it with `use_real_fetcher`.
 4. **Auth shape.** Bearer tokens (expiring) and API keys (long-lived)
    both resolve through `deps.resolve_token`. Library access always goes
    through `get_library_with_role`; non-members get **404, not 403**.
    Query-parameter tokens are allowed *only* for media the browser can't
    send headers for (audio streaming) — don't add them elsewhere.
 5. **Long work is a job.** Anything slower than ~a second (scan, import,
-   TTS, LaTeX compile) returns `202 JobOut` and runs via
+   TTS, LaTeX compile, citation refresh) returns `202 JobOut` and runs via
    `request.app.state.jobs.start(kind, library_id, work, user_id=None)`.
    The `work(db)` callback gets its own session and must re-fetch its
    objects. *Expected* failures (LaTeX errors) belong in the report, not

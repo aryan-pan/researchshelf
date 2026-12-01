@@ -2,26 +2,97 @@ import io
 import textwrap
 from pathlib import Path
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 from pypdf import PdfReader, PdfWriter
 
-from researchshelf import citations, discovery, integrity
+from researchshelf import (
+    citations,
+    discovery,
+    grobid,
+    integrity,
+    metadata,
+    publishers,
+    resolver,
+    tts,
+)
 from researchshelf.config import Settings
 from researchshelf.main import create_app
 
 
+class NetworkBlocked(RuntimeError):
+    pass
+
+
+def _blocked(*args, **kwargs):
+    raise NetworkBlocked("tests must not reach the network; stub the fetcher instead")
+
+
+def _none(*args, **kwargs):
+    return None
+
+
+def _empty(*args, **kwargs):
+    return []
+
+
+# Every function in product code that performs an HTTP request, with the
+# stub that stands in for it: each stub returns the fetcher's own
+# "lookup failed" value.
+NETWORK_ENTRY_POINTS = [
+    (discovery, "fetch_arxiv", _empty),
+    (discovery, "fetch_openalex", _empty),
+    (discovery, "fetch_feed", lambda *a, **kw: ("", [])),
+    (citations, "fetch_references_s2", _none),
+    (grobid, "extract_references", _none),
+    (metadata, "crossref_work", _none),
+    (integrity, "crossref_work", _none),
+    (integrity, "crossref_title_search", _none),
+    (integrity, "openalex_work", _none),
+    (resolver, "crossref_work", _none),
+    (resolver, "_arxiv_metadata", _none),
+    (resolver, "_unpaywall_pdf_url", _none),
+    (resolver, "_download_pdf", _none),
+    (publishers, "_elsevier", _none),
+    (publishers, "_springer", _none),
+    (publishers, "_ieee", _none),
+    (tts, "_openai_chunk", _blocked),
+    (tts, "_elevenlabs_chunk", _blocked),
+]
+_REAL = {(module, name): getattr(module, name) for module, name, _ in NETWORK_ENTRY_POINTS}
+
+
+def use_real_fetcher(monkeypatch, module, name: str) -> None:
+    """Restore a real fetcher for a test that drives it against a fake
+    HTTP layer (a monkeypatched `httpx.get`)."""
+    monkeypatch.setattr(module, name, _REAL[(module, name)])
+
+
 @pytest.fixture(autouse=True)
 def no_external_lookups(monkeypatch):
-    """Tests must never reach arXiv/OpenAlex/Semantic Scholar/Crossref — CI
-    runners have open egress and real results would leak into refresh
-    counts. Individual tests monkeypatch these again with canned data."""
-    monkeypatch.setattr(discovery, "fetch_arxiv", lambda *a, **kw: [])
-    monkeypatch.setattr(discovery, "fetch_openalex", lambda *a, **kw: [])
-    monkeypatch.setattr(citations, "fetch_references_s2", lambda *a, **kw: None)
-    monkeypatch.setattr(integrity, "crossref_work", lambda *a, **kw: None)
-    monkeypatch.setattr(integrity, "crossref_title_search", lambda *a, **kw: None)
-    monkeypatch.setattr(integrity, "openalex_work", lambda *a, **kw: None)
+    """Tests must never reach external services — CI runners have open
+    egress and real results would leak into counts. Every network entry
+    point is stubbed, and httpx's real network transports refuse and
+    record any request, so a fetcher added later without a stub here fails
+    the test instead of quietly going online. Individual tests monkeypatch these again with
+    canned data."""
+    attempts: list[str] = []
+
+    def block_request(transport, request):
+        attempts.append(str(request.url))
+        _blocked()
+
+    async def block_async_request(transport, request):
+        block_request(transport, request)
+
+    monkeypatch.setattr(httpx.HTTPTransport, "handle_request", block_request)
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", block_async_request)
+    for module, name, stub in NETWORK_ENTRY_POINTS:
+        monkeypatch.setattr(module, name, stub)
+    yield
+    # Product code fails soft and would swallow the error, so check here.
+    assert not attempts, f"test attempted network requests: {attempts}"
 
 
 def make_text_pdf(path: Path, title: str, body: str) -> None:
