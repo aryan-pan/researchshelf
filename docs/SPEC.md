@@ -347,6 +347,22 @@ UI renders the graph with a dependency-free SVG force layout: nodes colored
 by the viewer's reading status, sized by in-set citation count, arrows
 pointing at the cited paper.
 
+**Reading order** (`GET /api/projects/{id}/reading-order`, the "Where to
+start" panel on a project's Papers tab) uses the same project graph to rank
+the caller's unread papers. A paper cited inside the project comes after
+nothing it builds on: citation loops are collapsed into strongly connected
+components and read together, and the condensed graph is ordered
+prerequisites-first. Among papers whose prerequisites are covered, the most
+urgent goes next, urgency being the highest in-project citation count among
+the paper and every queued paper that builds on it, so the groundwork for a
+heavily cited paper is pulled up with it. Every entry carries a one-line
+reason ("Cited by 6 of this project's papers", "Groundwork for …"). Papers
+in progress are offered as "continue" and papers already read are set
+aside. With no reference lists stored the queue is oldest first, and the
+response says that fetching citations would improve it. It reads stored
+rows only and stays synchronous (about 170 ms for 300 papers with 11k
+reference rows).
+
 ## Research integrity signals
 
 Three related checks, all on-demand (never on page load) from a library's
@@ -595,6 +611,7 @@ GET  /api/projects/{id}/papers               papers from libraries the caller ca
 PUT/DELETE /api/projects/{id}/papers/{pid}
 GET  /api/projects/{id}/brief                Markdown project context for agents
 GET  /api/projects/{id}/graph                citation graph among project papers
+GET  /api/projects/{id}/reading-order        papers ranked for the caller to read, each with a reason
 POST /api/projects/{id}/citations/refresh    editor: fetch references from S2 (job)
 GET  /api/projects/{id}/suggestions?status_filter=
 POST /api/projects/{id}/suggestions          agents: propose papers (idempotent)
@@ -692,6 +709,10 @@ many cite them and added by identifier in one click).
 - Cite from your own reading: search your highlights and notes from the
   manuscript editor and insert the passage with its citation
   (`GET /api/evidence`).
+- Reading order for a project: "Where to start" ranks the caller's unread
+  papers prerequisites-first and most-cited-first from in-project citation
+  links, each with its reason, with in-progress and already-read papers set
+  apart (`GET /api/projects/{id}/reading-order`, MCP `get_reading_order`).
 
 **Next — reading depth**
 Citation refresh as a background job for large libraries.

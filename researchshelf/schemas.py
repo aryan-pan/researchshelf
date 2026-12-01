@@ -797,3 +797,41 @@ class EvidenceHit(BaseModel):
     citekey: str
     page: int | None = None
     passage: str
+
+
+class ReadingOrderItem(BaseModel):
+    """One project paper in a reading order, with why it sits where it does.
+    Papers from libraries the caller can't read are listed without
+    ``library_id`` or file details, as in the project paper list."""
+
+    id: int
+    title: str
+    authors: list[str] = []
+    year: int | None = None
+    venue: str | None = None
+    openable: bool = True
+    library_id: int | None = None
+    has_file: bool = False
+    reading_status: str
+    reading_page: int = 0
+    cited_by: int
+    builds_on: list[int] = []
+    has_references: bool
+    retracted: bool = False
+    reason: str
+
+
+class ReadingOrderOut(BaseModel):
+    """Where to start in a project. ``basis`` is "citations" when the queue
+    follows in-project citation links and "year" when none are stored yet;
+    ``suggest_fetch`` means fetching citations would improve the order."""
+
+    basis: str
+    paper_count: int
+    papers_with_references: int
+    link_count: int
+    suggest_fetch: bool
+    note: str | None = None
+    continue_reading: list[ReadingOrderItem]
+    queue: list[ReadingOrderItem]
+    read: list[ReadingOrderItem]

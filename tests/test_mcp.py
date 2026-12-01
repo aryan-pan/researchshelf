@@ -162,6 +162,23 @@ async def test_fileless_creation_and_friendly_resolver_errors(mcp_setup):
     assert "DOI" in str(excinfo.value)
 
 
+@pytest.mark.anyio
+async def test_reading_order_tool(mcp_setup):
+    mcp, server, headers, library_id = mcp_setup
+    paper = server.get(f"/api/libraries/{library_id}/papers", headers=headers).json()[0]
+    project = server.post("/api/projects", json={"name": "Order"}, headers=headers).json()
+    server.put(f"/api/projects/{project['id']}/papers/{paper['id']}", headers=headers)
+
+    result = unwrap(await mcp.call_tool("get_reading_order", {"project_id": project["id"]}))
+    assert [item["title"] for item in result["queue"]] == ["Reformer"]
+    assert result["basis"] == "year"
+    assert result["suggest_fetch"] is True
+
+    with pytest.raises(Exception) as excinfo:
+        await mcp.call_tool("get_reading_order", {"project_id": 9999})
+    assert "404" in str(excinfo.value)
+
+
 @pytest.fixture
 def anyio_backend():
     return "asyncio"
