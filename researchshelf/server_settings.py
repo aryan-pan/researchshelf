@@ -24,6 +24,11 @@ DEFAULTS = {
     "tts_voice": "",  # provider-specific voice id; empty → provider default
     "openai_api_key": "",
     "elevenlabs_api_key": "",
+    "llm_provider": "",  # ""=off, "ollama" (local), "openai_compatible"
+    "llm_base_url": "",  # empty → http://localhost:11434 for ollama
+    "llm_model": "",  # e.g. llama3.1:8b
+    "llm_api_key": "",  # optional, openai_compatible only; masked when read back
+    "llm_max_tokens": "1200",  # cap on the length of one draft
 }
 
 

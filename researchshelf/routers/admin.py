@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from .. import __version__, server_settings, tts
+from .. import __version__, llm, server_settings, tts
 from ..config import Settings
 from ..deps import (
     get_current_user,
@@ -36,7 +36,7 @@ router = APIRouter(prefix="/api", tags=["admin"])
 def get_server_settings(
     db: Session = Depends(get_db), _admin: User = Depends(require_admin)
 ):
-    return server_settings.all_settings(db)
+    return _masked(server_settings.all_settings(db))
 
 
 @router.put("/server-settings", response_model=ServerSettingsModel)
@@ -45,7 +45,16 @@ def put_server_settings(
     db: Session = Depends(get_db),
     _admin: User = Depends(require_admin),
 ):
-    return server_settings.update_settings(db, req.model_dump(exclude_unset=True))
+    updates = req.model_dump(exclude_unset=True)
+    # The browser only ever sees the masked writing-assistant key; sending
+    # the mask back means "unchanged".
+    if llm.is_masked(updates.get("llm_api_key", "")):
+        del updates["llm_api_key"]
+    return _masked(server_settings.update_settings(db, updates))
+
+
+def _masked(values: dict[str, str]) -> dict[str, str]:
+    return {**values, "llm_api_key": llm.mask_secret(values.get("llm_api_key", ""))}
 
 
 @router.get("/server-info", response_model=ServerInfo)
@@ -197,6 +206,7 @@ def setup_status(
             else "Optional: add free Elsevier/Springer/IEEE keys below for richer metadata.",
         )
     )
+    items.append(_drafting_item(s))
     key_count = db.scalar(select(func.count(ApiKey.id))) or 0
     items.append(
         SetupItem(
@@ -214,6 +224,33 @@ def setup_status(
         )
     )
     return SetupStatus(items=items)
+
+
+def _drafting_item(s: dict[str, str]) -> SetupItem:
+    """Same readiness check the drafting endpoint enforces, plus a plain
+    statement of what leaves the server when the endpoint is not local."""
+    ready, reason = llm.readiness(s)
+    title = "Writing assistant (related-work drafts)"
+    if not s["llm_provider"]:
+        return SetupItem(
+            key="drafting", title=title, ready=False,
+            summary="Off — the manuscript editor's drafting assistant is unavailable.",
+            action="Optional: run a local model with Ollama and select it below.",
+            link="https://ollama.com", link_text="Get Ollama ↗",
+        )
+    if not ready:
+        return SetupItem(key="drafting", title=title, ready=False, summary=reason, action=reason)
+    model, host = s["llm_model"].strip(), llm.endpoint_host(s)
+    if llm.is_remote(s):
+        summary = (
+            f"Ready — drafting with {model} at {host}, which is not on this "
+            "server or its network: each draft sends the selected papers' "
+            "metadata and abstracts and the writer's own notes and highlights "
+            "to that service."
+        )
+    else:
+        summary = f"Ready — drafting with {model} on {host}; nothing leaves your network."
+    return SetupItem(key="drafting", title=title, ready=True, summary=summary)
 
 
 @router.get("/jobs", response_model=list[JobOut])

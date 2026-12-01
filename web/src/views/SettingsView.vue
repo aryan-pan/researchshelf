@@ -46,6 +46,38 @@ const mcpCommand = computed(
 )
 const TTS_DEFAULT_VOICES = { kokoro: 'af_heart', openai: 'alloy', elevenlabs: 'Rachel' }
 
+const LOCAL_SUFFIXES = ['.localhost', '.local', '.lan', '.internal', '.home.arpa']
+
+/** Mirrors the server's llm.is_remote: the host drafting context would
+ * leave the lab for, or '' when the endpoint is local or private. */
+function remoteHost(url) {
+  let host
+  try {
+    host = new URL(url).hostname.toLowerCase().replace(/^\[|\]$/g, '')
+  } catch {
+    return ''
+  }
+  if (!host || host === 'localhost' || LOCAL_SUFFIXES.some((s) => host.endsWith(s))) return ''
+  if (host.includes(':')) {
+    return host === '::1' || /^f[cd]/.test(host) || host.startsWith('fe80') ? '' : host
+  }
+  const ip = host.match(/^(\d+)\.(\d+)\.\d+\.\d+$/)
+  if (ip) {
+    const [a, b] = [Number(ip[1]), Number(ip[2])]
+    const local = a === 127 || a === 10 || (a === 172 && b >= 16 && b <= 31) ||
+      (a === 192 && b === 168) || (a === 169 && b === 254)
+    return local ? '' : host
+  }
+  return host.includes('.') ? host : ''
+}
+
+const llmRemoteHost = computed(() => {
+  const s = serverSettings.value
+  if (!s?.llm_provider) return ''
+  const url = (s.llm_base_url || '').trim() || (s.llm_provider === 'ollama' ? 'http://localhost:11434' : '')
+  return remoteHost(url)
+})
+
 onMounted(async () => {
   const [health, keyList] = await Promise.allSettled([api('/api/health'), api('/api/keys')])
   if (health.status === 'fulfilled') version.value = health.value.version
@@ -400,6 +432,59 @@ async function resetPassword(user) {
             <a class="small key-link" href="https://elevenlabs.io/app/settings/api-keys" target="_blank" rel="noopener">Get a key ↗</a>
           </div>
         </div>
+        <div>
+          <label for="srv-llm">Writing assistant — related-work drafts</label>
+          <select id="srv-llm" v-model="serverSettings.llm_provider">
+            <option value="">Off</option>
+            <option value="ollama">Ollama — a model running on this server (recommended)</option>
+            <option value="openai_compatible">OpenAI-compatible endpoint — llama.cpp, vLLM, LM Studio, or a hosted API</option>
+          </select>
+          <p class="muted small hint">
+            Lets writers draft a related-work passage in the manuscript editor,
+            grounded in papers they pick: the model sees those papers'
+            metadata and abstracts plus the writer's own notes and highlights,
+            and any citation it makes to a paper outside that set is removed.
+            Recommended: run
+            <a href="https://ollama.com" target="_blank" rel="noopener">Ollama</a>
+            on this server (<span class="mono">ollama pull llama3.1:8b</span>)
+            so unpublished work never leaves your hardware.
+          </p>
+        </div>
+        <div v-if="serverSettings.llm_provider" class="key-grid">
+          <div class="key-row">
+            <input
+              v-model="serverSettings.llm_base_url" class="mono"
+              :placeholder="serverSettings.llm_provider === 'ollama' ? 'Base URL (default: http://localhost:11434)' : 'Base URL, e.g. http://localhost:8080/v1'"
+              aria-label="Writing assistant base URL"
+            />
+          </div>
+          <div class="key-row">
+            <input
+              v-model="serverSettings.llm_model" class="mono"
+              placeholder="Model, e.g. llama3.1:8b" aria-label="Writing assistant model"
+            />
+            <input
+              v-model="serverSettings.llm_max_tokens" class="mono llm-tokens" inputmode="numeric"
+              placeholder="1200" aria-label="Longest draft, in tokens" title="Longest draft, in tokens"
+            />
+          </div>
+          <div v-if="serverSettings.llm_provider === 'openai_compatible'" class="key-row">
+            <input
+              v-model="serverSettings.llm_api_key" class="mono"
+              placeholder="API key (optional for local servers)" aria-label="Writing assistant API key"
+            />
+          </div>
+          <p v-if="llmRemoteHost" class="small llm-disclosure" role="note">
+            <strong>{{ llmRemoteHost }}</strong> is not on this server or its
+            network. Every draft sends the selected papers' titles, authors,
+            abstracts, and the writer's own notes and highlights to that
+            service. Writers are told this before they draft.
+          </p>
+          <p v-else class="muted small">
+            This endpoint is on this server or its private network — drafting
+            context stays on hardware you control.
+          </p>
+        </div>
         <p v-if="serverError" class="error-text small">{{ serverError }}</p>
         <button class="btn btn-primary server-save">
           {{ serverSaved ? 'Saved ✓' : 'Save server settings' }}
@@ -644,6 +729,13 @@ async function resetPassword(user) {
 .toggle-row input { width: auto; margin-top: 2px; }
 .server-save { align-self: flex-start; }
 .hint { margin-top: 4px; }
+.llm-tokens { width: 92px; flex: none; }
+.llm-disclosure {
+  padding: 9px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--reading-soft);
+  color: var(--reading);
+}
 
 .server-info { border-top: 1px solid var(--border); padding-top: 14px; }
 .info-grid {

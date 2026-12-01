@@ -49,6 +49,8 @@ HTTP clients of that same API and run on other machines.
 | `tts.py` | Narration: text cleanup, sentence chunking, providers (kokoro/openai/elevenlabs), transcript sidecar |
 | `latex.py` | Manuscript compile: engine detection (tectonic+bwrap/latexmk/pdflatex), generated `references.bib`, confined scratch-dir compile (TeX Live paranoid env, tectonic in a bwrap sandbox) |
 | `manuscript_audit.py` | Pre-submission audit: LaTeX cite-key parsing, unresolved keys, cited retractions/supersessions, uncited project papers |
+| `llm.py` | Writing-assistant client: providers (ollama / openai_compatible), `readiness`, `is_remote` (disclosure), key masking; `_post_json` is the one network call |
+| `drafting.py` | Grounded related-work drafts: paper selection via `papers_with_citekeys`, the caller's own notes/highlights as context, post-generation citation grounding |
 | `richtext.py` | Rich-text (Markdown) manuscripts: mode table helpers, Markdown parse, Markdown→LaTeX, .docx render (optional `python-docx`) |
 | `zotero.py` | Zotero data-dir import (sqlite snapshot, storage/, notes, collections, tags) |
 | `connector.py` | Zotero browser-connector relay CLI (port 23119 protocol → REST API) |

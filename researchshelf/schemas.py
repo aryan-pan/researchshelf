@@ -406,6 +406,11 @@ class ServerSettingsModel(BaseModel):
     tts_voice: str = ""
     openai_api_key: str = ""
     elevenlabs_api_key: str = ""
+    llm_provider: str = ""
+    llm_base_url: str = ""
+    llm_model: str = ""
+    llm_api_key: str = ""
+    llm_max_tokens: str = "1200"
 
 
 class ResolveRequest(BaseModel):
@@ -929,3 +934,35 @@ class CitationTarget(BaseModel):
     library_id: int | None = None
     library_name: str | None = None
     has_file: bool = False
+
+
+class RelatedWorkRequest(BaseModel):
+    """Papers to ground the draft in (default: those the manuscript cites)
+    and an optional steer from the writer."""
+
+    paper_ids: list[int] | None = None
+    instruction: str = Field(default="", max_length=500)
+
+
+class DraftCandidate(BaseModel):
+    paper_id: int
+    citekey: str
+    title: str
+    authors: list[str] = []
+    year: int | None = None
+    cited: bool
+    has_abstract: bool
+
+
+class DraftingStatus(BaseModel):
+    """Whether drafting is available to this writer, where the context goes,
+    and which papers the draft can be grounded in."""
+
+    ready: bool
+    reason: str = ""
+    provider: str = ""
+    model: str = ""
+    endpoint_host: str = ""
+    remote: bool = False
+    mode: str
+    papers: list[DraftCandidate] = []

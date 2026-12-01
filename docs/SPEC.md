@@ -275,6 +275,34 @@ exports, logs, and project files are derived data under the data directory
 (`manuscripts/ms-{id}.pdf|.docx|.log`, `manuscripts/ms-{id}/`); table
 `manuscripts` holds the source. Roadmap: collaborative editing.
 
+### Related-work drafting
+
+An optional writing assistant drafts a related-work passage from papers
+the writer picks — by default the ones the draft already cites, plus the
+manuscript's project papers as opt-in extras
+(`GET/POST /api/manuscripts/{id}/draft-related-work`, editor role, a
+background job). The model sees, per paper, the metadata and abstract and
+the requesting writer's **own** note and highlights (never a colleague's),
+capped to a fixed character budget, and is told to cite only those keys.
+
+Grounding is enforced after generation rather than trusted: every
+`\cite{…}` and `[@…]` in the output is parsed with the audit's and the
+rich-text renderer's parsers, keys outside the chosen set are stripped and
+listed in `removed_citations`, kept keys are rewritten into the
+manuscript's own notation (`\cite` for LaTeX, `[@key]` for rich text), and
+a draft left citing nothing comes back `grounded: false` so the editor asks
+before inserting it. Citekeys come from `latex.papers_with_citekeys`, so a
+drafted citation resolves exactly like a picked one.
+
+Providers (`llm_provider`): off by default; **ollama** (recommended, runs
+on the server) or **openai_compatible** (llama.cpp server, vLLM, LM Studio,
+or a hosted API; optional key, masked whenever it is read back). When the
+endpoint is neither loopback nor a private-network address, the Settings
+form, the setup checklist, and the drafting dialog all state that the
+selected papers' abstracts and the writer's notes and highlights are sent
+to that host. An unreachable or misconfigured model is reported in plain
+language in the job report, not as a job failure.
+
 ## Listening — text-to-speech narration
 
 Any paper with a PDF can be narrated and played like an audiobook from its
@@ -748,6 +776,11 @@ many cite them and added by identifier in one click).
   entry number; author–year markers resolve only on a unique
   surname + year match, and superscript markers are not linked
   (`GET /api/papers/{id}/bibliography/lookup`).
+
+- Grounded related-work drafting in the manuscript editor with a
+  self-hostable model (Ollama, or any OpenAI-compatible endpoint; off by
+  default): citations outside the chosen papers are stripped and reported,
+  and remote endpoints are disclosed before anything is sent.
 
 **Next — reading depth**
 Citation refresh as a background job for large libraries.
