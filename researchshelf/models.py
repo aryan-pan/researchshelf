@@ -656,3 +656,19 @@ class PaperBibliography(Base):
     style: Mapped[str] = mapped_column(String(16), default="none")
     entries_json: Mapped[str] = mapped_column(Text, default="[]")
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
+
+
+class SessionInfo(Base):
+    """Bookkeeping for one sign-in session (an `AuthToken`): when it started,
+    when it was last used and which client opened it, so a user can review
+    and revoke their sessions. Removed together with its token. Sessions
+    that predate this table get a row on first use, with no start time."""
+
+    __tablename__ = "session_infos"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    created_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    last_used_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    user_agent: Mapped[str] = mapped_column(String(255), default="")

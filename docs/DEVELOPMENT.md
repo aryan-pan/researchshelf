@@ -25,8 +25,9 @@ HTTP clients of that same API and run on other machines.
 | `config.py` | `Settings` dataclass from `RESEARCHSHELF_*` env vars |
 | `models.py` | All SQLAlchemy models (SQLAlchemy 2 style, `Mapped`/`mapped_column`) |
 | `schemas.py` | All Pydantic request/response models |
-| `deps.py` | Auth dependencies: `get_current_user`, `resolve_token` (raw token → user), `require_admin`, `get_library_with_role` |
-| `security.py` | scrypt password hashing, token generation/hashing |
+| `deps.py` | Auth dependencies: `get_current_user`, `resolve_token` (raw token → user), `current_session_hash`, `PasswordGuard` (429 brute-force guard around a password check), `require_admin`, `get_library_with_role` |
+| `security.py` | scrypt password hashing (`verify_password_or_dummy` for equal-cost misses), token generation/hashing, `AttemptLimiter` (in-memory failed-password throttle) |
+| `sessions.py` | Sign-in sessions: `start_session` (the one place tokens are minted; TTL via `session_ttl_days`), last-used tracking, list/end sessions (never API keys), User-Agent → client label |
 | `server_settings.py` | Admin-editable settings in the DB (`DEFAULTS` dict is the schema) |
 | `jobs.py` | `JobManager`: background threads with own sessions; jobs are library-scoped or user-scoped |
 | `fts.py` | FTS5 index: `extract_text` (surrogate/NUL scrubbing!), `index_pdf` (never raises), `search` |
@@ -64,6 +65,10 @@ HTTP clients of that same API and run on other machines.
   `ApiError` with `.status`), `downloadText`/`downloadBlob`, `authorizedUrl`.
 - `prefs.js` — theme/accent/density applied by JS (`html.dark` class +
   `data-*` attributes), cached in localStorage, synced via `/api/me/prefs`.
+  `prefs` is a reactive ref: views read per-user defaults from it and
+  `watch` it to apply changes live; `savePrefs(partial)` sends only the
+  changed keys. New prefs go in `schemas.Prefs` (with a default equal to
+  the old behavior) and `DEFAULT_PREFS`.
 - `style.css` — the entire design system: CSS custom-property tokens for
   light + dark + five accents. **No CSS framework.** New UI must use the
   tokens (`var(--surface)`, `--text-2`, `--accent`, …).

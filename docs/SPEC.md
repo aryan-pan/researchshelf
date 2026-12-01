@@ -493,6 +493,7 @@ across both entry points.
 | `paper_published_updates` | detected peer-reviewed version of an arXiv paper: DOI/venue/year, status pending/accepted/dismissed |
 | `paper_citation_metrics` | cached OpenAlex cited-by count per paper, checked_at |
 | `shares` | public read-only links: token sha256, scope (library/collection/project), target id, downloads flag, optional expiry, view counter |
+| `session_infos` | one row per sign-in session (`auth_tokens` row): started, last used (refreshed at most once a minute), User-Agent; removed with its token |
 
 Papers are deduplicated within a library by file sha256; DOI/arXiv id are the
 cross-version identity keys used by enrichment, suggestion dedup, and
@@ -506,7 +507,33 @@ suggestion→paper matching.
   follow the user across devices; the SPA applies them as `html.dark` +
   `data-accent`/`data-density` attributes (a localStorage cache prevents
   theme flash), and every component color derives from the design tokens so
-  accents apply everywhere at once.
+  accents apply everywhere at once. Beyond appearance, prefs carry
+  per-user defaults the app honors live: reader (default zoom, reopen at
+  the last-read page, clickable citation markers, default highlight
+  color, show teammates' highlights — display only), editor (mode for new
+  manuscripts, font size, line wrapping, autosave delay 0.3–5 s),
+  citation suggestions (panel open, auto-suggest on sentence end),
+  narration (speed, skip back/forward seconds), Find papers (include
+  arXiv/OpenAlex by default, still subject to the server switch), and
+  library lists (sort order, default triage filter). Prefs are one JSON
+  blob per user: `PUT` is a partial update, keys saved before a field
+  existed take its default, and a stored value that stops validating is
+  dropped on its own.
+- **Account self-service** (`/api/me`): change display name; change email
+  (current password required, unique, 409 on clash); change password
+  (current password required, same 8-character minimum as registration),
+  which signs out every other session of the account and keeps the
+  current one; list sign-in sessions (started, last used, expiry, a coarse
+  client label from the User-Agent, which one is "this session"), revoke
+  one, or sign out everywhere else. API keys are separate credentials and
+  are never touched by session revocation. An admin password reset also
+  ends all of that user's sessions. Login answers unknown emails and wrong
+  passwords identically (same message, same scrypt cost), and failed
+  password checks are throttled in memory: 5 per account (or per email at
+  one client address for login) and 30 per client address in 15 minutes,
+  then 429 with `Retry-After`. Session length comes from the
+  `session_ttl_days` server setting when set, else
+  `RESEARCHSHELF_TOKEN_TTL_DAYS`.
 - **Admin server settings** (`GET/PUT /api/server-settings`): server display
   name (branding in the header and sign-in page), open/closed
   self-registration, and kill-switches for external calls (Crossref
@@ -602,8 +629,15 @@ message (never a stack trace) when the OCR pieces aren't installed.
 ```
 POST /api/auth/register        first user only → admin
 POST /api/auth/login           → bearer token
+POST /api/auth/logout          end this session (an API key keeps working)
 GET  /api/auth/status          setup_required flag for first-run UI
 GET  /api/me
+PATCH /api/me                  own name / email (email needs current_password)
+POST /api/me/password          change own password; ends other sessions
+GET  /api/me/sessions          own sign-in sessions (current flagged)
+DELETE /api/me/sessions/{id}   revoke one session
+POST /api/me/sessions/revoke-others   sign out everywhere else
+GET/PUT /api/me/prefs          per-user preferences (PUT is partial)
 GET  /api/me/reading           continue-reading list across libraries
 POST /api/users                admin: create user
 
@@ -745,6 +779,13 @@ read-only share links (library, collection, or project) with scoped
 BibTeX export, and a project citation-gap finder (works several of a
 project's papers cite that no accessible library holds, ranked by how
 many cite them and added by identifier in one click).
+
+- Account self-service: change your own name, email, and password
+  (changing it signs out your other sessions), review and revoke sign-in
+  sessions, sign out everywhere else; brute-force throttling on password
+  checks. Expanded per-user preferences for the reader, editor, citation
+  suggestions, narration, Find papers, and library lists, honored live
+  across the app.
 
 - Pre-submission manuscript audit: one check from the editor that names
   cite keys resolving to nothing, cited papers that have been retracted or

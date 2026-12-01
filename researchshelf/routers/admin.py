@@ -4,9 +4,10 @@ from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from .. import __version__, llm, ocr, server_settings, tts
+from .. import __version__, llm, ocr, server_settings, sessions, tts
 from ..config import Settings
 from ..deps import (
+    current_session_hash,
     get_current_user,
     get_db,
     get_library_with_role,
@@ -305,6 +306,7 @@ def patch_user(
     req: UserPatch,
     db: Session = Depends(get_db),
     admin: User = Depends(require_admin),
+    current_hash: str | None = Depends(current_session_hash),
 ):
     user = db.get(User, user_id)
     if user is None:
@@ -317,6 +319,10 @@ def patch_user(
         user.is_admin = req.is_admin
     if req.password:
         user.password_hash = hash_password(req.password)
+        # A reset password must lock out whoever held the old one; the
+        # admin's own session survives a reset of their own account.
+        keep = current_hash if user.id == admin.id else None
+        sessions.end_sessions(db, user.id, keep_hash=keep)
     db.commit()
     db.refresh(user)
     return user

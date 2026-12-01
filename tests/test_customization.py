@@ -4,7 +4,7 @@ from fastapi.testclient import TestClient
 
 def test_prefs_roundtrip_and_validation(client: TestClient, admin_token: str):
     prefs = client.get("/api/me/prefs", headers=auth(admin_token)).json()
-    assert prefs == {
+    assert {k: prefs[k] for k in ("theme", "accent", "density", "default_library_view")} == {
         "theme": "auto",
         "accent": "indigo",
         "density": "comfortable",
@@ -256,3 +256,135 @@ def test_setup_status_covers_ocr_and_latex_confinement(
     }
     assert items["ocr"]["ready"] is True
     assert "bubblewrap" in items["latex"]["summary"]
+
+
+NEW_PREF_DEFAULTS = {
+    "reader_zoom": "fit_width",
+    "reader_reopen_last_page": True,
+    "reader_citation_markers": True,
+    "reader_highlight_color": "yellow",
+    "reader_show_others_highlights": True,
+    "editor_default_mode": "rich",
+    "editor_font_size": "default",
+    "editor_line_wrap": True,
+    "editor_autosave_seconds": 0.9,
+    "cite_panel_open": True,
+    "cite_auto_suggest": True,
+    "narration_speed": 1.0,
+    "narration_skip_back_seconds": 15,
+    "narration_skip_forward_seconds": 30,
+    "search_include_external": True,
+    "library_sort": "added_desc",
+    "library_default_filter": "all",
+}
+
+NEW_PREF_VALUES = {
+    "reader_zoom": "fit_page",
+    "reader_reopen_last_page": False,
+    "reader_citation_markers": False,
+    "reader_highlight_color": "blue",
+    "reader_show_others_highlights": False,
+    "editor_default_mode": "latex",
+    "editor_font_size": "x-large",
+    "editor_line_wrap": False,
+    "editor_autosave_seconds": 2.5,
+    "cite_panel_open": False,
+    "cite_auto_suggest": False,
+    "narration_speed": 1.5,
+    "narration_skip_back_seconds": 10,
+    "narration_skip_forward_seconds": 45,
+    "search_include_external": False,
+    "library_sort": "year_desc",
+    "library_default_filter": "unread",
+}
+
+
+def _store_raw_prefs(client: TestClient, prefs_json: str) -> None:
+    from researchshelf.models import UserPref
+
+    with client.app.state.sessionmaker() as db:
+        db.add(UserPref(user_id=1, prefs_json=prefs_json))
+        db.commit()
+
+
+def test_new_prefs_default_for_existing_users(client: TestClient, admin_token: str):
+    # Prefs saved before these fields existed.
+    _store_raw_prefs(client, '{"theme": "dark", "accent": "teal"}')
+    prefs = client.get("/api/me/prefs", headers=auth(admin_token)).json()
+    assert prefs["theme"] == "dark"
+    assert prefs["accent"] == "teal"
+    for key, default in NEW_PREF_DEFAULTS.items():
+        assert prefs[key] == default, key
+
+
+def test_stale_stored_pref_drops_alone(client: TestClient, admin_token: str):
+    _store_raw_prefs(
+        client, '{"theme": "dark", "reader_zoom": "gigantic", "retired_key": 1}'
+    )
+    prefs = client.get("/api/me/prefs", headers=auth(admin_token)).json()
+    assert prefs["theme"] == "dark"
+    assert prefs["reader_zoom"] == "fit_width"
+    assert "retired_key" not in prefs
+    resp = client.put("/api/me/prefs", json={"density": "compact"}, headers=auth(admin_token))
+    assert resp.status_code == 200
+    assert resp.json()["theme"] == "dark"
+
+
+def test_prefs_partial_update_keeps_other_keys(client: TestClient, admin_token: str):
+    client.put(
+        "/api/me/prefs", json={"theme": "dark", "library_sort": "title"},
+        headers=auth(admin_token),
+    )
+    updated = client.put(
+        "/api/me/prefs", json={"narration_speed": 1.25}, headers=auth(admin_token)
+    ).json()
+    assert updated["theme"] == "dark"
+    assert updated["library_sort"] == "title"
+    assert updated["narration_speed"] == 1.25
+    assert client.get("/api/me/prefs", headers=auth(admin_token)).json() == updated
+
+
+def test_every_new_pref_round_trips(client: TestClient, admin_token: str):
+    saved = client.put("/api/me/prefs", json=NEW_PREF_VALUES, headers=auth(admin_token))
+    assert saved.status_code == 200, saved.text
+    fetched = client.get("/api/me/prefs", headers=auth(admin_token)).json()
+    for key, value in NEW_PREF_VALUES.items():
+        assert saved.json()[key] == value, key
+        assert fetched[key] == value, key
+
+
+def test_new_prefs_validation(client: TestClient, admin_token: str):
+    bad = [
+        {"reader_zoom": "400"},
+        {"reader_highlight_color": "orange"},
+        {"editor_default_mode": "word"},
+        {"editor_font_size": "huge"},
+        {"editor_autosave_seconds": 0.1},
+        {"editor_autosave_seconds": 6},
+        {"narration_speed": 0.25},
+        {"narration_speed": 4},
+        {"narration_skip_back_seconds": 2},
+        {"narration_skip_forward_seconds": 600},
+        {"library_sort": "random"},
+        {"library_default_filter": "archived"},
+        {"cite_panel_open": "sometimes"},
+    ]
+    for body in bad:
+        resp = client.put("/api/me/prefs", json=body, headers=auth(admin_token))
+        assert resp.status_code == 422, body
+    prefs = client.get("/api/me/prefs", headers=auth(admin_token)).json()
+    for key, default in NEW_PREF_DEFAULTS.items():
+        assert prefs[key] == default, key
+
+
+def test_prefs_are_per_user(client: TestClient, admin_token: str):
+    client.post(
+        "/api/users",
+        json={"email": "bo@lab.edu", "name": "Bo", "password": "secret123"},
+        headers=auth(admin_token),
+    )
+    bo = client.post(
+        "/api/auth/login", json={"email": "bo@lab.edu", "password": "secret123"}
+    ).json()["token"]
+    client.put("/api/me/prefs", json={"library_sort": "title"}, headers=auth(admin_token))
+    assert client.get("/api/me/prefs", headers=auth(bo)).json()["library_sort"] == "added_desc"

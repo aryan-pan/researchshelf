@@ -1,12 +1,13 @@
 <script setup>
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { EditorView, basicSetup } from 'codemirror'
-import { EditorState } from '@codemirror/state'
+import { Compartment, EditorState } from '@codemirror/state'
 import { StreamLanguage } from '@codemirror/language'
 import { keymap } from '@codemirror/view'
 import { stex } from '@codemirror/legacy-modes/mode/stex'
 import { markdown } from '@codemirror/lang-markdown'
 import { api, apiBlob, apiForm, reportError, saveBlob } from '../api.js'
+import { prefs } from '../prefs.js'
 import { formatSize } from '../format.js'
 import { renderMarkdown, wordCount } from '../markdown.js'
 import Modal from '../components/Modal.vue'
@@ -52,6 +53,41 @@ const loadError = ref('')
 const partialError = ref('')
 
 const rich = computed(() => manuscript.value?.mode === 'rich')
+// Editor preferences apply live: each lives in its own compartment.
+const FONT_SCALE = { small: 0.88, default: 1, large: 1.15, 'x-large': 1.3 }
+const wrapping = new Compartment()
+const typography = new Compartment()
+
+function wrapExtension() {
+  return prefs.value.editor_line_wrap ? EditorView.lineWrapping : []
+}
+
+function typographyExtension() {
+  const scale = FONT_SCALE[prefs.value.editor_font_size] || 1
+  const base = rich.value ? 15 : 13.5
+  return EditorView.theme({
+    '&': { height: '100%', fontSize: `${Math.round(base * scale * 10) / 10}px` },
+    '.cm-scroller': {
+      fontFamily: rich.value
+        ? 'inherit'
+        : 'ui-monospace, SFMono-Regular, Menlo, monospace',
+      lineHeight: rich.value ? '1.65' : '1.5',
+    },
+  })
+}
+
+watch(
+  () => [prefs.value.editor_line_wrap, prefs.value.editor_font_size],
+  () => {
+    view.value?.dispatch({
+      effects: [
+        wrapping.reconfigure(wrapExtension()),
+        typography.reconfigure(typographyExtension()),
+      ],
+    })
+  }
+)
+
 const engineMissing = computed(() => manuscript.value && !manuscript.value.engine)
 const previewHtml = computed(() => renderMarkdown(draft.value, citationLabels.value))
 const words = computed(() => wordCount(draft.value))
@@ -75,19 +111,11 @@ onMounted(async () => {
         basicSetup,
         rich.value ? markdown() : StreamLanguage.define(stex),
         keymap.of([{ key: 'Mod-Enter', run: () => (compile(), true) }]),
-        EditorView.lineWrapping,
+        wrapping.of(wrapExtension()),
         EditorView.updateListener.of((update) => {
           if (update.docChanged) onEdit()
         }),
-        EditorView.theme({
-          '&': { height: '100%', fontSize: rich.value ? '15px' : '13.5px' },
-          '.cm-scroller': {
-            fontFamily: rich.value
-              ? 'inherit'
-              : 'ui-monospace, SFMono-Regular, Menlo, monospace',
-            lineHeight: rich.value ? '1.65' : '1.5',
-          },
-        }),
+        typography.of(typographyExtension()),
       ],
     }),
   })
@@ -128,7 +156,8 @@ function onEdit() {
   draft.value = content()
   saveState.value = 'unsaved'
   clearTimeout(saveTimer)
-  saveTimer = setTimeout(save, 900)
+  const seconds = Math.min(5, Math.max(0.3, Number(prefs.value.editor_autosave_seconds) || 0.9))
+  saveTimer = setTimeout(save, seconds * 1000)
 }
 
 async function save() {

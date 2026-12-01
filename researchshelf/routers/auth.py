@@ -1,15 +1,20 @@
-from datetime import datetime, timedelta, timezone
-
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from .. import server_settings
+from .. import server_settings, sessions
 from ..config import Settings
-from ..deps import get_current_user, get_db, get_settings_dep, require_admin
-from ..models import AuthToken, User
+from ..deps import (
+    PasswordGuard,
+    current_session_hash,
+    get_current_user,
+    get_db,
+    get_settings_dep,
+    require_admin,
+)
+from ..models import User
 from ..schemas import AuthStatus, LoginRequest, RegisterRequest, TokenResponse, UserOut
-from ..security import hash_password, new_token, verify_password
+from ..security import hash_password, verify_password_or_dummy
 
 router = APIRouter(prefix="/api", tags=["auth"])
 
@@ -65,17 +70,36 @@ def create_user(
 @router.post("/auth/login", response_model=TokenResponse)
 def login(
     req: LoginRequest,
+    request: Request,
     db: Session = Depends(get_db),
     settings: Settings = Depends(get_settings_dep),
 ):
+    """Unknown emails and wrong passwords get the same answer in the same
+    time, and repeated failures are throttled per email and per client."""
+    client = request.client.host if request.client else "unknown"
+    guard = PasswordGuard(request, f"login:{client}:{req.email.lower()}")
+    guard.check()
     user = db.scalar(select(User).where(User.email == req.email))
-    if user is None or not verify_password(req.password, user.password_hash):
+    if not verify_password_or_dummy(req.password, user.password_hash if user else None):
+        guard.failed()
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid credentials")
-    token, token_hash = new_token()
-    expires_at = datetime.now(timezone.utc) + timedelta(days=settings.token_ttl_days)
-    db.add(AuthToken(token_hash=token_hash, user_id=user.id, expires_at=expires_at))
-    db.commit()
+    guard.succeeded()
+    token, expires_at = sessions.start_session(
+        db, user.id, settings, request.headers.get("user-agent", "")
+    )
     return TokenResponse(token=token, expires_at=expires_at)
+
+
+@router.post("/auth/logout", status_code=204)
+def logout(
+    db: Session = Depends(get_db),
+    _user: User = Depends(get_current_user),
+    current_hash: str | None = Depends(current_session_hash),
+):
+    """End the session this request signed in with. An API key is not a
+    session and keeps working."""
+    if current_hash:
+        sessions.end_session(db, current_hash)
 
 
 @router.get("/me", response_model=UserOut)
