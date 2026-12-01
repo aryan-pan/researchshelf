@@ -19,8 +19,8 @@ primitive — not an add-on.
 **Library**
 - Team libraries with `viewer`/`editor`/`owner` roles per member; the
   filesystem stays the source of truth. Folders are managed for you inside
-  the data directory, or point at any folder on the server (with a
-  create-it-if-missing prompt); both editable later
+  the data directory, or (server admins) point at any folder on the
+  server (with a create-it-if-missing prompt); both editable later
 - Scans and imports run as **background jobs** — navigate away, come back,
   the progress banner picks up where it was
 - Folder scanning: sha256 dedup, title/author from PDF metadata, DOI + arXiv
@@ -35,7 +35,7 @@ primitive — not an add-on.
   attached later with one click
 - **Attachments on entries**, Zotero-style: supplements, slides, data, code
   archives — any file type, per paper
-- **Zotero import**: point it at your Zotero data directory, or upload a zip
+- **Zotero import**: point it at your Zotero data directory (server admins), or upload a zip
   of it from the browser — no export step. PDFs, metadata, your Zotero
   notes, and the collection hierarchy all come along, and collections are
   filterable in the library view
@@ -108,7 +108,8 @@ primitive — not an add-on.
   package is fetched automatically, and missing packages are reported by
   name with install guidance
 - Compiles run server-side on tectonic, latexmk, or pdflatex — whichever
-  the server has (a friendly message tells the admin if none is installed)
+  the server has (a friendly message tells the admin if none is installed),
+  confined to the manuscript's own files (tectonic needs bubblewrap for this)
 
 **Projects — workspaces with a discovery inbox**
 - A project holds a written brief, keywords, and papers pulled from any of

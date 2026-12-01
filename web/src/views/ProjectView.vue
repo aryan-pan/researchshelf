@@ -194,6 +194,11 @@ async function decide(suggestion, status) {
   }
 }
 
+function openGraphPaper(id) {
+  if (papers.value.find((p) => p.id === id)?.openable === false) return
+  router.push(`/papers/${id}`)
+}
+
 async function removePaper(paper) {
   await api(`/api/projects/${props.id}/papers/${paper.id}`, { method: 'DELETE' })
   papers.value = papers.value.filter((p) => p.id !== paper.id)
@@ -348,7 +353,7 @@ async function removeMember(member) {
         <CitationGraph
           v-if="graph.nodes.length"
           :nodes="graph.nodes" :edges="graph.edges"
-          @select="(id) => router.push(`/papers/${id}`)"
+          @select="openGraphPaper"
         />
         <div v-if="graph.nodes.length && !graph.edges.length" class="empty card graph-hint">
           No citation links yet between this project's papers. “Fetch citations”

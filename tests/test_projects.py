@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from conftest import auth
+from conftest import auth, wait_job
 from fastapi.testclient import TestClient
 from test_api import create_member
 from test_workflow import seed_library
@@ -274,3 +274,83 @@ def test_brief_renders_project_for_agents(
     assert "### Neural ODEs" in brief
     assert "Continuous-depth models." in brief
     assert f"/api/projects/{project['id']}/suggestions" in brief
+
+
+def test_project_collaborator_cannot_reach_papers_from_libraries_they_cannot_read(
+    client: TestClient, admin_token: str, tmp_path: Path, monkeypatch
+):
+    from researchshelf import citations
+
+    owner = create_member(client, admin_token, "pi@lab.edu")
+    collaborator = create_member(client, admin_token, "visitor@lab.edu")
+    (tmp_path / "private").mkdir()
+    (tmp_path / "shared").mkdir()
+    private = seed_library(client, owner, tmp_path / "private", ["Unpublished Results"])[0]
+    shared = seed_library(client, owner, tmp_path / "shared", ["Public Background"])[0]
+    assert client.post(
+        f"/api/libraries/{shared['library_id']}/members",
+        json={"email": "visitor@lab.edu", "role": "viewer"}, headers=auth(owner),
+    ).status_code == 204
+    for paper in (private, shared):
+        client.patch(
+            f"/api/papers/{paper['id']}", json={"doi": f"10.1/{paper['id']}"},
+            headers=auth(owner),
+        )
+    client.put(
+        f"/api/papers/{private['id']}/tags", json={"tags": ["embargoed"]}, headers=auth(owner)
+    )
+
+    project = make_project(client, owner)
+    pid = project["id"]
+    client.put(
+        f"/api/projects/{pid}/members",
+        json={"email": "visitor@lab.edu", "role": "editor"}, headers=auth(owner),
+    )
+    for paper in (private, shared):
+        assert client.put(
+            f"/api/projects/{pid}/papers/{paper['id']}", headers=auth(owner)
+        ).status_code == 204
+
+    # The project still shows the paper, without where it lives.
+    listed = {
+        p["title"]: p
+        for p in client.get(f"/api/projects/{pid}/papers", headers=auth(collaborator)).json()
+    }
+    hidden, visible = listed["Unpublished Results"], listed["Public Background"]
+    assert hidden["openable"] is False
+    assert hidden["library_id"] is None
+    assert hidden["file_path"] == ""
+    assert hidden["file_size"] == 0
+    assert hidden["tags"] == []
+    assert visible["openable"] is True
+    assert visible["library_id"] == shared["library_id"]
+    assert visible["file_path"] == shared["file_path"] != ""
+
+    # The owner sees everything as before.
+    for paper in client.get(f"/api/projects/{pid}/papers", headers=auth(owner)).json():
+        assert paper["openable"] is True and paper["library_id"] is not None
+        assert paper["file_path"]
+
+    # No paper endpoint opens it for the collaborator, project or not.
+    for path in ("", "/file", "/export.pdf", "/attachments", "/references", "/annotations"):
+        resp = client.get(f"/api/papers/{private['id']}{path}", headers=auth(collaborator))
+        assert resp.status_code == 404, (path, resp.status_code)
+    assert client.get(
+        f"/api/papers/{shared['id']}/file", headers=auth(collaborator)
+    ).status_code == 200
+
+    # Refreshing the project's citations only touches papers the caller can
+    # read (GROBID would otherwise parse the private PDF on their behalf).
+    fetched: list[str] = []
+
+    def fake_s2(doi, arxiv_id):
+        fetched.append(doi)
+        return []
+
+    monkeypatch.setattr(citations, "fetch_references_s2", fake_s2)
+    started = client.post(
+        f"/api/projects/{pid}/citations/refresh", headers=auth(collaborator)
+    )
+    assert started.status_code == 202, started.text
+    wait_job(client, collaborator, started.json())
+    assert fetched == [f"10.1/{shared['id']}"]

@@ -1,3 +1,4 @@
+import shutil
 from pathlib import Path
 
 from conftest import auth, make_pdf, scan
@@ -5,11 +6,19 @@ from fastapi.testclient import TestClient
 
 
 def create_library(client: TestClient, token: str, folder: Path) -> int:
-    resp = client.post(
-        "/api/libraries",
-        json={"name": "Lab Library", "folder_path": str(folder)},
-        headers=auth(token),
-    )
+    """A library holding ``folder``'s files. Only admins may name a server
+    folder, so members get a managed folder seeded with a copy."""
+    me = client.get("/api/me", headers=auth(token)).json()
+    if me["is_admin"]:
+        resp = client.post(
+            "/api/libraries",
+            json={"name": "Lab Library", "folder_path": str(folder)},
+            headers=auth(token),
+        )
+    else:
+        resp = client.post("/api/libraries", json={"name": "Lab Library"}, headers=auth(token))
+        if resp.status_code == 201 and folder.is_dir():
+            shutil.copytree(folder, resp.json()["folder_path"], dirs_exist_ok=True)
     assert resp.status_code == 201, resp.text
     return resp.json()["id"]
 

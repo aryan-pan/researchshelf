@@ -15,7 +15,11 @@ function authorsLine(paper) {
 <template>
   <ul class="paper-list">
     <li v-for="paper in papers" :key="paper.id">
-      <router-link :to="`/papers/${paper.id}`" class="paper-row">
+      <component
+        :is="paper.openable === false ? 'div' : 'router-link'"
+        v-bind="paper.openable === false ? {} : { to: `/papers/${paper.id}` }"
+        class="paper-row" :class="{ locked: paper.openable === false }"
+      >
         <span class="dot" :class="paper.reading_status" :title="paper.reading_status"></span>
         <span class="paper-main">
           <span class="paper-title display">{{ paper.title }}</span>
@@ -34,7 +38,11 @@ function authorsLine(paper) {
             v-if="paper.retracted" class="badge retracted-badge"
             title="Marked as retracted — verify before citing"
           >⚠ Retracted</span>
-          <span v-if="paper.file_path === ''" class="badge" title="Metadata-only — attach the PDF from the paper page">no PDF</span>
+          <span
+            v-if="paper.openable === false" class="badge"
+            title="In a library you're not a member of — ask its owner for access to open it"
+          >No access</span>
+          <span v-else-if="paper.file_path === ''" class="badge" title="Metadata-only — attach the PDF from the paper page">no PDF</span>
           <span v-if="paper.has_note" class="badge accent" title="You have notes">✎</span>
           <span v-if="paper.reading_status === 'reading'" class="badge reading">p.{{ paper.reading_page }}</span>
           <span
@@ -48,7 +56,7 @@ function authorsLine(paper) {
             @click.prevent="emit('remove', paper)"
           >✕</button>
         </span>
-      </router-link>
+      </component>
     </li>
   </ul>
 </template>
@@ -73,7 +81,8 @@ function authorsLine(paper) {
   color: var(--text);
   transition: border-color 0.12s, background 0.12s;
 }
-.paper-row:hover {
+.paper-row.locked { cursor: default; }
+.paper-row:not(.locked):hover {
   text-decoration: none;
   border-color: var(--border-strong);
   background: color-mix(in srgb, var(--surface) 60%, var(--surface-2));

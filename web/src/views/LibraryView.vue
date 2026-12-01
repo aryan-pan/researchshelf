@@ -265,7 +265,9 @@ async function saveEdit(createFolder = false) {
       ...library.value,
       ...(await api(`/api/libraries/${props.id}`, {
         method: 'PATCH',
-        body: { ...editForm.value, create_folder: createFolder },
+        body: currentUser.value?.is_admin
+          ? { ...editForm.value, create_folder: createFolder }
+          : { name: editForm.value.name },
       })),
     }
     showEdit.value = false
@@ -497,7 +499,9 @@ async function importZotero() {
         body: { zotero_dir: importDir.value },
       })
     } else {
-      importError.value = 'Choose a zip archive or enter a server path.'
+      importError.value = currentUser.value?.is_admin
+        ? 'Choose a zip archive or enter a server path.'
+        : 'Choose a zip archive of your Zotero folder.'
       importBusy.value = false
       return
     }
@@ -806,7 +810,7 @@ function timeAgo(iso) {
           <label for="edit-name">Name</label>
           <input id="edit-name" v-model="editForm.name" required />
         </div>
-        <div>
+        <div v-if="currentUser?.is_admin">
           <label for="edit-folder">Folder on server</label>
           <input id="edit-folder" v-model="editForm.folder_path" required class="mono" />
           <p class="muted small hint">
@@ -814,6 +818,11 @@ function timeAgo(iso) {
             point it at a folder containing the same files (e.g. after moving
             them), not an unrelated one.
           </p>
+        </div>
+        <div v-else>
+          <label>Folder on server</label>
+          <p class="mono small">{{ library.folder_path }}</p>
+          <p class="muted small hint">Only a server admin can move a library's folder.</p>
         </div>
         <p v-if="editError" class="error-text">{{ editError }}</p>
         <button class="btn btn-primary">Save</button>
@@ -869,7 +878,7 @@ function timeAgo(iso) {
             <span class="mono">C:\Users\you\Zotero</span> on Windows.
           </p>
         </div>
-        <div>
+        <div v-if="currentUser?.is_admin">
           <label for="zotero-dir">…or a directory path on the server</label>
           <input id="zotero-dir" v-model="importDir" class="mono"
             placeholder="/home/you/Zotero" />
@@ -878,7 +887,7 @@ function timeAgo(iso) {
             runs in Docker, mount it into the container first.
           </p>
         </div>
-        <div class="sync-box">
+        <div v-if="syncInfo || currentUser?.is_admin" class="sync-box">
           <template v-if="syncInfo">
             <p class="small">
               🔄 Auto-sync on — re-imports from
@@ -891,7 +900,7 @@ function timeAgo(iso) {
               <button type="button" class="btn btn-ghost" @click="disableSync">Stop syncing</button>
             </div>
           </template>
-          <template v-else>
+          <template v-else-if="currentUser?.is_admin">
             <button type="button" class="btn" :disabled="syncBusy" @click="enableSync">
               🔄 Keep in sync automatically
             </button>
