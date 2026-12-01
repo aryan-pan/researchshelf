@@ -22,6 +22,7 @@ const terms = ref([])
 const asked = ref(false)
 let idleTimer = null
 let lastPassage = ''
+let request = 0
 
 onMounted(() => props.view.dom.addEventListener('keyup', onKeyUp))
 onBeforeUnmount(() => {
@@ -53,9 +54,11 @@ async function refresh(force = true) {
   if (!force && (text.length < MIN_CHARS || text === lastPassage)) return
   lastPassage = text
   asked.value = true
+  const current = ++request
   if (text.length < 8) {
     suggestions.value = []
     terms.value = []
+    loading.value = false
     return
   }
   loading.value = true
@@ -65,12 +68,14 @@ async function refresh(force = true) {
       method: 'POST',
       body: { text, limit: 6 },
     })
+    // Suggestions for an older passage must not replace the current ones.
+    if (current !== request) return
     suggestions.value = result.suggestions
     terms.value = result.terms
   } catch (e) {
-    error.value = e.message
+    if (current === request) error.value = e.message
   } finally {
-    loading.value = false
+    if (current === request) loading.value = false
   }
 }
 

@@ -29,15 +29,19 @@ onMounted(async () => {
 
 watch(minShared, load)
 
+let request = 0
+
 async function load() {
+  const current = ++request
   loading.value = true
   error.value = ''
   try {
-    gaps.value = await api(`/api/projects/${props.projectId}/gaps?min_shared=${minShared.value}`)
+    const result = await api(`/api/projects/${props.projectId}/gaps?min_shared=${minShared.value}`)
+    if (current === request) gaps.value = result
   } catch (e) {
-    error.value = e.message
+    if (current === request) error.value = e.message
   } finally {
-    loading.value = false
+    if (current === request) loading.value = false
   }
 }
 

@@ -6,7 +6,7 @@ import { StreamLanguage } from '@codemirror/language'
 import { keymap } from '@codemirror/view'
 import { stex } from '@codemirror/legacy-modes/mode/stex'
 import { markdown } from '@codemirror/lang-markdown'
-import { api, apiForm } from '../api.js'
+import { api, apiBlob, apiForm, reportError, saveBlob } from '../api.js'
 import { formatSize } from '../format.js'
 import { renderMarkdown, wordCount } from '../markdown.js'
 import Modal from '../components/Modal.vue'
@@ -46,6 +46,9 @@ let saveTimer = null
 let savedContent = ''
 let jobTimer = null
 let docxTimer = null
+let alive = true
+const loadError = ref('')
+const partialError = ref('')
 
 const rich = computed(() => manuscript.value?.mode === 'rich')
 const engineMissing = computed(() => manuscript.value && !manuscript.value.engine)
@@ -53,7 +56,12 @@ const previewHtml = computed(() => renderMarkdown(draft.value, citationLabels.va
 const words = computed(() => wordCount(draft.value))
 
 onMounted(async () => {
-  manuscript.value = await api(`/api/manuscripts/${props.id}`)
+  try {
+    manuscript.value = await api(`/api/manuscripts/${props.id}`)
+  } catch (e) {
+    loadError.value = e.message
+    return
+  }
   savedContent = manuscript.value.content
   draft.value = manuscript.value.content
   pane.value = manuscript.value.mode === 'rich' ? 'preview' : 'pdf'
@@ -82,15 +90,27 @@ onMounted(async () => {
       ],
     }),
   })
-  if (manuscript.value.has_pdf && !rich.value) await loadPdf()
-  projectFiles.value = await api(`/api/manuscripts/${props.id}/files`)
-  citekeys.value = await api('/api/manuscripts/citekeys')
-  citationLabels.value = await api('/api/manuscripts/citations')
-  libraries.value = await api('/api/libraries')
-  if (libraries.value.length) citeLibrary.value = libraries.value[0].id
+  if (manuscript.value.has_pdf && !rich.value) loadPdf()
+  const results = await Promise.allSettled([
+    api(`/api/manuscripts/${props.id}/files`),
+    api('/api/manuscripts/citekeys'),
+    api('/api/manuscripts/citations'),
+    api('/api/libraries'),
+  ])
+  const [files, keys, labels, libs] = results
+  if (files.status === 'fulfilled') projectFiles.value = files.value
+  if (keys.status === 'fulfilled') citekeys.value = keys.value
+  if (labels.status === 'fulfilled') citationLabels.value = labels.value
+  if (libs.status === 'fulfilled') {
+    libraries.value = libs.value
+    if (libraries.value.length) citeLibrary.value = libraries.value[0].id
+  }
+  const failed = results.find((r) => r.status === 'rejected')
+  if (failed) partialError.value = `Parts of the editor couldn't load: ${failed.reason.message}`
 })
 
 onBeforeUnmount(() => {
+  alive = false
   clearTimeout(saveTimer)
   clearInterval(jobTimer)
   clearInterval(docxTimer)
@@ -131,9 +151,16 @@ async function compile() {
   await save()
   try {
     const job = await api(`/api/manuscripts/${props.id}/compile`, { method: 'POST' })
+    if (!alive) return
+    clearInterval(jobTimer)
     jobTimer = setInterval(async () => {
-      const current = await api(`/api/jobs/${job.id}`).catch(() => null)
-      if (!current || current.status === 'running') return
+      let current
+      try {
+        current = await api(`/api/jobs/${job.id}`)
+      } catch (e) {
+        current = { status: 'failed', error: `Lost track of the export: ${e.message}` }
+      }
+      if (current.status === 'running') return
       clearInterval(jobTimer)
       compiling.value = false
       if (current.status === 'failed') {
@@ -179,9 +206,16 @@ async function exportDocx() {
   await save()
   try {
     const job = await api(`/api/manuscripts/${props.id}/docx`, { method: 'POST' })
+    if (!alive) return
+    clearInterval(docxTimer)
     docxTimer = setInterval(async () => {
-      const current = await api(`/api/jobs/${job.id}`).catch(() => null)
-      if (!current || current.status === 'running') return
+      let current
+      try {
+        current = await api(`/api/jobs/${job.id}`)
+      } catch (e) {
+        current = { status: 'failed', error: `Lost track of the export: ${e.message}` }
+      }
+      if (current.status === 'running') return
       clearInterval(docxTimer)
       exporting.value = false
       if (current.status === 'failed') {
@@ -190,8 +224,8 @@ async function exportDocx() {
       }
       manuscript.value.has_docx = true
       exportNote.value = 'Word document ready — downloading…'
-      await downloadDocx()
-      setTimeout(() => { exportNote.value = '' }, 4000)
+      if (await downloadDocx()) setTimeout(() => { exportNote.value = '' }, 4000)
+      else exportNote.value = ''
     }, 1200)
   } catch (e) {
     compileError.value = e.message
@@ -200,33 +234,41 @@ async function exportDocx() {
 }
 
 async function downloadDocx() {
-  const resp = await fetch(`/api/manuscripts/${props.id}/docx`, {
-    headers: { Authorization: `Bearer ${localStorage.getItem('rs_token')}` },
-  })
-  if (!resp.ok) return
-  const url = URL.createObjectURL(await resp.blob())
-  const link = document.createElement('a')
-  link.href = url
-  link.download = `${manuscript.value.name}.docx`
-  document.body.appendChild(link)
-  link.click()
-  link.remove()
-  URL.revokeObjectURL(url)
+  try {
+    saveBlob(await apiBlob(`/api/manuscripts/${props.id}/docx`), `${manuscript.value.name}.docx`)
+    return true
+  } catch (e) {
+    if (e.status !== 401) compileError.value = `Couldn't download the Word file: ${e.message}`
+    return false
+  }
 }
 
 async function loadPdf() {
-  const resp = await fetch(`/api/manuscripts/${props.id}/pdf`, {
-    headers: { Authorization: `Bearer ${localStorage.getItem('rs_token')}` },
-  })
-  if (!resp.ok) return
+  let blob
+  try {
+    blob = await apiBlob(`/api/manuscripts/${props.id}/pdf`)
+  } catch (e) {
+    if (e.status !== 401) compileError.value = `Couldn't load the PDF: ${e.message}`
+    return
+  }
+  if (!alive) return
   if (pdfUrl.value) URL.revokeObjectURL(pdfUrl.value)
-  pdfUrl.value = URL.createObjectURL(await resp.blob())
+  pdfUrl.value = URL.createObjectURL(blob)
 }
+
+let citeRequest = 0
 
 async function searchCite() {
   if (!citeLibrary.value) return
+  const request = ++citeRequest
   const q = citeQuery.value ? `?q=${encodeURIComponent(citeQuery.value)}` : ''
-  citeResults.value = (await api(`/api/libraries/${citeLibrary.value}/papers${q}`)).slice(0, 12)
+  try {
+    const results = await api(`/api/libraries/${citeLibrary.value}/papers${q}`)
+    // Only the newest search may fill the list.
+    if (request === citeRequest) citeResults.value = results.slice(0, 12)
+  } catch (e) {
+    reportError(e, 'Search failed')
+  }
 }
 
 function openCite() {
@@ -234,9 +276,22 @@ function openCite() {
   searchCite()
 }
 
-function insertCite(paper) {
-  const key = citekeys.value[paper.id]
-  if (!key) return
+async function insertCite(paper) {
+  let key = citekeys.value[paper.id]
+  if (!key) {
+    // Papers added since the editor opened have no key in the cached map yet.
+    try {
+      citekeys.value = await api('/api/manuscripts/citekeys')
+    } catch (e) {
+      reportError(e, "Couldn't look up the citation key")
+      return
+    }
+    key = citekeys.value[paper.id]
+    if (!key) {
+      reportError(`No citation key for “${paper.title}”.`)
+      return
+    }
+  }
   insertAtCursor(rich.value ? `[@${key}]` : `\\cite{${key}}`)
   showCite.value = false
 }
@@ -338,22 +393,34 @@ async function uploadProjectFiles(fileList) {
 }
 
 async function removeProjectFile(file) {
-  await api(`/api/manuscripts/${props.id}/files/${encodeURIComponent(file.name)}`, {
-    method: 'DELETE',
-  })
-  projectFiles.value = projectFiles.value.filter((f) => f.name !== file.name)
+  fileError.value = ''
+  try {
+    await api(`/api/manuscripts/${props.id}/files/${encodeURIComponent(file.name)}`, {
+      method: 'DELETE',
+    })
+    projectFiles.value = projectFiles.value.filter((f) => f.name !== file.name)
+  } catch (e) {
+    fileError.value = e.message
+  }
 }
 
 async function rename() {
   const name = window.prompt('Manuscript name', manuscript.value.name)
-  if (name?.trim()) {
+  if (!name?.trim()) return
+  try {
     await api(`/api/manuscripts/${props.id}`, { method: 'PATCH', body: { name: name.trim() } })
     manuscript.value.name = name.trim()
+  } catch (e) {
+    reportError(e, "Couldn't rename the manuscript")
   }
 }
 </script>
 
 <template>
+  <div v-if="loadError" class="empty">
+    <span class="glyph">⚠️</span>Couldn't load this manuscript: {{ loadError }}
+    <router-link to="/">Back to your shelf</router-link>
+  </div>
   <div v-if="manuscript" class="manuscript">
     <header class="ms-bar">
       <button class="btn btn-ghost btn-icon" aria-label="Back"
@@ -401,6 +468,7 @@ async function rename() {
       (<a href="https://tectonic-typesetting.github.io" target="_blank" rel="noopener">tectonic</a>
       is a single binary) — Word export works without one.
     </p>
+    <p v-if="partialError" class="error-text small ms-note">{{ partialError }}</p>
     <p v-if="compileError" class="error-text small ms-note">{{ compileError }}</p>
     <p v-else-if="exportNote" class="muted small ms-note">{{ exportNote }}</p>
 

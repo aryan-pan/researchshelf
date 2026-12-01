@@ -13,6 +13,7 @@ const searching = ref(false)
 const searched = ref(false)
 
 let timer = null
+let searchRequest = 0
 
 const LATEX_ESCAPES = {
   '\\': '\\textbackslash{}',
@@ -34,21 +35,26 @@ watch(query, () => {
 onBeforeUnmount(() => clearTimeout(timer))
 
 async function search() {
+  const request = ++searchRequest
   const q = query.value.trim()
   if (q.length < 2) {
     results.value = []
     searched.value = false
+    searching.value = false
     return
   }
   searching.value = true
+  let found = []
   try {
-    results.value = await api(`/api/evidence?q=${encodeURIComponent(q)}`)
-    searched.value = true
+    found = await api(`/api/evidence?q=${encodeURIComponent(q)}`)
   } catch {
-    results.value = []
-  } finally {
-    searching.value = false
+    found = []
   }
+  // Only the newest query may fill the list.
+  if (request !== searchRequest) return
+  results.value = found
+  searched.value = true
+  searching.value = false
 }
 
 function openPicker() {

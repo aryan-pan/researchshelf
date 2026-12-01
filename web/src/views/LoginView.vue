@@ -2,6 +2,7 @@
 import { onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { api, loadCurrentUser, setToken } from '../api.js'
+import { loadPrefs } from '../prefs.js'
 
 const router = useRouter()
 const setupRequired = ref(false)
@@ -40,7 +41,7 @@ async function submit() {
       body: { email: email.value, password: password.value },
     })
     setToken(result.token)
-    await loadCurrentUser()
+    await Promise.all([loadCurrentUser(), loadPrefs()])
     router.push('/')
   } catch (e) {
     error.value = e.message

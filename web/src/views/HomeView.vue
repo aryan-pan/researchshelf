@@ -34,7 +34,7 @@ const steps = computed(() => {
     {
       key: 'manuscript', label: 'Write a manuscript', done: manuscripts.value.length > 0,
       hint: 'Draft in the browser and cite straight from your shelf.',
-      cta: 'New manuscript', act: () => { form.value = {}; formError.value = ''; showNewManuscript.value = true },
+      cta: 'New manuscript', act: () => { form.value = { mode: 'rich' }; formError.value = ''; showNewManuscript.value = true },
     },
   ]
 })
@@ -54,20 +54,25 @@ const manuscripts = ref([])
 const form = ref({})
 const formError = ref('')
 const busy = ref(false)
+const loadError = ref('')
 
 onMounted(load)
 
 async function load() {
-  const [libs, projs, cont, mss] = await Promise.all([
+  loadError.value = ''
+  const results = await Promise.allSettled([
     api('/api/libraries'),
     api('/api/projects'),
     api('/api/me/reading'),
     api('/api/manuscripts'),
   ])
+  const [libs, projs, cont, mss] = results.map((r) => (r.status === 'fulfilled' ? r.value : []))
   libraries.value = libs
   projects.value = projs
   reading.value = cont
   manuscripts.value = mss
+  const failed = results.find((r) => r.status === 'rejected')
+  if (failed) loadError.value = `Some of your shelf couldn't load: ${failed.reason.message}`
   loaded.value = true
 }
 
@@ -144,6 +149,7 @@ async function createProject() {
 
 <template>
   <div v-if="loaded" class="home">
+    <p v-if="loadError" class="error-text">{{ loadError }}</p>
     <section v-if="showOnboard" class="card onboard">
       <div class="onboard-head">
         <div>
