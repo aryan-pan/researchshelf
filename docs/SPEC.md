@@ -783,7 +783,8 @@ many cite them and added by identifier in one click).
   and remote endpoints are disclosed before anything is sent.
 
 **Next — reading depth**
-Citation refresh as a background job for large libraries.
+Project discovery refresh as a background job (keyword and feed discovery
+still runs inside the request).
 
 **Then — research intelligence**
 More discovery sources (OpenAlex author alerts, Crossref); optional
