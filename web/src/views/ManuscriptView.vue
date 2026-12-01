@@ -13,6 +13,7 @@ import Modal from '../components/Modal.vue'
 import ManuscriptAudit from '../components/ManuscriptAudit.vue'
 import CitationSuggestions from '../components/CitationSuggestions.vue'
 import EvidencePicker from '../components/EvidencePicker.vue'
+import RelatedWorkDraft from '../components/RelatedWorkDraft.vue'
 const showAudit = ref(false)
 
 const props = defineProps({ id: String })
@@ -434,6 +435,7 @@ async function rename() {
         <span v-if="rich" class="muted small word-count">{{ words }} words</span>
         <button class="btn" @click="openCite">❝ Cite</button>
         <EvidencePicker :rich="rich" @insert="insertAtCursor" />
+        <RelatedWorkDraft :manuscript-id="manuscript.id" :rich="rich" @insert="insertAtCursor" />
         <button class="btn" :class="{ 'panel-toggle-active': showAudit }"
           title="Check this draft before you submit it"
           @click="showAudit = true">✓ Check draft</button>
@@ -597,8 +599,10 @@ async function rename() {
   background: var(--bg);
   border-bottom: 1px solid var(--border);
   flex: none;
+  flex-wrap: wrap;
 }
 .ms-title {
+  min-width: 0;
   font-size: 15px;
   font-weight: 600;
   color: var(--text);
@@ -608,7 +612,14 @@ async function rename() {
 }
 .ms-title:hover { text-decoration: underline; }
 .save-state { flex: 1; }
-.ms-actions { display: flex; align-items: center; gap: 8px; flex: none; }
+.ms-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
 .word-count { white-space: nowrap; }
 .panel-toggle-active { color: var(--accent-text); background: var(--accent-soft); }
 .ms-note { padding: 8px 14px; background: var(--bg); }
@@ -700,6 +711,7 @@ async function rename() {
   font-size: 13px;
 }
 @media (max-width: 800px) {
+  .ms-actions { flex-basis: 100%; justify-content: flex-start; }
   .ms-body { flex-direction: column; }
   .editor-pane { border-right: 0; border-bottom: 1px solid var(--border); }
 }
