@@ -27,7 +27,7 @@ from ..models import (
     User,
 )
 from ..schemas import MineHit, SearchResult
-from ..server_settings import discovery_enabled, get_setting
+from ..server_settings import get_bool, get_float, get_int, get_setting
 
 router = APIRouter(prefix="/api", tags=["search"])
 
@@ -185,25 +185,44 @@ def search_papers(
     """Search arXiv and OpenAlex; interleave and de-duplicate by identifier
     or title so both sources show near the top. Short queries return
     nothing rather than flooding the services."""
-    if not discovery_enabled(db):
+    if not get_bool(db, "external_search_enabled"):
         raise HTTPException(
             status.HTTP_403_FORBIDDEN,
             "Searching arXiv and OpenAlex is turned off on this server "
-            "(an admin can enable it under Settings → Server).",
+            "(an admin can enable Find papers under Settings → Server).",
+        )
+    use_arxiv = get_bool(db, "discovery_arxiv_enabled")
+    use_openalex = get_bool(db, "discovery_openalex_enabled")
+    if not (use_arxiv or use_openalex):
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN,
+            "Both search sources (arXiv and OpenAlex) are turned off on this server "
+            "(an admin can enable them under Settings → Server).",
         )
     q = q.strip()
     if len(q) < 3:
         return []
     email = get_setting(db, "contact_email")
+    per_source = get_int(db, "search_max_results")
+    timeout = get_float(db, "external_timeout")
     # Independent services: searching them back-to-back doubles the wait on
     # the most interactive action in the app.
     with ThreadPoolExecutor(max_workers=2) as pool:
-        arxiv_future = pool.submit(discovery.fetch_arxiv, [q], max_results=12)
-        openalex_future = pool.submit(
-            discovery.fetch_openalex, [q], email=email, max_results=12
+        arxiv_future = (
+            pool.submit(discovery.fetch_arxiv, [q], max_results=per_source, timeout=timeout)
+            if use_arxiv
+            else None
         )
-        arxiv = arxiv_future.result()
-        openalex = openalex_future.result()
+        openalex_future = (
+            pool.submit(
+                discovery.fetch_openalex, [q], email=email, max_results=per_source,
+                timeout=timeout,
+            )
+            if use_openalex
+            else None
+        )
+        arxiv = arxiv_future.result() if arxiv_future else []
+        openalex = openalex_future.result() if openalex_future else []
 
     seen: set[str] = set()
     merged: list[dict] = []
@@ -216,4 +235,4 @@ def search_papers(
                 continue
             seen.add(key)
             merged.append(result)
-    return merged[:24]
+    return merged[: 2 * per_source]

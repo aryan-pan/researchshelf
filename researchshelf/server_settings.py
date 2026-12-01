@@ -1,75 +1,155 @@
-"""Admin-editable server settings stored in the database. An empty value
-means "use the environment/config default"."""
+"""Admin-editable server settings stored in the database.
+
+Each value is a string row keyed by name; `settings_registry` declares every
+key, its type, default and bounds. Read raw strings with `all_settings` /
+`get_setting`, or typed values with `get_bool` / `get_int` / `get_float` /
+`get_str` (and `conf_value` for a dict already loaded with
+`all_settings`). Typed reads clamp to the declared bounds and fall back to
+the default when a stored value is unreadable.
+"""
 
 from dataclasses import replace
+from typing import Any
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from .config import Settings
 from .models import ServerSetting
+from .settings_registry import DEFAULTS, REGISTRY, parse
 
-DEFAULTS = {
-    "server_name": "",  # empty → "ResearchShelf"
-    "registration_open": "0",  # "1" → anyone can self-register (as non-admin)
-    "crossref_enabled": "",  # ""/unset → follow env; "0"/"1" override
-    "discovery_enabled": "1",  # arXiv/OpenAlex project-inbox discovery
-    "research_integrity_enabled": "1",  # retraction watch, preprint→published, cited-by counts
-    "contact_email": "",  # sent to Unpaywall/OpenAlex polite pools
-    "grobid_url": "",  # e.g. http://localhost:8070 — offline reference extraction
-    "elsevier_api_key": "",  # publisher metadata fallbacks for the resolver
-    "springer_api_key": "",
-    "ieee_api_key": "",
-    "tts_provider": "",  # ""=off, "kokoro" (local), "openai", "elevenlabs"
-    "tts_voice": "",  # provider-specific voice id; empty → provider default
-    "openai_api_key": "",
-    "elevenlabs_api_key": "",
-    "llm_provider": "",  # ""=off, "ollama" (local), "openai_compatible"
-    "llm_base_url": "",  # empty → http://localhost:11434 for ollama
-    "llm_model": "",  # e.g. llama3.1:8b
-    "llm_api_key": "",  # optional, openai_compatible only; masked when read back
-    "llm_max_tokens": "1200",  # cap on the length of one draft
-}
+__all__ = ["DEFAULTS"]
+
+
+def _stored(db: Session) -> dict[str, str]:
+    return {s.key: s.value for s in db.scalars(select(ServerSetting))}
+
+
+def _resolve(stored: dict[str, str], key: str) -> str:
+    if key in stored:
+        return stored[key]
+    inherits = REGISTRY[key].inherits
+    if inherits and inherits in stored:
+        return stored[inherits]
+    return DEFAULTS[key]
 
 
 def all_settings(db: Session) -> dict[str, str]:
-    stored = {s.key: s.value for s in db.scalars(select(ServerSetting))}
-    return {key: stored.get(key, default) for key, default in DEFAULTS.items()}
+    stored = _stored(db)
+    return {key: _resolve(stored, key) for key in DEFAULTS}
 
 
 def get_setting(db: Session, key: str) -> str:
     row = db.get(ServerSetting, key)
-    return row.value if row is not None else DEFAULTS[key]
+    if row is not None:
+        return row.value
+    inherits = REGISTRY[key].inherits
+    if inherits:
+        parent = db.get(ServerSetting, inherits)
+        if parent is not None:
+            return parent.value
+    return DEFAULTS[key]
+
+
+def conf_value(conf: dict[str, str], key: str) -> Any:
+    """Typed value of a setting from a dict loaded with `all_settings`."""
+    return parse(REGISTRY[key], conf.get(key, DEFAULTS[key]))
+
+
+def value(db: Session, key: str) -> Any:
+    return parse(REGISTRY[key], get_setting(db, key))
+
+
+def get_bool(db: Session, key: str) -> bool:
+    return bool(value(db, key))
+
+
+def get_int(db: Session, key: str) -> int:
+    return int(value(db, key))
+
+
+def get_float(db: Session, key: str) -> float:
+    return float(value(db, key))
+
+
+def get_str(db: Session, key: str) -> str:
+    return value(db, key) or ""
 
 
 def update_settings(db: Session, updates: dict[str, str]) -> dict[str, str]:
-    for key, value in updates.items():
+    for key, new_value in updates.items():
         if key not in DEFAULTS:
             continue
         row = db.get(ServerSetting, key)
         if row is None:
-            db.add(ServerSetting(key=key, value=value))
+            db.add(ServerSetting(key=key, value=new_value))
         else:
-            row.value = value
+            row.value = new_value
     db.commit()
     return all_settings(db)
 
 
 def effective_settings(db: Session, settings: Settings) -> Settings:
-    """Config with the admin's Crossref override applied."""
-    override = get_setting(db, "crossref_enabled")
-    if override in ("0", "1"):
-        return replace(settings, crossref_enabled=override == "1")
-    return settings
+    """Config with the admin's overrides of environment-backed settings
+    applied (Crossref on/off and its timeout). Empty values follow the
+    environment."""
+    overrides = {}
+    for key in ("crossref_enabled", "crossref_timeout"):
+        typed = value(db, key)
+        if typed is not None:
+            overrides[REGISTRY[key].env_attr] = typed
+    return replace(settings, **overrides) if overrides else settings
+
+
+def env_values(settings: Settings) -> dict[str, Any]:
+    """The environment's value for every env-backed setting."""
+    return {
+        s.env_attr: getattr(settings, s.env_attr)
+        for s in REGISTRY.values()
+        if s.env_attr
+    }
 
 
 def registration_open(db: Session) -> bool:
-    return get_setting(db, "registration_open") == "1"
+    return get_bool(db, "registration_open")
 
 
 def discovery_enabled(db: Session) -> bool:
-    return get_setting(db, "discovery_enabled") != "0"
+    return get_bool(db, "discovery_enabled")
 
 
 def server_name(db: Session) -> str:
-    return get_setting(db, "server_name") or "ResearchShelf"
+    return get_str(db, "server_name") or "ResearchShelf"
+
+
+def reader(sessionmaker, key: str):
+    """A zero-argument function returning a setting's current typed value
+    from a fresh session — for long-lived threads that must pick up an
+    admin's change without a restart."""
+
+    def read() -> Any:
+        db = sessionmaker()
+        try:
+            return value(db, key)
+        finally:
+            db.close()
+
+    return read
+
+
+def oversized_upload(db: Session, uploads) -> str | None:
+    """A plain-language refusal if any upload exceeds the admin's size
+    limit (``upload_max_mb``, 0 = none), else None. Checked before anything
+    is written, so a refused batch leaves nothing behind."""
+    limit_mb = get_int(db, "upload_max_mb")
+    if not limit_mb:
+        return None
+    for upload in uploads:
+        size = upload.size
+        if size is None:
+            size = len(upload.file.read())
+            upload.file.seek(0)
+        if size > limit_mb * 1024 * 1024:
+            name = upload.filename or "A file"
+            return f"{name} is larger than this server's {limit_mb} MB upload limit."
+    return None

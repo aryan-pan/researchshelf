@@ -27,14 +27,8 @@ def as_utc(value: datetime | None) -> datetime | None:
 def session_ttl_days(db: Session, settings: Settings) -> int:
     """How long a new sign-in lasts: the admin's `session_ttl_days` server
     setting when one is set, else `RESEARCHSHELF_TOKEN_TTL_DAYS`."""
-    if "session_ttl_days" in server_settings.DEFAULTS:
-        try:
-            days = int(str(server_settings.get_setting(db, "session_ttl_days")).strip())
-        except (TypeError, ValueError):
-            days = 0
-        if days > 0:
-            return days
-    return settings.token_ttl_days
+    days = server_settings.value(db, "session_ttl_days")
+    return days if days else settings.token_ttl_days
 
 
 def start_session(

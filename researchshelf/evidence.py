@@ -17,11 +17,13 @@ from sqlalchemy.orm import Session
 
 from .latex import papers_with_citekeys
 from .models import Annotation, Note, Paper, User
+from .server_settings import get_int
+from .settings_registry import default_value
 
 DEFAULT_LIMIT = 20
-MAX_LIMIT = 50
+MAX_LIMIT = default_value("evidence_max_results")
 MIN_QUERY = 2
-SNIPPET_CHARS = 260
+SNIPPET_CHARS = default_value("evidence_snippet_chars")
 
 
 def _like(q: str) -> str:
@@ -35,15 +37,15 @@ def _collapse(value: str) -> str:
     return " ".join((value or "").split())
 
 
-def _excerpt(content: str, q: str) -> str:
+def _excerpt(content: str, q: str, size: int = SNIPPET_CHARS) -> str:
     """The part of a note worth quoting: a window around the match rather
     than the whole document, trimmed to word boundaries."""
     text = _collapse(content)
-    if len(text) <= SNIPPET_CHARS:
+    if len(text) <= size:
         return text
     found = text.lower().find(q.lower())
-    start = max(0, found - SNIPPET_CHARS // 3) if found >= 0 else 0
-    end = min(len(text), start + SNIPPET_CHARS)
+    start = max(0, found - size // 3) if found >= 0 else 0
+    end = min(len(text), start + size)
     if start:
         space = text.find(" ", start)
         start = space + 1 if 0 <= space < end else start
@@ -78,7 +80,8 @@ def search_evidence(
     over a personal corpus is both adequate and exact.
     """
     q = q.strip()
-    limit = max(1, min(limit, MAX_LIMIT))
+    limit = max(1, min(limit, get_int(db, "evidence_max_results")))
+    snippet = get_int(db, "evidence_snippet_chars")
     if len(q) < MIN_QUERY:
         return []
 
@@ -130,7 +133,7 @@ def search_evidence(
         if entry is None:
             continue
         paper, citekey = entry
-        passage = _excerpt(note.content_md, q)
+        passage = _excerpt(note.content_md, q, snippet)
         if not passage:
             continue
         hits.append((note.updated_at, _hit("note", paper, citekey, None, passage)))

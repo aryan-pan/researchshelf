@@ -23,14 +23,8 @@ from .manuscript_audit import _CITE_RE, cited_keys, manuscript_source
 from .models import Annotation, Manuscript, Note, Paper, ProjectPaper, User
 from .richtext import _INLINE_RE, _cite_keys
 from .richtext import cited_keys as markdown_cited_keys
+from .server_settings import DEFAULTS, conf_value
 
-MAX_PAPERS = 40
-CONTEXT_BUDGET = 20_000  # characters of paper context across the whole prompt
-MIN_PAPER_CHARS = 700
-ABSTRACT_CHARS = 1_500
-NOTE_CHARS = 1_200
-HIGHLIGHT_CHARS = 300
-MAX_HIGHLIGHTS = 8
 MAX_AUTHORS = 6
 
 DEFAULT_INSTRUCTION = (
@@ -90,11 +84,16 @@ def _candidate(paper: Paper, key: str, cited: bool) -> dict:
 
 
 def select_papers(
-    db: Session, user: User, manuscript: Manuscript, paper_ids: list[int] | None
+    db: Session,
+    user: User,
+    manuscript: Manuscript,
+    paper_ids: list[int] | None,
+    conf: dict[str, str] = DEFAULTS,
 ) -> tuple[list[tuple[Paper, str]], int]:
     """The (paper, citekey) pairs to draft from, and how many requested ids
     were dropped because the caller can't read them. No ids → the papers
     the manuscript already cites."""
+    limit = conf_value(conf, "drafting_max_papers")
     citable = papers_with_citekeys(db, user)
     if paper_ids is None:
         by_key = {key: paper for paper, key in citable}
@@ -102,33 +101,49 @@ def select_papers(
         for key in cited_keys(manuscript_source(db, manuscript)):
             if key in by_key:
                 chosen.append((by_key[key], key))
-        return chosen[:MAX_PAPERS], 0
+        return chosen[:limit], 0
     by_id = {paper.id: (paper, key) for paper, key in citable}
     wanted = list(dict.fromkeys(paper_ids))
     chosen = [by_id[pid] for pid in wanted if pid in by_id]
-    return chosen[:MAX_PAPERS], len(wanted) - len(chosen)
+    return chosen[:limit], len(wanted) - len(chosen)
 
 
-def paper_context(db: Session, user: User, chosen: list[tuple[Paper, str]]) -> list[str]:
+def paper_context(
+    db: Session,
+    user: User,
+    chosen: list[tuple[Paper, str]],
+    conf: dict[str, str] = DEFAULTS,
+) -> list[str]:
     """One text block per paper: metadata, abstract, and the requesting
-    user's own note and highlights — never anyone else's."""
+    user's own note and highlights — never anyone else's, and only as far
+    as the admin's privacy switches allow."""
     ids = [paper.id for paper, _ in chosen]
-    notes = {
-        n.paper_id: n.content_md
-        for n in db.scalars(
-            select(Note).where(Note.user_id == user.id, Note.paper_id.in_(ids))
-        )
-    }
+    notes: dict[int, str] = {}
+    if conf_value(conf, "drafting_include_notes"):
+        notes = {
+            n.paper_id: n.content_md
+            for n in db.scalars(
+                select(Note).where(Note.user_id == user.id, Note.paper_id.in_(ids))
+            )
+        }
     highlights: dict[int, list[Annotation]] = {}
-    for ann in db.scalars(
-        select(Annotation)
-        .where(Annotation.user_id == user.id, Annotation.paper_id.in_(ids))
-        .order_by(Annotation.paper_id, Annotation.page, Annotation.id)
-    ):
-        if ann.quote.strip():
-            highlights.setdefault(ann.paper_id, []).append(ann)
+    if conf_value(conf, "drafting_include_highlights"):
+        for ann in db.scalars(
+            select(Annotation)
+            .where(Annotation.user_id == user.id, Annotation.paper_id.in_(ids))
+            .order_by(Annotation.paper_id, Annotation.page, Annotation.id)
+        ):
+            if ann.quote.strip():
+                highlights.setdefault(ann.paper_id, []).append(ann)
 
-    share = max(MIN_PAPER_CHARS, CONTEXT_BUDGET // max(1, len(chosen)))
+    abstract_chars = conf_value(conf, "drafting_abstract_chars")
+    note_chars = conf_value(conf, "drafting_note_chars")
+    highlight_chars = conf_value(conf, "drafting_highlight_chars")
+    max_highlights = conf_value(conf, "drafting_max_highlights")
+    share = max(
+        conf_value(conf, "drafting_min_paper_chars"),
+        conf_value(conf, "drafting_context_chars") // max(1, len(chosen)),
+    )
     blocks = []
     for paper, key in chosen:
         authors = paper.authors[:MAX_AUTHORS]
@@ -142,20 +157,24 @@ def paper_context(db: Session, user: User, chosen: list[tuple[Paper, str]]) -> l
         if where:
             lines.append(f"Published: {_clip(where, 200)}")
         if (paper.abstract or "").strip():
-            lines.append(f"Abstract: {_clip(paper.abstract, ABSTRACT_CHARS)}")
+            lines.append(f"Abstract: {_clip(paper.abstract, abstract_chars)}")
         if (notes.get(paper.id) or "").strip():
-            lines.append(f"Author's own note: {_clip(notes[paper.id], NOTE_CHARS)}")
-        quotes = highlights.get(paper.id, [])[:MAX_HIGHLIGHTS]
+            lines.append(f"Author's own note: {_clip(notes[paper.id], note_chars)}")
+        quotes = highlights.get(paper.id, [])[:max_highlights]
         if quotes:
             lines.append("Author's own highlights:")
-            lines += [f'- "{_clip(a.quote, HIGHLIGHT_CHARS)}" (p. {a.page})' for a in quotes]
+            lines += [f'- "{_clip(a.quote, highlight_chars)}" (p. {a.page})' for a in quotes]
         block = "\n".join(lines)
         blocks.append(block if len(block) <= share else block[: share - 1].rstrip() + "…")
     return blocks
 
 
 def build_prompt(
-    blocks: list[str], rich: bool, instruction: str, manuscript_name: str
+    blocks: list[str],
+    rich: bool,
+    instruction: str,
+    manuscript_name: str,
+    conf: dict[str, str] = DEFAULTS,
 ) -> tuple[str, str]:
     if rich:
         syntax = "[@key] — several at once as [@key1; @key2]"
@@ -173,9 +192,10 @@ def build_prompt(
         f"support. {form} Return only the section text, ready to paste — no "
         "preamble and no heading unless the author asks for one."
     )
+    default = conf_value(conf, "drafting_instruction").strip() or DEFAULT_INSTRUCTION
     prompt = (
         f"Manuscript: {manuscript_name}\n"
-        f"Author's instruction: {instruction.strip() or DEFAULT_INSTRUCTION}\n\n"
+        f"Author's instruction: {instruction.strip() or default}\n\n"
         "Papers you may cite (cite only these keys):\n\n" + "\n\n".join(blocks)
     )
     return system, prompt

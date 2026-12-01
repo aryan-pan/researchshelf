@@ -343,7 +343,7 @@ def test_project_collaborator_cannot_reach_papers_from_libraries_they_cannot_rea
     # read (GROBID would otherwise parse the private PDF on their behalf).
     fetched: list[str] = []
 
-    def fake_s2(doi, arxiv_id):
+    def fake_s2(doi, arxiv_id, **_):
         fetched.append(doi)
         return []
 

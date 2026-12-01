@@ -32,12 +32,14 @@ from sqlalchemy.orm import Session
 from .citations import MIN_TITLE_KEY_LEN, match_keys
 from .dedupe import normalized_title
 from .models import Paper, PaperBibliography, PaperOcr, PaperReference
+from .server_settings import get_int
+from .settings_registry import default_value
 
 logger = logging.getLogger(__name__)
 
-MAX_ENTRY_CHARS = 700
-MAX_ENTRIES = 600
-MAX_RANGE = 60
+MAX_ENTRY_CHARS = default_value("bibliography_max_entry_chars")
+MAX_ENTRIES = default_value("bibliography_max_entries")
+MAX_RANGE = default_value("bibliography_max_range")
 
 _HEADING = re.compile(
     r"^\s*(?:\d{1,2}\.?\s+|[IVX]{1,4}\.\s+)?"
@@ -116,13 +118,13 @@ def reference_section(text: str) -> str:
     return text[start : end_match.start() if end_match else len(text)]
 
 
-def _split_numbered(section: str) -> list[tuple[int, str]]:
+def _split_numbered(section: str, max_entries: int = MAX_ENTRIES) -> list[tuple[int, str]]:
     """Entries labelled [1] [2] … (or 1. 2. … at line starts), found in
     sequence so a stray number inside an entry can't start a new one."""
     for pattern in (r"\[{n}\]", r"(?:^|\n)\s*{n}\.\s"):
         positions = []
         cursor, n = 0, 1
-        while n <= MAX_ENTRIES:
+        while n <= max_entries:
             match = re.compile(pattern.format(n=n)).search(section, cursor)
             if match is None:
                 break
@@ -151,7 +153,7 @@ _ENTRY_START = re.compile(
 )
 
 
-def _split_author_year(section: str) -> list[str]:
+def _split_author_year(section: str, max_entries: int = MAX_ENTRIES) -> list[str]:
     """Unnumbered entries: a line starts a new entry when it looks like an
     author list and the entry so far already holds a year and ends a
     sentence. Hanging indents are lost in extracted text, so this is a
@@ -170,7 +172,7 @@ def _split_author_year(section: str) -> list[str]:
             entries.append([line])
         else:
             current.append(line)
-    return ["\n".join(lines) for lines in entries][:MAX_ENTRIES]
+    return ["\n".join(lines) for lines in entries][:max_entries]
 
 
 def _fold(word: str) -> str:
@@ -193,8 +195,8 @@ def _first_author(text: str) -> str:
     return ""
 
 
-def _entry(number: int | None, raw: str) -> dict:
-    text = _join_lines(raw)[:MAX_ENTRY_CHARS].strip()
+def _entry(number: int | None, raw: str, max_chars: int = MAX_ENTRY_CHARS) -> dict:
+    text = _join_lines(raw)[:max_chars].strip()
     year = _YEAR.search(text)
     doi = _DOI.search(text)
     arxiv = _ARXIV.search(text)
@@ -209,18 +211,22 @@ def _entry(number: int | None, raw: str) -> dict:
     }
 
 
-def parse_bibliography(text: str) -> dict:
+def parse_bibliography(
+    text: str, max_entries: int = MAX_ENTRIES, max_entry_chars: int = MAX_ENTRY_CHARS
+) -> dict:
     """{"style": "numbered" | "author_year" | "none", "entries": [...]}"""
     section = reference_section(text)
     if not section.strip():
         return {"style": "none", "entries": []}
-    numbered = _split_numbered(section)
+    numbered = _split_numbered(section, max_entries)
     if numbered:
         return {
             "style": "numbered",
-            "entries": [_entry(number, body) for number, body in numbered],
+            "entries": [_entry(number, body, max_entry_chars) for number, body in numbered],
         }
-    entries = [_entry(None, raw) for raw in _split_author_year(section)]
+    entries = [
+        _entry(None, raw, max_entry_chars) for raw in _split_author_year(section, max_entries)
+    ]
     keyed = [e for e in entries if e["first_author"] and e["year"]]
     if len(keyed) >= 3:
         return {"style": "author_year", "entries": entries}
@@ -233,7 +239,15 @@ def parse_bibliography(text: str) -> dict:
 def build(db: Session, paper: Paper, data_dir: Path) -> dict:
     """Parse and cache the paper's bibliography. Runs in a job."""
     text = pdf_text(paper) or _ocr_text(db, paper, data_dir)
-    parsed = parse_bibliography(text) if text else {"style": "none", "entries": []}
+    parsed = (
+        parse_bibliography(
+            text,
+            get_int(db, "bibliography_max_entries"),
+            get_int(db, "bibliography_max_entry_chars"),
+        )
+        if text
+        else {"style": "none", "entries": []}
+    )
     row = db.scalar(select(PaperBibliography).where(PaperBibliography.paper_id == paper.id))
     if row is None:
         row = PaperBibliography(paper_id=paper.id)
@@ -265,7 +279,7 @@ def remove(db: Session, paper_id: int) -> None:
 # ---------- markers ----------
 
 
-def parse_numeric_marker(marker: str) -> list[int]:
+def parse_numeric_marker(marker: str, max_range: int = MAX_RANGE) -> list[int]:
     """[14] → [14]; [3, 7–9] → [3, 7, 8, 9]. Empty if not a numeric marker."""
     match = _NUMERIC_MARKER.match(marker.strip())
     if not match:
@@ -275,7 +289,7 @@ def parse_numeric_marker(marker: str) -> list[int]:
         bounds = [int(b) for b in re.split("[" + _DASHES + "]", part) if b.strip()]
         if len(bounds) == 1:
             values = bounds
-        elif len(bounds) == 2 and bounds[0] <= bounds[1] <= bounds[0] + MAX_RANGE:
+        elif len(bounds) == 2 and bounds[0] <= bounds[1] <= bounds[0] + max_range:
             values = list(range(bounds[0], bounds[1] + 1))
         else:
             return []
@@ -311,12 +325,18 @@ def parse_author_year_marker(marker: str, context: str = "") -> list[tuple[str, 
     return cites
 
 
-def entries_for_marker(style: str, entries: list[dict], marker: str, context: str = "") -> list[dict]:
+def entries_for_marker(
+    style: str,
+    entries: list[dict],
+    marker: str,
+    context: str = "",
+    max_range: int = MAX_RANGE,
+) -> list[dict]:
     """The bibliography entries a clicked marker cites. Unmappable markers
     (out of range, ambiguous author–year) map to nothing."""
     if style == "numbered":
         by_number = {e["number"]: e for e in entries}
-        return [by_number[n] for n in parse_numeric_marker(marker) if n in by_number]
+        return [by_number[n] for n in parse_numeric_marker(marker, max_range) if n in by_number]
     if style == "author_year":
         found = []
         for surname, year, suffix in parse_author_year_marker(marker, context):

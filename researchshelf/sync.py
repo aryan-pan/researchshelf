@@ -10,11 +10,13 @@ from datetime import datetime, timedelta, timezone
 from sqlalchemy import select
 
 from .models import Library, LibrarySync
+from .server_settings import reader
+from .settings_registry import default_value
 from .zotero import import_zotero
 
 logger = logging.getLogger(__name__)
 
-POLL_SECONDS = 60
+POLL_SECONDS = default_value("sync_poll_seconds")
 
 
 def run_due_syncs(sessionmaker) -> int:
@@ -59,6 +61,16 @@ def run_sync(db, sync: LibrarySync, library: Library) -> dict:
     return report
 
 
+def poll_seconds(sessionmaker) -> int:
+    """The scheduler's wait between checks, read fresh each time so an
+    admin's change applies from the next check without a restart."""
+    try:
+        return reader(sessionmaker, "sync_poll_seconds")()
+    except Exception:
+        logger.exception("reading sync_poll_seconds failed")
+        return POLL_SECONDS
+
+
 def start_scheduler(sessionmaker) -> threading.Thread:
     def loop() -> None:
         while True:
@@ -66,7 +78,7 @@ def start_scheduler(sessionmaker) -> threading.Thread:
                 run_due_syncs(sessionmaker)
             except Exception:
                 logger.exception("zotero sync scheduler tick failed")
-            event.wait(POLL_SECONDS)
+            event.wait(poll_seconds(sessionmaker))
 
     event = threading.Event()
     thread = threading.Thread(target=loop, daemon=True, name="zotero-sync")

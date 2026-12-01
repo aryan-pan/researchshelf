@@ -80,7 +80,7 @@ def _stub_arxiv_fetch(monkeypatch):
 
     use_real_fetcher(monkeypatch, resolver, "_arxiv_metadata")
     monkeypatch.setattr(resolver.httpx, "get", lambda *a, **kw: FakeResponse())
-    monkeypatch.setattr(resolver, "_download_pdf", lambda url, timeout=60: pdf_bytes("Reformer"))
+    monkeypatch.setattr(resolver, "_download_pdf", lambda url, **kw: pdf_bytes("Reformer"))
 
 
 def test_resolve_arxiv_id_adds_paper(

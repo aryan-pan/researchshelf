@@ -70,7 +70,7 @@ def test_run_ocr_stores_text_indexes_and_cleans_up(
     needing tesseract installed, by stubbing the actual recognition call."""
     from conftest import scan
 
-    monkeypatch.setattr(ocr, "_ocr_pdf_text", lambda pdf_path: "Recognized scanned text " * 10)
+    monkeypatch.setattr(ocr, "_ocr_pdf_text", lambda pdf_path, **_: "Recognized scanned text " * 10)
     monkeypatch.setattr(ocr, "ocr_available", lambda: (True, ""))
 
     library_id = create_library(client, admin_token, library_dir)
@@ -114,7 +114,7 @@ def test_run_ocr_no_readable_text_fails_the_job_with_a_clear_message(
 ):
     from conftest import scan
 
-    monkeypatch.setattr(ocr, "_ocr_pdf_text", lambda pdf_path: "")
+    monkeypatch.setattr(ocr, "_ocr_pdf_text", lambda pdf_path, **_: "")
     monkeypatch.setattr(ocr, "ocr_available", lambda: (True, ""))
 
     library_id = create_library(client, admin_token, library_dir)
@@ -143,7 +143,7 @@ def test_library_ocr_job_processes_only_textless_papers(
 ):
     from conftest import scan
 
-    monkeypatch.setattr(ocr, "_ocr_pdf_text", lambda pdf_path: "Recognized text " * 10)
+    monkeypatch.setattr(ocr, "_ocr_pdf_text", lambda pdf_path, **_: "Recognized text " * 10)
     monkeypatch.setattr(ocr, "ocr_available", lambda: (True, ""))
 
     library_id = create_library(client, admin_token, library_dir)

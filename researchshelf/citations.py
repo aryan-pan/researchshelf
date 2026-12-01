@@ -18,6 +18,7 @@ from sqlalchemy.orm import Session
 from . import grobid, integrity
 from .dedupe import normalized_title
 from .models import Paper, PaperReference, ReadingState, RetractionStatus
+from .server_settings import get_bool, get_float, get_str
 
 logger = logging.getLogger(__name__)
 
@@ -107,12 +108,17 @@ def replace_references(
     return added
 
 
-def refresh_papers(
-    db: Session, papers: list[Paper], pause: float = 0.15, grobid_url: str = ""
-) -> dict:
+def refresh_papers(db: Session, papers: list[Paper]) -> dict:
     """Fetch references for papers with none stored yet: Semantic Scholar
-    for papers with an identifier, then GROBID (when configured) parses the
-    PDF itself. Individual failures are counted, not fatal."""
+    for papers with an identifier (unless the admin turned it off), then
+    GROBID (when configured) parses the PDF itself. Settings are read from
+    ``db`` when the refresh runs. Individual failures are counted, not
+    fatal."""
+    use_s2 = get_bool(db, "semantic_scholar_enabled")
+    pause = get_float(db, "semantic_scholar_pause")
+    timeout = get_float(db, "external_timeout")
+    grobid_url = get_str(db, "grobid_url")
+    grobid_timeout = get_float(db, "grobid_timeout")
     updated = added_total = failed = 0
     existing = set(
         db.scalars(
@@ -125,9 +131,9 @@ def refresh_papers(
         if paper.id in existing:
             continue
         references, source, attempted = None, "", False
-        if paper.doi or paper.arxiv_id:
+        if use_s2 and (paper.doi or paper.arxiv_id):
             attempted = True
-            references = fetch_references_s2(paper.doi, paper.arxiv_id)
+            references = fetch_references_s2(paper.doi, paper.arxiv_id, timeout=timeout)
             source = "semanticscholar"
             if pause:
                 time.sleep(pause)
@@ -135,7 +141,7 @@ def refresh_papers(
             pdf = Path(paper.library.folder_path) / paper.file_path
             if pdf.is_file():
                 attempted = True
-                grobid_refs = grobid.extract_references(pdf, grobid_url)
+                grobid_refs = grobid.extract_references(pdf, grobid_url, timeout=grobid_timeout)
                 if grobid_refs:
                     references, source = grobid_refs, "grobid"
         if references:

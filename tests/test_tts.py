@@ -13,7 +13,7 @@ def test_speech_text_drops_bibliography_and_hyphenation(tmp_path, monkeypatch):
         + "Body sentence about attention. " * 50
         + "\n References \n[1] A. Author, Some Cited Paper, 2019.\n"
     )
-    monkeypatch.setattr(tts.fts, "extract_text", lambda path: raw)
+    monkeypatch.setattr(tts.fts, "extract_text", lambda path, *a, **kw: raw)
     text = tts.speech_text(tmp_path / "x.pdf")
     assert "hyphenated word" in text
     assert "Cited Paper" not in text
@@ -22,7 +22,7 @@ def test_speech_text_drops_bibliography_and_hyphenation(tmp_path, monkeypatch):
 
 def test_speech_text_keeps_early_references_mention(tmp_path, monkeypatch):
     raw = "See the References section for details.\n" + "Real content here. " * 100
-    monkeypatch.setattr(tts.fts, "extract_text", lambda path: raw)
+    monkeypatch.setattr(tts.fts, "extract_text", lambda path, *a, **kw: raw)
     assert "Real content" in tts.speech_text(tmp_path / "x.pdf")
 
 
@@ -63,7 +63,7 @@ def test_tts_job_produces_streamable_audio(
         headers=auth(admin_token),
     )
     monkeypatch.setattr(
-        tts, "_openai_chunk", lambda text, voice, key, timeout=300: b"FAKEMP3|"
+        tts, "_openai_chunk", lambda text, voice, key, **kw: b"FAKEMP3|"
     )
 
     job = client.post(f"/api/papers/{paper['id']}/audio", headers=auth(admin_token))
