@@ -392,9 +392,17 @@ its URL (fully offline, and covers papers without identifiers — TEI
 `biblStruct` entries are reduced to DOI/arXiv/title/year), or from agents.
 S2 is tried first per paper; GROBID picks up the papers S2 fails on. A
 refresh makes one request per paper, so it runs as a background job. The
-UI renders the graph with a dependency-free SVG force layout: nodes colored
-by the viewer's reading status, sized by in-set citation count, arrows
-pointing at the cited paper.
+UI renders the graph with a dependency-free SVG force layout, computed in
+the browser: papers are grouped into **clusters** by Louvain community
+detection over the citation links, each colored and named by the title
+words that set it apart (or colored by the viewer's reading status
+instead), sized by in-set citation count on a square-root scale, with
+arrows pointing at the cited paper. The view zooms (wheel, pinch, buttons,
+keys) and pans; circle sizes follow on-screen spacing, and labels are
+placed without overlaps, most-cited first, growing longer as you zoom in.
+Hovering a paper highlights its links; clicking a cluster focuses it.
+Papers with no links sit on a grid beside the clusters, hidden by default
+when any links exist.
 
 **Reading order** (`GET /api/projects/{id}/reading-order`, the "Where to
 start" panel on a project's Papers tab) uses the same project graph to rank
@@ -773,7 +781,8 @@ and tags), Zotero-connector capture relay, add-by-identifier with
 open-access PDF fetch (arXiv/Unpaywall) and publisher-API metadata
 fallbacks (Elsevier/Springer/IEEE), fileless entries with attach-PDF-later,
 GROBID reference extraction, full-text search with snippets, citation
-graphs and per-paper connections, direct PDF upload with drag-and-drop,
+graphs (zoomable, with automatic topic clusters) and
+per-paper connections, direct PDF upload with drag-and-drop,
 per-paper attachments, background jobs, admin console (users, API keys,
 server settings, integrations, theming), MCP server for agents
 (`researchshelf-mcp`), text-to-speech narration with an embedded player
