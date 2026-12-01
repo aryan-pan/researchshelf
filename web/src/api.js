@@ -10,10 +10,26 @@ export function setToken(value) {
 }
 
 export class ApiError extends Error {
-  constructor(status, detail) {
+  constructor(status, detail, fields = {}) {
     super(detail)
     this.status = status
+    // Validation errors (422) by field name: { field: message }.
+    this.fields = fields
+    this.retryAfter = null
   }
+}
+
+/** A FastAPI validation error list as { field: message }. */
+function fieldErrors(detail) {
+  const fields = {}
+  if (!Array.isArray(detail)) return fields
+  for (const item of detail) {
+    const field = Array.isArray(item?.loc) ? item.loc[item.loc.length - 1] : null
+    if (typeof field === 'string' && !fields[field]) {
+      fields[field] = String(item.msg || 'Invalid value').replace(/^Value error, /, '')
+    }
+  }
+  return fields
 }
 
 /** User-visible notice for failures that have no better place on the page. */
@@ -35,11 +51,18 @@ export async function checkResponse(resp, path) {
   }
   if (!resp.ok) {
     let detail = resp.statusText || `HTTP ${resp.status}`
+    let fields = {}
     try {
       const data = await resp.json()
       if (typeof data.detail === 'string') detail = data.detail
+      fields = fieldErrors(data.detail)
+      const first = Object.values(fields)[0]
+      if (first && typeof data.detail !== 'string') detail = first
     } catch {}
-    throw new ApiError(resp.status, detail)
+    const error = new ApiError(resp.status, detail, fields)
+    const retry = Number(resp.headers.get('Retry-After'))
+    if (retry > 0) error.retryAfter = retry
+    throw error
   }
   return resp
 }

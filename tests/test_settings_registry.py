@@ -745,6 +745,12 @@ def test_external_services_overview(client, admin_token):
     assert services["writing_model"]["remote"] is True
     for service in services.values():
         assert service["sends"] and service["used_for"] and service["settings"]
+        assert set(service["switches"]) <= set(service["settings"])
+        assert all(REGISTRY[key].type == "bool" for key in service["switches"])
+    assert services["discovery_arxiv"]["switches"] == [
+        "discovery_enabled", "discovery_arxiv_enabled",
+    ]
+    assert services["writing_model"]["switches"] == []
 
 
 def test_automation_overview(client, admin_token, library_dir: Path):
@@ -789,3 +795,16 @@ def test_setup_status_reflects_search_and_sharing(client, admin_token):
         discovery_openalex_enabled="0")
     assert items()["search"]["ready"] is False
     assert items()["discovery"]["ready"] is False
+
+
+def test_setup_items_point_at_the_settings_page_that_fixes_them(client, admin_token):
+    put(client, admin_token, crossref_enabled="0", discovery_enabled="0",
+        external_search_enabled="0", shares_enabled="0")
+    items = client.get("/api/setup-status", headers=auth(admin_token)).json()["items"]
+    assert items
+    for item in items:
+        assert item["section"] in (*SECTION_IDS, "api-keys"), item["key"]
+        if item["setting"] is not None:
+            assert REGISTRY[item["setting"]].section == item["section"], item["key"]
+        # The checklist lives on its own page now, so nothing is "below" it.
+        assert "below" not in (item["action"] or ""), item["key"]
