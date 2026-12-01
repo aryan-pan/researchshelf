@@ -639,3 +639,20 @@ class ClaimEvidence(Base):
     note: Mapped[str] = mapped_column(Text, default="")
     created_by: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class PaperBibliography(Base):
+    """A paper's own bibliography, parsed from its text by a background job
+    so the reader can resolve in-text citations without re-reading the PDF
+    per click. `file_sha256` records which PDF it was parsed from — a cache
+    for a different file is treated as missing. Derived data: removed with
+    its paper."""
+
+    __tablename__ = "paper_bibliographies"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    paper_id: Mapped[int] = mapped_column(ForeignKey("papers.id"), unique=True, index=True)
+    file_sha256: Mapped[str] = mapped_column(String(64), default="")
+    style: Mapped[str] = mapped_column(String(16), default="none")
+    entries_json: Mapped[str] = mapped_column(Text, default="[]")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
