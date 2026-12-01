@@ -1,7 +1,8 @@
 <script setup>
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { api, apiForm, currentUser, downloadBlob, reportError, token } from '../api.js'
 import { formatSize } from '../format.js'
+import { prefs } from '../prefs.js'
 
 const props = defineProps({ id: String })
 
@@ -32,7 +33,7 @@ const audio = ref(null)
 const audioBusy = ref(false)
 const audioError = ref('')
 const audioPlayer = ref(null)
-const playbackRate = ref(1)
+const playbackRate = ref(prefs.value.narration_speed)
 const ocrStatus = ref(null)
 const ocrBusy = ref(false)
 const ocrError = ref('')
@@ -300,6 +301,14 @@ async function removeAudio() {
 function setRate(rate) {
   playbackRate.value = rate
   if (audioPlayer.value) audioPlayer.value.playbackRate = rate
+}
+
+watch(() => prefs.value.narration_speed, setRate)
+
+function skip(seconds) {
+  const el = audioPlayer.value
+  if (!el) return
+  el.currentTime = Math.min(Math.max(0, el.currentTime + seconds), el.duration || Infinity)
 }
 
 function onAudioLoaded() {
@@ -581,6 +590,16 @@ async function saveEdit() {
           :src="audioSrc" @loadedmetadata="onAudioLoaded"
           @timeupdate="onAudioTime" @pause="saveAudioPosition"
         />
+        <div class="cite-actions skip-row">
+          <button
+            class="btn small-btn" :aria-label="`Back ${prefs.narration_skip_back_seconds} seconds`"
+            @click="skip(-prefs.narration_skip_back_seconds)"
+          >⟲ {{ prefs.narration_skip_back_seconds }}s</button>
+          <button
+            class="btn small-btn" :aria-label="`Forward ${prefs.narration_skip_forward_seconds} seconds`"
+            @click="skip(prefs.narration_skip_forward_seconds)"
+          >{{ prefs.narration_skip_forward_seconds }}s ⟳</button>
+        </div>
         <p class="muted small">
           Narrated with {{ audio.provider }} ({{ audio.voice }}) — picks up where
           you left off on this device.
@@ -828,6 +847,7 @@ async function saveEdit() {
 .hidden-input { display: none; }
 .audio-player { width: 100%; margin-bottom: 8px; }
 .rate-chip { min-height: 28px; padding: 2px 10px; font-size: 12.5px; }
+.skip-row { margin-bottom: 8px; }
 .listen-intro { margin-bottom: 12px; }
 .listen-error { margin-top: 8px; }
 .job-spinner {

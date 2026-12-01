@@ -15,7 +15,7 @@ const library = ref(null)
 const papers = ref([])
 const activity = ref([])
 const query = ref('')
-const statusFilter = ref('')
+const statusFilter = ref(prefs.value.library_default_filter === 'all' ? '' : prefs.value.library_default_filter)
 const scanReport = ref(null)
 const scanning = ref(false)
 const showMembers = ref(false)
@@ -99,6 +99,34 @@ const canEdit = computed(() =>
 )
 const canOwn = computed(() =>
   library.value && (library.value.my_role === 'owner' || currentUser.value?.is_admin)
+)
+
+const SORTS = [
+  { value: 'added_desc', label: 'Newest added' },
+  { value: 'added_asc', label: 'Oldest added' },
+  { value: 'title', label: 'Title' },
+  { value: 'author', label: 'First author' },
+  { value: 'year_desc', label: 'Year (newest)' },
+  { value: 'year_asc', label: 'Year (oldest)' },
+]
+const sortOrder = ref(prefs.value.library_sort)
+watch(() => prefs.value.library_sort, (value) => (sortOrder.value = value))
+watch(() => prefs.value.library_default_filter, (value) => {
+  statusFilter.value = value === 'all' ? '' : value
+})
+
+const byText = (a, b) => (a || '').localeCompare(b || '', undefined, { sensitivity: 'base' })
+const SORTERS = {
+  added_desc: (a, b) => b.added_at.localeCompare(a.added_at),
+  added_asc: (a, b) => a.added_at.localeCompare(b.added_at),
+  title: (a, b) => byText(a.title, b.title),
+  author: (a, b) => byText(a.authors?.[0], b.authors?.[0]) || byText(a.title, b.title),
+  // Papers without a year sort last either way.
+  year_desc: (a, b) => (b.year || -Infinity) - (a.year || -Infinity) || byText(a.title, b.title),
+  year_asc: (a, b) => (a.year || Infinity) - (b.year || Infinity) || byText(a.title, b.title),
+}
+const sortedPapers = computed(() =>
+  [...papers.value].sort(SORTERS[sortOrder.value] || SORTERS.added_desc)
 )
 
 const filters = [
@@ -806,6 +834,9 @@ function timeAgo(iso) {
               @click="statusFilter = f.value"
             >{{ f.label }}</button>
           </div>
+          <select v-model="sortOrder" class="collection-select" aria-label="Sort papers">
+            <option v-for="o in SORTS" :key="o.value" :value="o.value">{{ o.label }}</option>
+          </select>
           <select
             v-if="collections.length" v-model="collectionFilter"
             class="collection-select" aria-label="Collection"
@@ -844,7 +875,7 @@ function timeAgo(iso) {
         </div>
 
         <template v-if="viewMode === 'list'">
-          <PaperList v-if="papers.length" :papers="papers" />
+          <PaperList v-if="papers.length" :papers="sortedPapers" />
           <div v-else class="empty card">
             <span class="glyph">🔍</span>
             <template v-if="query || statusFilter">Nothing matches this filter.</template>

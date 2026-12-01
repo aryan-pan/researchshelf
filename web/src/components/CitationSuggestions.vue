@@ -1,6 +1,7 @@
 <script setup>
-import { onBeforeUnmount, onMounted, ref } from 'vue'
-import { api } from '../api.js'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { api, reportError } from '../api.js'
+import { prefs, savePrefs } from '../prefs.js'
 
 const props = defineProps({
   manuscriptId: { type: [String, Number], required: true },
@@ -13,8 +14,8 @@ const MIN_CHARS = 40
 const IDLE_MS = 1200
 const SENTENCE_KEYS = ['.', '!', '?', ':', 'Enter']
 
-const open = ref(localStorage.getItem('rs_cite_hints') !== 'off')
-const auto = ref(localStorage.getItem('rs_cite_auto') !== 'off')
+const open = computed(() => prefs.value.cite_panel_open)
+const auto = computed(() => prefs.value.cite_auto_suggest)
 const loading = ref(false)
 const error = ref('')
 const suggestions = ref([])
@@ -84,15 +85,20 @@ function insert(suggestion) {
   suggestions.value = suggestions.value.filter((s) => s.paper_id !== suggestion.paper_id)
 }
 
+watch(open, (isOpen) => {
+  if (isOpen && !asked.value) refresh()
+})
+
 function toggleOpen() {
-  open.value = !open.value
-  localStorage.setItem('rs_cite_hints', open.value ? 'on' : 'off')
-  if (open.value && !asked.value) refresh()
+  savePrefs({ cite_panel_open: !open.value }).catch((e) =>
+    reportError(e, "Couldn't save the suggestions setting")
+  )
 }
 
 function toggleAuto() {
-  auto.value = !auto.value
-  localStorage.setItem('rs_cite_auto', auto.value ? 'on' : 'off')
+  savePrefs({ cite_auto_suggest: !auto.value }).catch((e) =>
+    reportError(e, "Couldn't save the suggestions setting")
+  )
 }
 </script>
 

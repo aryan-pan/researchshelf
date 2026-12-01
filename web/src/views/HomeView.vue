@@ -2,6 +2,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { api, currentUser } from '../api.js'
+import { prefs } from '../prefs.js'
 import Modal from '../components/Modal.vue'
 
 const router = useRouter()
@@ -34,13 +35,19 @@ const steps = computed(() => {
     {
       key: 'manuscript', label: 'Write a manuscript', done: manuscripts.value.length > 0,
       hint: 'Draft in the browser and cite straight from your shelf.',
-      cta: 'New manuscript', act: () => { form.value = { mode: 'rich' }; formError.value = ''; showNewManuscript.value = true },
+      cta: 'New manuscript', act: openNewManuscript,
     },
   ]
 })
 const projectName = computed(() => Object.fromEntries(projects.value.map((p) => [p.id, p.name])))
 const onboardDone = computed(() => steps.value.every((s) => s.done))
 const showOnboard = computed(() => loaded.value && !onboardDismissed.value && !onboardDone.value)
+
+function openNewManuscript() {
+  form.value = { mode: prefs.value.editor_default_mode }
+  formError.value = ''
+  showNewManuscript.value = true
+}
 
 function dismissOnboard() {
   onboardDismissed.value = true
@@ -82,7 +89,7 @@ async function createManuscript() {
   try {
     const created = await api('/api/manuscripts', {
       method: 'POST',
-      body: { name: form.value.name, mode: form.value.mode || 'rich' },
+      body: { name: form.value.name, mode: form.value.mode || prefs.value.editor_default_mode },
     })
     showNewManuscript.value = false
     window.location.assign(`/manuscripts/${created.id}`)
@@ -212,7 +219,7 @@ async function createProject() {
     <section>
       <div class="section-head">
         <h2 class="section-title">Manuscripts</h2>
-        <button class="btn" @click="form = { mode: 'rich' }; formError = ''; showNewManuscript = true">+ New manuscript</button>
+        <button class="btn" @click="openNewManuscript()">+ New manuscript</button>
       </div>
       <div v-if="manuscripts.length" class="grid">
         <router-link
@@ -293,7 +300,7 @@ async function createProject() {
         </div>
         <fieldset class="mode-choice">
           <legend>How do you want to write?</legend>
-          <label class="mode-option" :class="{ 'mode-active': (form.mode || 'rich') === 'rich' }">
+          <label class="mode-option" :class="{ 'mode-active': form.mode === 'rich' }">
             <input v-model="form.mode" type="radio" value="rich" />
             <span>
               <strong>Rich text</strong>

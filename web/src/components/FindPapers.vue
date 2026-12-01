@@ -1,7 +1,8 @@
 <script setup>
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { api, currentUser } from '../api.js'
+import { prefs } from '../prefs.js'
 import Modal from './Modal.vue'
 
 const emit = defineEmits(['close'])
@@ -18,8 +19,15 @@ const libraries = ref([])
 const libraryId = ref('')
 const status = ref({}) // result key -> 'adding' | 'added' | error string
 const input = ref(null)
+// Starts from the account preference; toggling here lasts for this search.
+const includeExternal = ref(prefs.value.search_include_external)
 let debounce = null
 let searchRequest = 0
+
+watch(() => prefs.value.search_include_external, (value) => {
+  includeExternal.value = value
+})
+watch(includeExternal, () => search())
 
 const KIND_GLYPH = {
   paper: '📄', note: '📝', highlight: '🖍', project: '🗂️', manuscript: '✍️',
@@ -65,7 +73,9 @@ async function search() {
   // unreachable — neither should block or break the other.
   const [own, external] = await Promise.allSettled([
     api(`/api/search/mine?q=${encodeURIComponent(q)}`),
-    q.length >= 3 ? api(`/api/search?q=${encodeURIComponent(q)}`) : Promise.resolve([]),
+    includeExternal.value && q.length >= 3
+      ? api(`/api/search?q=${encodeURIComponent(q)}`)
+      : Promise.resolve([]),
   ])
   // A slow search for an earlier query must not replace newer results.
   if (request !== searchRequest) return
@@ -126,10 +136,13 @@ async function add(r) {
       <select v-if="editable.length" v-model="libraryId" aria-label="Add to library" class="find-lib">
         <option v-for="l in editable" :key="l.id" :value="l.id">Add to: {{ l.name }}</option>
       </select>
+      <label class="find-external small">
+        <input v-model="includeExternal" type="checkbox" /> arXiv &amp; OpenAlex
+      </label>
     </div>
     <p class="muted small find-note">
-      Your papers, notes, highlights, projects, and drafts — plus new papers
-      from arXiv and OpenAlex you can add in one click.
+      Your papers, notes, highlights, projects, and drafts<template v-if="includeExternal"> — plus new papers
+      from arXiv and OpenAlex you can add in one click</template>.
     </p>
 
     <p v-if="error" class="error-text small">{{ error }}</p>
@@ -198,6 +211,7 @@ async function add(r) {
 .find-controls { display: flex; gap: 8px; margin-bottom: 8px; flex-wrap: wrap; }
 .find-input { flex: 1; min-width: 220px; }
 .find-lib { flex: none; max-width: 220px; }
+.find-external { display: flex; align-items: center; gap: 6px; color: var(--text-2); flex: none; }
 .find-note { margin-bottom: 8px; line-height: 1.5; }
 .find-status { padding: 10px 0; }
 .find-heading {

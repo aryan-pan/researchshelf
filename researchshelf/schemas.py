@@ -389,6 +389,31 @@ class Prefs(BaseModel):
     accent: Literal["indigo", "teal", "crimson", "forest", "violet"] = "indigo"
     density: Literal["comfortable", "compact"] = "comfortable"
     default_library_view: Literal["list", "graph"] = "list"
+    # Reader
+    reader_zoom: Literal["fit_width", "fit_page", "100", "125", "150"] = "fit_width"
+    reader_reopen_last_page: bool = True
+    reader_citation_markers: bool = True
+    reader_highlight_color: Literal["yellow", "green", "blue", "pink"] = "yellow"
+    reader_show_others_highlights: bool = True
+    # Manuscript editor
+    editor_default_mode: Literal["rich", "latex"] = "rich"
+    editor_font_size: Literal["small", "default", "large", "x-large"] = "default"
+    editor_line_wrap: bool = True
+    editor_autosave_seconds: float = Field(default=0.9, ge=0.3, le=5.0)
+    # Citation suggestions beside the editor
+    cite_panel_open: bool = True
+    cite_auto_suggest: bool = True
+    # Narration
+    narration_speed: float = Field(default=1.0, ge=0.5, le=3.0)
+    narration_skip_back_seconds: int = Field(default=15, ge=5, le=120)
+    narration_skip_forward_seconds: int = Field(default=30, ge=5, le=120)
+    # Find papers
+    search_include_external: bool = True
+    # Library paper lists
+    library_sort: Literal[
+        "added_desc", "added_asc", "title", "author", "year_desc", "year_asc"
+    ] = "added_desc"
+    library_default_filter: Literal["all", "unread", "reading", "read"] = "all"
 
 
 class ServerSettingsModel(BaseModel):
@@ -969,3 +994,34 @@ class DraftingStatus(BaseModel):
     remote: bool = False
     mode: str
     papers: list[DraftCandidate] = []
+
+
+class ProfilePatch(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=255)
+    email: EmailStr | None = None
+    # Required when the email changes.
+    current_password: str | None = None
+
+
+class PasswordChange(BaseModel):
+    current_password: str
+    new_password: str = Field(min_length=8)
+
+
+class PasswordChanged(BaseModel):
+    other_sessions_ended: int
+    detail: str
+
+
+class SessionOut(BaseModel):
+    id: int
+    current: bool
+    client: str
+    user_agent: str
+    created_at: datetime | None
+    last_used_at: datetime | None
+    expires_at: datetime
+
+
+class SessionsEnded(BaseModel):
+    ended: int
