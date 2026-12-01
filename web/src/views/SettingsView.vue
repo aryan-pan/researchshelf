@@ -1,6 +1,6 @@
 <script setup>
-import { computed, onMounted, ref } from 'vue'
-import { api, currentUser } from '../api.js'
+import { computed, onMounted, ref, watch } from 'vue'
+import { api, currentUser, reportError } from '../api.js'
 import { formatSize } from '../format.js'
 import { prefs, savePrefs } from '../prefs.js'
 
@@ -22,6 +22,10 @@ const serverInfo = ref(null)
 const setupStatus = ref(null)
 const jobs = ref([])
 const serverSaved = ref(false)
+const serverError = ref('')
+const loadError = ref('')
+const prefsError = ref('')
+let adminLoaded = false
 
 const setupReadyCount = computed(
   () => (setupStatus.value?.items || []).filter((i) => i.ready).length
@@ -43,33 +47,70 @@ const mcpCommand = computed(
 const TTS_DEFAULT_VOICES = { kokoro: 'af_heart', openai: 'alloy', elevenlabs: 'Rachel' }
 
 onMounted(async () => {
-  const [health, keyList] = await Promise.all([api('/api/health'), api('/api/keys')])
-  version.value = health.version
-  keys.value = keyList
-  if (currentUser.value?.is_admin) {
-    ;[users.value, serverSettings.value, serverInfo.value, setupStatus.value, jobs.value] =
-      await Promise.all([
-        api('/api/users'),
-        api('/api/server-settings'),
-        api('/api/server-info'),
-        api('/api/setup-status'),
-        api('/api/jobs'),
-      ])
-  }
+  const [health, keyList] = await Promise.allSettled([api('/api/health'), api('/api/keys')])
+  if (health.status === 'fulfilled') version.value = health.value.version
+  if (keyList.status === 'fulfilled') keys.value = keyList.value
+  else loadError.value = `Couldn't load your API keys: ${keyList.reason.message}`
+  if (currentUser.value?.is_admin) await loadAdmin()
 })
 
+// On a full page load the signed-in user arrives after this view mounts.
+watch(() => currentUser.value?.is_admin, (isAdmin) => {
+  if (isAdmin) loadAdmin()
+})
+
+async function loadAdmin() {
+  if (adminLoaded) return
+  adminLoaded = true
+  const results = await Promise.allSettled([
+    api('/api/users'),
+    api('/api/server-settings'),
+    api('/api/server-info'),
+    api('/api/setup-status'),
+    api('/api/jobs'),
+  ])
+  const value = (i, fallback) => (results[i].status === 'fulfilled' ? results[i].value : fallback)
+  users.value = value(0, [])
+  serverSettings.value = value(1, null)
+  serverInfo.value = value(2, null)
+  setupStatus.value = value(3, null)
+  jobs.value = value(4, [])
+  const failed = results.find((r) => r.status === 'rejected')
+  if (failed) loadError.value = `Some server settings couldn't load: ${failed.reason.message}`
+}
+
 async function refreshSetup() {
-  if (currentUser.value?.is_admin) setupStatus.value = await api('/api/setup-status')
+  if (!currentUser.value?.is_admin) return
+  try {
+    setupStatus.value = await api('/api/setup-status')
+  } catch {
+    // The setup checklist is informational; the rest of the page still works.
+  }
 }
 
 async function saveServerSettings() {
-  serverSettings.value = await api('/api/server-settings', {
-    method: 'PUT',
-    body: serverSettings.value,
-  })
+  serverError.value = ''
+  try {
+    serverSettings.value = await api('/api/server-settings', {
+      method: 'PUT',
+      body: serverSettings.value,
+    })
+  } catch (e) {
+    serverError.value = e.message
+    return
+  }
   serverSaved.value = true
   setTimeout(() => (serverSaved.value = false), 1600)
   refreshSetup()
+}
+
+async function setPref(partial) {
+  prefsError.value = ''
+  try {
+    await savePrefs(partial)
+  } catch (e) {
+    prefsError.value = `Applied here, but couldn't save to your account: ${e.message}`
+  }
 }
 
 function jobLine(job) {
@@ -99,13 +140,24 @@ function scrollToServer() {
 
 async function revokeKey(key) {
   if (!window.confirm(`Revoke "${key.name}"? Anything using it stops working.`)) return
-  await api(`/api/keys/${key.id}`, { method: 'DELETE' })
+  keyError.value = ''
+  try {
+    await api(`/api/keys/${key.id}`, { method: 'DELETE' })
+  } catch (e) {
+    keyError.value = e.message
+    return
+  }
   keys.value = keys.value.filter((k) => k.id !== key.id)
   if (freshKey.value?.id === key.id) freshKey.value = null
 }
 
 async function copy(text, which) {
-  await navigator.clipboard.writeText(text)
+  try {
+    await navigator.clipboard.writeText(text)
+  } catch {
+    reportError("Couldn't copy — the browser blocked clipboard access")
+    return
+  }
   copied.value = which
   setTimeout(() => (copied.value = ''), 1400)
 }
@@ -147,6 +199,7 @@ async function resetPassword(user) {
   <div class="settings">
     <h1 class="display page-title">Settings</h1>
     <p class="muted small">ResearchShelf v{{ version }}</p>
+    <p v-if="loadError" class="error-text small">{{ loadError }}</p>
 
     <section class="card block">
       <h2 class="block-title">Appearance</h2>
@@ -155,7 +208,7 @@ async function resetPassword(user) {
         <div class="chips">
           <button
             v-for="t in THEMES" :key="t" class="chip"
-            :class="{ active: prefs.theme === t }" @click="savePrefs({ theme: t })"
+            :class="{ active: prefs.theme === t }" @click="setPref({ theme: t })"
           >{{ t }}</button>
         </div>
       </div>
@@ -164,7 +217,7 @@ async function resetPassword(user) {
         <div class="swatches">
           <button
             v-for="a in ACCENTS" :key="a" class="swatch" :class="[`swatch-${a}`, { active: prefs.accent === a }]"
-            :aria-label="`Accent ${a}`" :title="a" @click="savePrefs({ accent: a })"
+            :aria-label="`Accent ${a}`" :title="a" @click="setPref({ accent: a })"
           ></button>
         </div>
       </div>
@@ -173,7 +226,7 @@ async function resetPassword(user) {
         <div class="chips">
           <button
             v-for="d in ['comfortable', 'compact']" :key="d" class="chip"
-            :class="{ active: prefs.density === d }" @click="savePrefs({ density: d })"
+            :class="{ active: prefs.density === d }" @click="setPref({ density: d })"
           >{{ d }}</button>
         </div>
       </div>
@@ -183,11 +236,12 @@ async function resetPassword(user) {
           <button
             v-for="v in ['list', 'graph']" :key="v" class="chip"
             :class="{ active: prefs.default_library_view === v }"
-            @click="savePrefs({ default_library_view: v })"
+            @click="setPref({ default_library_view: v })"
           >{{ v }}</button>
         </div>
       </div>
       <p class="muted small">Saved to your account — follows you to any device.</p>
+      <p v-if="prefsError" class="error-text small">{{ prefsError }}</p>
     </section>
 
     <section v-if="currentUser?.is_admin && setupStatus" class="card block">
@@ -346,6 +400,7 @@ async function resetPassword(user) {
             <a class="small key-link" href="https://elevenlabs.io/app/settings/api-keys" target="_blank" rel="noopener">Get a key ↗</a>
           </div>
         </div>
+        <p v-if="serverError" class="error-text small">{{ serverError }}</p>
         <button class="btn btn-primary server-save">
           {{ serverSaved ? 'Saved ✓' : 'Save server settings' }}
         </button>

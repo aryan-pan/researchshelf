@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { api, currentUser } from '../api.js'
 import Modal from './Modal.vue'
@@ -18,6 +18,7 @@ const libraryId = ref('')
 const status = ref({}) // result key -> 'adding' | 'added' | error string
 const input = ref(null)
 let debounce = null
+let searchRequest = 0
 
 const KIND_GLYPH = {
   paper: '📄', note: '📝', highlight: '🖍', project: '🗂️', manuscript: '✍️',
@@ -30,10 +31,16 @@ const editable = computed(() =>
 )
 
 onMounted(async () => {
-  libraries.value = await api('/api/libraries')
-  if (editable.value.length) libraryId.value = editable.value[0].id
   input.value?.focus()
+  try {
+    libraries.value = await api('/api/libraries')
+  } catch {
+    // Searching still works; only "add to library" needs the list.
+  }
+  if (editable.value.length) libraryId.value = editable.value[0].id
 })
+
+onBeforeUnmount(() => clearTimeout(debounce))
 
 function onInput() {
   clearTimeout(debounce)
@@ -41,11 +48,13 @@ function onInput() {
 }
 
 async function search() {
+  const request = ++searchRequest
   const q = query.value.trim()
   if (q.length < 2) {
     mine.value = []
     results.value = []
     searched.value = false
+    searching.value = false
     return
   }
   searching.value = true
@@ -56,6 +65,8 @@ async function search() {
     api(`/api/search/mine?q=${encodeURIComponent(q)}`),
     q.length >= 3 ? api(`/api/search?q=${encodeURIComponent(q)}`) : Promise.resolve([]),
   ])
+  // A slow search for an earlier query must not replace newer results.
+  if (request !== searchRequest) return
   mine.value = own.status === 'fulfilled' ? own.value : []
   results.value = external.status === 'fulfilled' ? external.value : []
   if (own.status === 'rejected' && external.status === 'rejected') {

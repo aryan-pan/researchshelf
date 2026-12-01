@@ -16,6 +16,34 @@ export class ApiError extends Error {
   }
 }
 
+/** User-visible notice for failures that have no better place on the page. */
+export const flash = ref('')
+
+export function reportError(error, prefix = '') {
+  // A 401 already sent the user to the sign-in page.
+  if (error?.status === 401) return
+  const message = typeof error === 'string' ? error : error?.message || 'Something went wrong.'
+  flash.value = prefix ? `${prefix}: ${message}` : message
+}
+
+/** Throws an ApiError for a non-OK response; a 401 also signs the user out. */
+export async function checkResponse(resp, path) {
+  if (resp.status === 401) {
+    setToken(null)
+    currentUser.value = null
+    if (!path.startsWith('/api/auth')) window.location.assign('/login')
+  }
+  if (!resp.ok) {
+    let detail = resp.statusText || `HTTP ${resp.status}`
+    try {
+      const data = await resp.json()
+      if (typeof data.detail === 'string') detail = data.detail
+    } catch {}
+    throw new ApiError(resp.status, detail)
+  }
+  return resp
+}
+
 export async function api(path, { method = 'GET', body, raw = false } = {}) {
   const headers = {}
   if (token.value) headers.Authorization = `Bearer ${token.value}`
@@ -25,25 +53,22 @@ export async function api(path, { method = 'GET', body, raw = false } = {}) {
     headers,
     body: body !== undefined ? JSON.stringify(body) : undefined,
   })
-  if (resp.status === 401) {
-    setToken(null)
-    currentUser.value = null
-    if (!path.startsWith('/api/auth')) window.location.assign('/login')
-  }
-  if (!resp.ok) {
-    let detail = resp.statusText
-    try {
-      const data = await resp.json()
-      if (typeof data.detail === 'string') detail = data.detail
-    } catch {}
-    throw new ApiError(resp.status, detail)
-  }
+  await checkResponse(resp, path)
   if (resp.status === 204) return null
   return raw ? resp.text() : resp.json()
 }
 
-export async function pollJob(job, intervalMs = 1500) {
+/** Fetch an authenticated binary resource as a Blob. */
+export async function apiBlob(path) {
+  const resp = await fetch(path, { headers: { Authorization: `Bearer ${token.value}` } })
+  await checkResponse(resp, path)
+  return resp.blob()
+}
+
+/** Polls a job until it finishes; stops (and throws) once `active()` turns false. */
+export async function pollJob(job, intervalMs = 1500, active = () => true) {
   for (;;) {
+    if (!active()) throw new ApiError(0, 'Stopped tracking the job')
     const current = await api(`/api/jobs/${job.id}`)
     if (current.status === 'done') return current.report
     if (current.status === 'failed') throw new ApiError(0, current.error || 'Job failed')
@@ -86,23 +111,37 @@ export function authorizedUrl(path) {
   return { url: window.location.origin + path, headers: { Authorization: `Bearer ${token.value}` } }
 }
 
+/** Downloads report their own failures; they resolve to whether a file was saved. */
 export async function downloadText(path, filename) {
-  const text = await api(path, { raw: true })
-  saveBlob(new Blob([text], { type: 'text/plain' }), filename)
+  try {
+    const text = await api(path, { raw: true })
+    saveBlob(new Blob([text], { type: 'text/plain' }), filename)
+    return true
+  } catch (e) {
+    reportError(e, `Couldn't download ${filename}`)
+    return false
+  }
 }
 
 export async function downloadBlob(path, filename) {
-  const resp = await fetch(path, { headers: { Authorization: `Bearer ${token.value}` } })
-  if (!resp.ok) throw new ApiError(resp.status, resp.statusText)
-  saveBlob(await resp.blob(), filename)
+  try {
+    saveBlob(await apiBlob(path), filename)
+    return true
+  } catch (e) {
+    reportError(e, `Couldn't download ${filename}`)
+    return false
+  }
 }
 
-function saveBlob(blob, filename) {
+export function saveBlob(blob, filename) {
   const link = document.createElement('a')
   link.href = URL.createObjectURL(blob)
   link.download = filename
+  document.body.appendChild(link)
   link.click()
-  URL.revokeObjectURL(link.href)
+  link.remove()
+  // Revoking synchronously can cancel the download in some browsers.
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000)
 }
 
 export async function apiForm(path, formData) {
@@ -111,13 +150,6 @@ export async function apiForm(path, formData) {
     headers: { Authorization: `Bearer ${token.value}` },
     body: formData,
   })
-  if (!resp.ok) {
-    let detail = resp.statusText
-    try {
-      const data = await resp.json()
-      if (typeof data.detail === 'string') detail = data.detail
-    } catch {}
-    throw new ApiError(resp.status, detail)
-  }
+  await checkResponse(resp, path)
   return resp.json()
 }
