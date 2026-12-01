@@ -1,6 +1,6 @@
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi.responses import PlainTextResponse
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -40,6 +40,7 @@ from ..schemas import (
     FeedCreate,
     FeedOut,
     GraphOut,
+    JobOut,
     MemberOut,
     MemberUpsert,
     PaperListItem,
@@ -508,8 +509,9 @@ def refresh_project(
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    """Run built-in discovery (arXiv keyword search) and file new results into
-    the project inbox. A no-op when the admin has disabled discovery."""
+    """Run built-in discovery (arXiv and OpenAlex keyword search, plus the
+    project's feeds) and file new results into the project inbox. A no-op
+    when the admin has disabled discovery."""
     project = _get_project(db, user, project_id, Role.editor)
     if not discovery_enabled(db):
         return SuggestionBatchResult(added=0, duplicates=0)
@@ -551,9 +553,13 @@ def add_feed(
     user: User = Depends(get_current_user),
 ):
     """Subscribe the project inbox to an RSS/Atom feed — journal alert
-    feeds, conference pages, lab blogs. New entries arrive on refresh."""
+    feeds, conference pages, lab blogs. New entries arrive on refresh. While
+    the admin has disabled discovery the subscription is saved but the feed
+    is not fetched."""
     project = _get_project(db, user, project_id, Role.editor)
-    feed_title, entries = discovery.fetch_feed(req.url)
+    feed_title, entries = "", []
+    if discovery_enabled(db):
+        feed_title, entries = discovery.fetch_feed(req.url)
     feed = ProjectFeed(project_id=project.id, url=req.url, title=feed_title)
     db.add(feed)
     if entries:
@@ -613,16 +619,27 @@ def project_gaps(
     return citation_gaps(db, user, project, min_shared)
 
 
-@router.post("/{project_id}/citations/refresh", response_model=CitationRefreshReport)
+@router.post("/{project_id}/citations/refresh", response_model=JobOut, status_code=202)
 def refresh_project_citations(
     project_id: int,
+    request: Request,
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
+    """Fetch reference lists for the project's papers with none stored yet.
+    Background job scoped to the caller; poll GET /api/jobs/{id} for a
+    CitationRefreshReport."""
     project = _get_project(db, user, project_id, Role.editor)
-    return refresh_papers(
-        db, _project_papers(db, project), grobid_url=get_setting(db, "grobid_url")
-    )
+    grobid_url = get_setting(db, "grobid_url")
+    project_id = project.id
+
+    def work(job_db: Session) -> dict:
+        project = job_db.get(Project, project_id)
+        papers = _project_papers(job_db, project) if project else []
+        report = refresh_papers(job_db, papers, grobid_url=grobid_url)
+        return CitationRefreshReport(**report).model_dump()
+
+    return request.app.state.jobs.start("citations-refresh", 0, work, user_id=user.id)
 
 
 @router.get("/{project_id}/export.bib", response_class=PlainTextResponse)
