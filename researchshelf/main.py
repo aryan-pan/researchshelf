@@ -14,6 +14,7 @@ from .routers import (
     admin,
     annotations,
     auth,
+    bibliography,
     claims,
     evidence,
     libraries,
@@ -79,6 +80,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(shares.router)
     app.include_router(shares.public_router)
     app.include_router(claims.router)
+    app.include_router(bibliography.router)
 
     @app.get("/api/health", tags=["meta"])
     def health() -> dict:

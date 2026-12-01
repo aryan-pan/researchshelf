@@ -3,7 +3,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import * as pdfjs from 'pdfjs-dist'
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 import 'pdfjs-dist/web/pdf_viewer.css'
-import { api, authorizedUrl, currentUser, reportError, token } from '../api.js'
+import { api, authorizedUrl, currentUser, pollJob, reportError, token } from '../api.js'
 import { useRoute } from 'vue-router'
 import AddToClaim from '../components/AddToClaim.vue'
 
@@ -40,6 +40,13 @@ const panelOpen = ref(false)
 const activeId = ref(null)
 const replyText = ref({})
 const popover = ref(null) // {x, y, page, rects, quote, mode, text}
+
+// In-text citations: the paper's parsed bibliography and the open popover.
+const bib = ref(null) // {style, maxNumber, surnames}
+const citePop = ref(null) // {x, y, above, marker, loading, targets, error}
+const libraries = ref(null)
+const addTo = ref('')
+const adding = ref({}) // target key -> 'adding' | error message
 
 let pdf = null
 let observer = null
@@ -98,6 +105,7 @@ onMounted(async () => {
     document.addEventListener('pointerup', onPointerUp)
     syncTimer = setInterval(syncAnnotations, 5000)
     loadNarration()
+    loadBibliography()
   } catch (e) {
     error.value = e.message || 'Could not load PDF'
   }
@@ -277,9 +285,190 @@ async function renderPage(pageNum, holder) {
       /* text layer is progressive enhancement; the page still shows */
     }
     drawHighlights(pageNum, highlightLayer)
+    markCitations(textLayerDiv)
   } catch {
     rendered.delete(pageNum)
   }
+}
+
+/* ---------- in-text citations ---------- */
+
+async function loadBibliography() {
+  try {
+    let result = await api(`/api/papers/${props.id}/bibliography`)
+    if (result.status === 'missing') {
+      const job = await api(`/api/papers/${props.id}/bibliography`, { method: 'POST' })
+      await pollJob(job, 1500, () => alive)
+      result = await api(`/api/papers/${props.id}/bibliography`)
+    }
+    if (!alive || result.status !== 'ready' || result.style === 'none') return
+    bib.value = {
+      style: result.style,
+      maxNumber: Math.max(0, ...result.entries.map((e) => e.number || 0)),
+      surnames: new Set(result.entries.map((e) => e.first_author).filter(Boolean)),
+    }
+    scroller.value?.querySelectorAll('.textLayer').forEach(markCitations)
+  } catch {
+    /* citations are an enhancement; the reader works without them */
+  }
+}
+
+const NUMERIC_MARKER = /\[\s*\d{1,4}(?:\s*[,;\-‐-―−]\s*\d{1,4})*\s*\]/g
+const PAREN_MARKER = /\([^()]{0,200}?\b(?:19|20)\d{2}[a-z]?\)/g
+
+function foldWords(text) {
+  return (
+    text
+      .normalize('NFKD')
+      .replace(/[̀-ͯ]/g, '')
+      .toLowerCase()
+      .match(/[a-z'’-]+/g) || []
+  )
+}
+
+function isCitation(marker, context) {
+  const info = bib.value
+  if (info.style === 'numbered') {
+    const numbers = (marker.match(/\d+/g) || []).map(Number)
+    return numbers.some((n) => n >= 1 && n <= info.maxNumber)
+  }
+  const words = [...foldWords(marker), ...foldWords(context.slice(-40))]
+  return words.some((w) => info.surnames.has(w))
+}
+
+/** Wrap recognisable citation markers in a page's text layer in clickable spans. */
+function markCitations(layer) {
+  if (!bib.value || !layer || layer.dataset.cites) return
+  layer.dataset.cites = '1'
+  const pattern = bib.value.style === 'numbered' ? NUMERIC_MARKER : PAREN_MARKER
+  const walker = document.createTreeWalker(layer, NodeFilter.SHOW_TEXT)
+  const nodes = []
+  while (walker.nextNode()) nodes.push(walker.currentNode)
+  let before = ''
+  for (const node of nodes) {
+    const text = node.nodeValue || ''
+    const hits = []
+    for (const match of text.matchAll(pattern)) {
+      const context = `${before} ${text.slice(0, match.index)}`.slice(-120)
+      if (isCitation(match[0], context)) hits.push({ match, context })
+    }
+    before = `${before} ${text}`.slice(-120)
+    if (!hits.length) continue
+    const fragment = document.createDocumentFragment()
+    let cursor = 0
+    for (const { match, context } of hits) {
+      fragment.append(text.slice(cursor, match.index))
+      const hot = document.createElement('span')
+      hot.className = 'cite-hot'
+      hot.textContent = match[0]
+      hot.dataset.marker = match[0]
+      hot.dataset.context = context
+      hot.setAttribute('role', 'button')
+      hot.setAttribute('aria-label', `Citation ${match[0]}`)
+      fragment.append(hot)
+      cursor = match.index + match[0].length
+    }
+    fragment.append(text.slice(cursor))
+    node.replaceWith(fragment)
+  }
+}
+
+let citeRequest = 0
+
+async function openCitation(el) {
+  const rect = el.getBoundingClientRect()
+  const above = rect.bottom > window.innerHeight * 0.6
+  const current = ++citeRequest
+  citePop.value = {
+    x: Math.min(Math.max(rect.left + rect.width / 2, 200), window.innerWidth - 200),
+    y: above ? window.innerHeight - rect.top + 8 : rect.bottom + 8,
+    above,
+    marker: el.dataset.marker,
+    loading: true,
+    targets: [],
+    error: '',
+  }
+  adding.value = {}
+  try {
+    const params = new URLSearchParams({
+      marker: el.dataset.marker,
+      context: el.dataset.context || '',
+    })
+    const targets = await api(`/api/papers/${props.id}/bibliography/lookup?${params}`)
+    if (current !== citeRequest || !citePop.value) return
+    citePop.value = { ...citePop.value, loading: false, targets }
+    if (targets.some((t) => t.status === 'external')) loadLibraries()
+  } catch (e) {
+    if (current !== citeRequest || !citePop.value) return
+    citePop.value = { ...citePop.value, loading: false, error: e.message }
+  }
+}
+
+function closeCitation() {
+  citeRequest += 1
+  citePop.value = null
+}
+
+const editableLibraries = computed(() =>
+  (libraries.value || []).filter(
+    (l) => ['editor', 'owner'].includes(l.my_role) || currentUser.value?.is_admin
+  )
+)
+
+async function loadLibraries() {
+  if (libraries.value) return
+  try {
+    libraries.value = await api('/api/libraries')
+  } catch {
+    libraries.value = []
+  }
+  const own = editableLibraries.value.find((l) => l.id === paper.value?.library_id)
+  addTo.value = (own || editableLibraries.value[0])?.id || ''
+}
+
+function targetKey(target) {
+  return `${target.number ?? ''}:${target.doi || target.arxiv_id || target.text.slice(0, 40)}`
+}
+
+async function addTarget(target) {
+  const key = targetKey(target)
+  const query = target.arxiv_id || target.doi
+  if (!query || !addTo.value) return
+  adding.value = { ...adding.value, [key]: 'adding' }
+  try {
+    const created = await api(`/api/libraries/${addTo.value}/resolve`, {
+      method: 'POST',
+      body: { query, allow_fileless: true },
+    })
+    const library = editableLibraries.value.find((l) => l.id === addTo.value)
+    Object.assign(target, {
+      status: 'library',
+      paper_id: created.id,
+      title: created.title || target.title,
+      authors: created.authors || [],
+      year: created.year || target.year,
+      library_name: library?.name || '',
+      has_file: Boolean(created.file_path),
+    })
+    const rest = { ...adding.value }
+    delete rest[key]
+    adding.value = rest
+  } catch (e) {
+    adding.value = {
+      ...adding.value,
+      [key]: e.status === 409 ? 'Already in that library.' : e.message,
+    }
+  }
+}
+
+function authorLine(target) {
+  const names = target.authors || []
+  const who = names.length > 3 ? `${names.slice(0, 3).join(', ')} et al.` : names.join(', ')
+  return [who, target.year].filter(Boolean).join(' · ')
+}
+
+function scholarUrl(target) {
+  return `https://scholar.google.com/scholar?q=${encodeURIComponent(target.title || target.text)}`
 }
 
 function drawHighlights(pageNum, layer) {
@@ -335,7 +524,10 @@ async function syncAnnotations() {
 
 function onPointerUp(event) {
   const el = event.target instanceof Element ? event.target : null
-  if (el && (el.closest('.hl-popover') || el.closest('.panel'))) return
+  if (citePop.value && !(el && (el.closest('.cite-pop') || el.closest('.cite-hot')))) {
+    closeCitation()
+  }
+  if (el && (el.closest('.hl-popover') || el.closest('.panel') || el.closest('.cite-pop'))) return
   setTimeout(captureSelection, 10)
 }
 
@@ -423,6 +615,11 @@ async function createHighlight(color, comment = null) {
 function onPageClick(event, pageNum, holder) {
   const selection = window.getSelection()
   if (selection && !selection.isCollapsed) return
+  const marker = event.target instanceof Element ? event.target.closest('.cite-hot') : null
+  if (marker) {
+    openCitation(marker)
+    return
+  }
   const pageRect = holder.getBoundingClientRect()
   const x = (event.clientX - pageRect.left) / pageRect.width
   const y = (event.clientY - pageRect.top) / pageRect.height
@@ -502,6 +699,11 @@ function timeAgo(iso) {
 }
 
 /* ---------- paging / zoom / progress (unchanged core) ---------- */
+
+function onScroll() {
+  trackPage()
+  if (citePop.value) closeCitation()
+}
 
 function trackPage() {
   const container = scroller.value
@@ -583,7 +785,7 @@ async function setZoom(delta) {
     </div>
 
     <div class="reader-body">
-      <div ref="scroller" class="scroller" @scroll.passive="trackPage" />
+      <div ref="scroller" class="scroller" @scroll.passive="onScroll" />
 
       <aside v-if="panelOpen" class="panel">
         <h2 class="panel-title">Highlights & comments</h2>
@@ -623,6 +825,71 @@ async function setZoom(delta) {
           </form>
         </div>
       </aside>
+    </div>
+
+    <div
+      v-if="citePop" class="cite-pop card" role="dialog" aria-label="Cited work"
+      :style="{ left: citePop.x + 'px', [citePop.above ? 'bottom' : 'top']: citePop.y + 'px' }"
+      @keydown.esc="closeCitation"
+    >
+      <div class="cite-head">
+        <span class="muted small">Cited {{ citePop.marker }}</span>
+        <button class="btn btn-ghost btn-icon cite-close" aria-label="Close" @click="closeCitation">✕</button>
+      </div>
+      <p v-if="citePop.loading" class="muted small">Looking up the reference…</p>
+      <p v-else-if="citePop.error" class="error-text small">{{ citePop.error }}</p>
+      <p v-else-if="!citePop.targets.length" class="muted small">
+        This marker couldn't be matched to an entry in the paper's bibliography with confidence.
+      </p>
+      <div v-else class="cite-list">
+        <div
+          v-for="t in citePop.targets" :key="targetKey(t)"
+          class="cite-target" :data-status="t.status"
+        >
+          <div class="cite-title">
+            <span v-if="t.number" class="cite-num">{{ t.number }}</span>
+            <span class="display">{{ t.title || (t.number ? `Reference ${t.number}` : 'Reference') }}</span>
+          </div>
+          <div v-if="authorLine(t)" class="muted small">{{ authorLine(t) }}</div>
+          <div v-if="t.doi || t.arxiv_id" class="muted small cite-ids">
+            <span v-if="t.doi">doi:{{ t.doi }}</span>
+            <span v-if="t.arxiv_id">arXiv:{{ t.arxiv_id }}</span>
+          </div>
+          <p class="cite-entry small" :class="{ full: t.status === 'unresolved' }">{{ t.text }}</p>
+
+          <div v-if="t.status === 'library'" class="cite-actions">
+            <span class="badge accent">In your library{{ t.library_name ? ` · ${t.library_name}` : '' }}</span>
+            <router-link class="btn btn-ghost cite-btn" :to="`/papers/${t.paper_id}`">Details</router-link>
+            <router-link
+              v-if="t.has_file" class="btn btn-primary cite-btn" :to="`/papers/${t.paper_id}/read`"
+            >Open</router-link>
+          </div>
+          <div v-else-if="t.status === 'external'" class="cite-actions">
+            <span class="badge">Not in your library</span>
+            <template v-if="editableLibraries.length">
+              <select
+                v-if="editableLibraries.length > 1" v-model="addTo"
+                class="cite-lib" aria-label="Add to library"
+              >
+                <option v-for="l in editableLibraries" :key="l.id" :value="l.id">{{ l.name }}</option>
+              </select>
+              <button
+                class="btn btn-primary cite-btn"
+                :disabled="adding[targetKey(t)] === 'adding' || !addTo" @click="addTarget(t)"
+              >{{ adding[targetKey(t)] === 'adding' ? 'Adding…' : '+ Add to library' }}</button>
+            </template>
+            <span v-else-if="libraries" class="muted small">You can't add to any library.</span>
+            <span
+              v-if="adding[targetKey(t)] && adding[targetKey(t)] !== 'adding'"
+              class="error-text small cite-msg"
+            >{{ adding[targetKey(t)] }}</span>
+          </div>
+          <div v-else class="cite-actions">
+            <span class="badge">Unresolved</span>
+            <a class="muted small" :href="scholarUrl(t)" target="_blank" rel="noopener">look up ↗</a>
+          </div>
+        </div>
+      </div>
     </div>
 
     <div
@@ -828,4 +1095,60 @@ async function setZoom(delta) {
 .popover-form { display: flex; flex-direction: column; gap: 8px; width: min(320px, 78vw); }
 .popover-textarea { font-size: 13.5px; }
 .popover-actions { display: flex; justify-content: flex-end; gap: 8px; }
+
+/* ---------- in-text citations ---------- */
+.scroller :deep(.textLayer span.cite-hot) {
+  position: relative;
+  cursor: pointer;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  box-shadow: inset 0 -1.5px 0 color-mix(in srgb, var(--accent) 70%, transparent);
+}
+.scroller :deep(.textLayer span.cite-hot:hover) {
+  background: color-mix(in srgb, var(--accent) 28%, transparent);
+}
+.cite-pop {
+  position: fixed;
+  z-index: 41;
+  width: min(380px, calc(100vw - 24px));
+  max-height: min(60dvh, 460px);
+  overflow-y: auto;
+  padding: 10px 12px 12px;
+  box-shadow: var(--shadow-lg);
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.cite-head { display: flex; align-items: center; justify-content: space-between; }
+.cite-close { min-height: 24px; min-width: 24px; padding: 2px; font-size: 11px; }
+.cite-list { display: flex; flex-direction: column; gap: 12px; }
+.cite-target { display: flex; flex-direction: column; gap: 4px; }
+.cite-target + .cite-target { border-top: 1px solid var(--border); padding-top: 10px; }
+.cite-title { display: flex; gap: 8px; align-items: baseline; font-size: 14.5px; line-height: 1.35; }
+.cite-num {
+  flex: none;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--accent-text);
+  background: var(--accent-soft);
+  border-radius: 999px;
+  padding: 1px 7px;
+}
+.cite-ids { display: flex; gap: 10px; flex-wrap: wrap; word-break: break-all; }
+.cite-entry {
+  color: var(--text-2);
+  border-left: 3px solid var(--border-strong);
+  padding-left: 8px;
+  line-height: 1.45;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.cite-entry.full { -webkit-line-clamp: 8; }
+.cite-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 2px; }
+.cite-btn { min-height: 30px; padding: 4px 11px; font-size: 13px; }
+.cite-lib { max-width: 150px; min-height: 30px; padding: 3px 8px; font-size: 13px; }
+.cite-msg { flex-basis: 100%; }
 </style>

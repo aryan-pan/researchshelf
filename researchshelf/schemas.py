@@ -889,3 +889,43 @@ class ClaimOut(BaseModel):
     created_at: datetime
     updated_at: datetime
     evidence: list[ClaimEvidenceOut] = []
+
+
+
+
+class BibliographyEntryKey(BaseModel):
+    """What the reader needs to decide which in-text markers are clickable."""
+
+    number: int | None = None
+    first_author: str = ""
+    year: int | None = None
+
+
+class BibliographyOut(BaseModel):
+    """A paper's parsed bibliography. `status` is "ready" once parsed (with
+    `style` "numbered", "author_year", or "none" when no reference section
+    was recognized), or "missing" when it has not been parsed yet."""
+
+    status: Literal["ready", "missing"]
+    style: str = "none"
+    entries: list[BibliographyEntryKey] = []
+
+
+class CitationTarget(BaseModel):
+    """One work an in-text citation points at. `status` is "library" (the
+    caller already holds it: `paper_id`), "external" (identified by DOI or
+    arXiv id, addable through the resolver), or "unresolved" (only the raw
+    bibliography entry `text` is known)."""
+
+    number: int | None = None
+    text: str
+    status: Literal["library", "external", "unresolved"]
+    title: str | None = None
+    authors: list[str] = []
+    year: int | None = None
+    doi: str | None = None
+    arxiv_id: str | None = None
+    paper_id: int | None = None
+    library_id: int | None = None
+    library_name: str | None = None
+    has_file: bool = False
