@@ -13,6 +13,7 @@ const results = ref([])
 const searching = ref(false)
 const searched = ref(false)
 const error = ref('')
+const externalNote = ref('')
 const libraries = ref([])
 const libraryId = ref('')
 const status = ref({}) // result key -> 'adding' | 'added' | error string
@@ -59,6 +60,7 @@ async function search() {
   }
   searching.value = true
   error.value = ''
+  externalNote.value = ''
   // Own shelf answers instantly; external sources are slower and may be
   // unreachable — neither should block or break the other.
   const [own, external] = await Promise.allSettled([
@@ -71,6 +73,8 @@ async function search() {
   results.value = external.status === 'fulfilled' ? external.value : []
   if (own.status === 'rejected' && external.status === 'rejected') {
     error.value = own.reason?.message || 'Search failed.'
+  } else if (external.status === 'rejected') {
+    externalNote.value = external.reason?.message || "Couldn't search arXiv and OpenAlex."
   }
   searched.value = true
   searching.value = false
@@ -129,6 +133,7 @@ async function add(r) {
     </p>
 
     <p v-if="error" class="error-text small">{{ error }}</p>
+    <p v-else-if="externalNote" class="muted small">{{ externalNote }}</p>
     <div v-if="searching" class="muted small find-status">Searching…</div>
 
     <template v-if="mine.length">

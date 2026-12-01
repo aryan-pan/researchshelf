@@ -27,6 +27,12 @@ const loadError = ref('')
 const prefsError = ref('')
 let adminLoaded = false
 
+// "" follows the server's environment default; "1"/"0" are the admin's override.
+const crossrefOn = computed(() => {
+  const value = serverSettings.value?.crossref_enabled
+  if (value === '1' || value === '0') return value === '1'
+  return serverInfo.value?.crossref_env_enabled ?? true
+})
 const setupReadyCount = computed(
   () => (setupStatus.value?.items || []).filter((i) => i.ready).length
 )
@@ -325,8 +331,8 @@ async function resetPassword(user) {
         </label>
         <label class="toggle-row">
           <input
-            type="checkbox" :checked="serverSettings.crossref_enabled !== '0'"
-            @change="serverSettings.crossref_enabled = $event.target.checked ? '' : '0'"
+            type="checkbox" :checked="crossrefOn"
+            @change="serverSettings.crossref_enabled = $event.target.checked ? '1' : '0'"
           />
           Crossref metadata enrichment (external calls to api.crossref.org during scans/uploads)
         </label>
@@ -335,7 +341,7 @@ async function resetPassword(user) {
             type="checkbox" :checked="serverSettings.discovery_enabled !== '0'"
             @change="serverSettings.discovery_enabled = $event.target.checked ? '1' : '0'"
           />
-          Project inbox discovery (external calls to arXiv and OpenAlex when projects refresh)
+          arXiv and OpenAlex search (external calls for project inbox discovery and Find papers)
         </label>
         <label class="toggle-row">
           <input

@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from .. import __version__, llm, server_settings, tts
+from .. import __version__, llm, ocr, server_settings, tts
 from ..config import Settings
 from ..deps import (
     get_current_user,
@@ -74,6 +74,7 @@ def server_info(
         papers=count(Paper),
         annotations=count(Annotation),
         platform=f"Python {platform.python_version()} on {platform.system()}",
+        crossref_env_enabled=settings.crossref_enabled,
     )
 
 
@@ -141,7 +142,7 @@ def setup_status(
             title="LaTeX writing",
             ready=engine is not None,
             summary=(
-                f"Ready — compiling with {engine}."
+                f"Ready — compiling with {engine}, {_confinement(engine)}."
                 if engine
                 else "No LaTeX engine found — manuscripts won't compile."
             ),
@@ -150,6 +151,22 @@ def setup_status(
             else missing_engine_message(),
             link=None if engine else "https://tectonic-typesetting.github.io",
             link_text=None if engine else "Get tectonic ↗",
+        )
+    )
+    ocr_ready, ocr_reason = ocr.ocr_available()
+    items.append(
+        SetupItem(
+            key="ocr",
+            title="Scanned PDFs (OCR)",
+            ready=ocr_ready,
+            summary=(
+                "Ready — “Make searchable” turns scanned PDFs into searchable text."
+                if ocr_ready
+                else "Not available — scanned PDFs stay unsearchable and can't be narrated."
+            ),
+            action=None if ocr_ready else ocr_reason,
+            link=None if ocr_ready else "https://tesseract-ocr.github.io/tessdoc/Installation.html",
+            link_text=None if ocr_ready else "Installing Tesseract ↗",
         )
     )
     provider = s["tts_provider"]
@@ -339,3 +356,10 @@ def revoke_key(
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Key not found")
     db.delete(key)
     db.commit()
+
+
+def _confinement(engine: str) -> str:
+    """How a compile is kept to the manuscript's own files, for the admin."""
+    if engine == "tectonic":
+        return "sandboxed with bubblewrap"
+    return "with TeX Live's file access restricted to the manuscript"
