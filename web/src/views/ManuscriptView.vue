@@ -13,6 +13,7 @@ import Modal from '../components/Modal.vue'
 import ManuscriptAudit from '../components/ManuscriptAudit.vue'
 import CitationSuggestions from '../components/CitationSuggestions.vue'
 import EvidencePicker from '../components/EvidencePicker.vue'
+import RelatedWorkDraft from '../components/RelatedWorkDraft.vue'
 const showAudit = ref(false)
 
 const props = defineProps({ id: String })
@@ -434,6 +435,7 @@ async function rename() {
         <span v-if="rich" class="muted small word-count">{{ words }} words</span>
         <button class="btn" @click="openCite">❝ Cite</button>
         <EvidencePicker :rich="rich" @insert="insertAtCursor" />
+        <RelatedWorkDraft :manuscript-id="manuscript.id" :rich="rich" @insert="insertAtCursor" />
         <button class="btn" :class="{ 'panel-toggle-active': showAudit }"
           title="Check this draft before you submit it"
           @click="showAudit = true">✓ Check draft</button>

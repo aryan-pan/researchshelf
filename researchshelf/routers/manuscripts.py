@@ -5,6 +5,7 @@ from fastapi.responses import FileResponse, PlainTextResponse
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from .. import drafting, llm
 from ..config import Settings
 from ..deps import (
     accessible_project_ids,
@@ -47,6 +48,7 @@ from ..richtext import (
 from ..schemas import (
     CitationSuggestionsOut,
     CitationSuggestRequest,
+    DraftingStatus,
     JobOut,
     ManuscriptAudit,
     ManuscriptCreate,
@@ -55,7 +57,9 @@ from ..schemas import (
     ManuscriptFileRename,
     ManuscriptOut,
     ManuscriptPatch,
+    RelatedWorkRequest,
 )
+from ..server_settings import all_settings
 from ..suggest import suggest_citations
 
 router = APIRouter(prefix="/api/manuscripts", tags=["manuscripts"])
@@ -486,3 +490,66 @@ def suggest_citations_endpoint(
     draft already cites are left out. Local data only — no network."""
     manuscript = _get_manuscript(db, user, manuscript_id)
     return suggest_citations(db, user, manuscript, req.text, req.limit)
+
+
+@router.get("/{manuscript_id}/draft-related-work", response_model=DraftingStatus)
+def drafting_status(
+    manuscript_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """Whether the writing assistant is on, whether its endpoint is outside
+    this server's network (so the dialog can say what gets sent), and the
+    papers a draft can be grounded in."""
+    manuscript = _get_manuscript(db, user, manuscript_id, Role.editor)
+    conf = all_settings(db)
+    ready, reason = llm.readiness(conf)
+    return DraftingStatus(
+        ready=ready,
+        reason=reason,
+        provider=conf["llm_provider"] if ready else "",
+        model=conf["llm_model"].strip() if ready else "",
+        endpoint_host=llm.endpoint_host(conf) if ready else "",
+        remote=ready and llm.is_remote(conf),
+        mode=get_mode(db, manuscript.id),
+        papers=drafting.candidates(db, user, manuscript),
+    )
+
+
+@router.post("/{manuscript_id}/draft-related-work", response_model=JobOut, status_code=202)
+def draft_related_work(
+    manuscript_id: int,
+    req: RelatedWorkRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """Draft a related-work passage grounded in the chosen papers, as a
+    background job; poll GET /api/jobs/{id}. The report carries the text,
+    the citations kept, any citations stripped because they named papers
+    outside the set, and whether the draft is grounded at all."""
+    manuscript = _get_manuscript(db, user, manuscript_id, Role.editor)
+    conf = all_settings(db)
+    ready, reason = llm.readiness(conf)
+    if not ready:
+        raise HTTPException(422, reason)
+    chosen, skipped = drafting.select_papers(db, user, manuscript, req.paper_ids)
+    if not chosen:
+        raise HTTPException(
+            422,
+            "This draft doesn't cite any of your papers yet — choose the papers to draft from."
+            if req.paper_ids is None
+            else "None of the chosen papers are on shelves you can read.",
+        )
+    rich = get_mode(db, manuscript.id) == MODE_RICH
+    blocks = drafting.paper_context(db, user, chosen)
+    system, prompt = drafting.build_prompt(blocks, rich, req.instruction, manuscript.name)
+    allowed = {key for _, key in chosen}
+    papers = [{"paper_id": p.id, "citekey": key, "title": p.title} for p, key in chosen]
+    mode = MODE_RICH if rich else "latex"
+
+    def work(_job_db: Session) -> dict:
+        report = drafting.draft(conf, system, prompt, allowed, rich)
+        return {**report, "papers": papers, "skipped_papers": skipped, "mode": mode}
+
+    return request.app.state.jobs.start("draft", 0, work, user_id=user.id)

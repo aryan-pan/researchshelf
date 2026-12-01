@@ -12,6 +12,7 @@ from researchshelf import (
     discovery,
     grobid,
     integrity,
+    llm,
     metadata,
     publishers,
     resolver,
@@ -59,6 +60,7 @@ NETWORK_ENTRY_POINTS = [
     (publishers, "_ieee", _none),
     (tts, "_openai_chunk", _blocked),
     (tts, "_elevenlabs_chunk", _blocked),
+    (llm, "_post_json", _blocked),
 ]
 _REAL = {(module, name): getattr(module, name) for module, name, _ in NETWORK_ENTRY_POINTS}
 
