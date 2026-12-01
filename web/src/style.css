@@ -31,6 +31,9 @@
   --radius-sm: 8px;
   --shadow: 0 1px 2px rgb(28 27 24 / 0.05), 0 4px 16px rgb(28 27 24 / 0.05);
   --shadow-lg: 0 4px 12px rgb(28 27 24 / 0.08), 0 16px 48px rgb(28 27 24 / 0.16);
+  --cluster-0: #2f6fde; --cluster-1: #d9622b; --cluster-2: #1d9a6c; --cluster-3: #8e4fd6;
+  --cluster-4: #c2408d; --cluster-5: #0e93a8; --cluster-6: #b8901a; --cluster-7: #6b7d22;
+  --cluster-8: #5a63c9; --cluster-9: #9a5a35;
 }
 
 /* Theme is JS-driven: prefs.js toggles html.dark (auto follows the OS). */
@@ -59,6 +62,9 @@ html.dark {
 
   --shadow: 0 1px 2px rgb(0 0 0 / 0.4);
   --shadow-lg: 0 8px 40px rgb(0 0 0 / 0.55);
+  --cluster-0: #6ea2ff; --cluster-1: #f0894f; --cluster-2: #4cc896; --cluster-3: #b98af0;
+  --cluster-4: #e46fb1; --cluster-5: #45c2d6; --cluster-6: #d9b346; --cluster-7: #a3b54e;
+  --cluster-8: #8d94ea; --cluster-9: #c98a5e;
 }
 
 /* ---------- accent palettes (light, then dark) ---------- */
