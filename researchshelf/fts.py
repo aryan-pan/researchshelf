@@ -14,9 +14,12 @@ from sqlalchemy import text
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
 
+from .server_settings import get_int
+from .settings_registry import default_value
+
 logger = logging.getLogger(__name__)
 
-MAX_CHARS = 300_000
+MAX_CHARS = default_value("fts_max_chars")
 
 # pypdf can emit lone UTF-16 surrogates and NUL bytes from malformed PDFs;
 # SQLite refuses to store either, so scrub before indexing.
@@ -33,13 +36,13 @@ def ensure_fts(engine: Engine) -> None:
         )
 
 
-def scrub(content: str) -> str:
+def scrub(content: str, max_chars: int = MAX_CHARS) -> str:
     """Strip characters SQLite can't store and cap length. Any text headed
     into the FTS index (extracted or OCR'd) must go through this."""
-    return _UNSTORABLE.sub("", content)[:MAX_CHARS]
+    return _UNSTORABLE.sub("", content)[:max_chars]
 
 
-def extract_text(pdf_path: Path) -> str:
+def extract_text(pdf_path: Path, max_chars: int = MAX_CHARS) -> str:
     try:
         reader = PdfReader(pdf_path)
     except Exception as exc:
@@ -54,9 +57,9 @@ def extract_text(pdf_path: Path) -> str:
             continue
         chunks.append(chunk)
         total += len(chunk)
-        if total >= MAX_CHARS:
+        if total >= max_chars:
             break
-    return scrub("\n".join(chunks))
+    return scrub("\n".join(chunks), max_chars)
 
 
 def index_paper(db: Session, paper_id: int, content: str) -> None:
@@ -71,7 +74,7 @@ def index_paper(db: Session, paper_id: int, content: str) -> None:
 def index_pdf(db: Session, paper_id: int, pdf_path: Path) -> None:
     """Index a paper's text; indexing failures must never break ingestion."""
     try:
-        index_paper(db, paper_id, extract_text(pdf_path))
+        index_paper(db, paper_id, extract_text(pdf_path, get_int(db, "fts_max_chars")))
     except Exception as exc:
         logger.warning("fts: could not index paper %s: %s", paper_id, exc)
 

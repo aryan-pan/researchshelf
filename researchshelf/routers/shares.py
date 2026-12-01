@@ -21,6 +21,7 @@ from ..deps import get_current_user, get_db
 from ..models import Paper, Share, ShareScope, User
 from ..schemas import PublicShareOut, ShareCreate, ShareCreated, ShareOut
 from ..security import new_token
+from ..server_settings import get_bool, get_int
 
 router = APIRouter(prefix="/api/shares", tags=["shares"])
 public_router = APIRouter(prefix="/api/public/shares", tags=["shares"])
@@ -61,6 +62,13 @@ def create_share(
     project's creator) may publish, the link is shown once, and PDF
     downloads stay off unless explicitly allowed."""
     name = shares.authorize_target(db, user, req.scope, req.target_id)
+    if not shares.sharing_enabled(db):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, shares.DISABLED)
+    if req.allow_downloads and not get_bool(db, "shares_allow_downloads"):
+        raise HTTPException(422, shares.DOWNLOADS_DISABLED)
+    expires_in_days = req.expires_in_days
+    if expires_in_days is None:
+        expires_in_days = get_int(db, "share_default_expiry_days")
     token, token_hash = new_token()
     share = Share(
         token_hash=token_hash,
@@ -70,8 +78,8 @@ def create_share(
         allow_downloads=req.allow_downloads,
         created_by=user.id,
     )
-    if req.expires_in_days:
-        share.expires_at = datetime.now(timezone.utc) + timedelta(days=req.expires_in_days)
+    if expires_in_days:
+        share.expires_at = datetime.now(timezone.utc) + timedelta(days=expires_in_days)
     db.add(share)
     db.commit()
     db.refresh(share)
@@ -113,7 +121,7 @@ def read_share(token: str, db: Session = Depends(get_db)):
         title=name,
         kind=share.scope,
         label=share.label,
-        allow_downloads=share.allow_downloads,
+        allow_downloads=shares.downloads_enabled(db, share),
         paper_count=len(papers),
         papers=[shares.public_paper(paper) for paper in papers],
     )
@@ -133,7 +141,7 @@ def share_paper_file(token: str, paper_id: int, db: Session = Depends(get_db)):
     """A shared paper's PDF — only when the sharer allowed downloads, and
     only for a paper inside this share's scope."""
     share, papers, _name = _share_view(db, token)
-    if not share.allow_downloads:
+    if not shares.downloads_enabled(db, share):
         raise HTTPException(
             status.HTTP_404_NOT_FOUND, "This link shares reading-list details only."
         )

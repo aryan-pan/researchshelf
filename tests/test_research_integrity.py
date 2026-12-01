@@ -89,7 +89,7 @@ def test_preprint_published_detection_offers_and_accepts_update(
     monkeypatch.setattr(
         integrity,
         "find_published_version",
-        lambda title, timeout=15: {
+        lambda title, timeout=15, threshold=0.8: {
             "doi": "10.5555/published",
             "venue": "NeurIPS",
             "year": 2017,
@@ -132,7 +132,7 @@ def test_preprint_update_can_be_dismissed_and_is_not_reoffered(
     monkeypatch.setattr(
         integrity,
         "find_published_version",
-        lambda title, timeout=15: {"doi": "10.5555/x", "venue": None, "year": None},
+        lambda title, timeout=15, threshold=0.8: {"doi": "10.5555/x", "venue": None, "year": None},
     )
     job = client.post(f"/api/libraries/{library_id}/preprints/check", headers=auth(admin_token))
     wait_job(client, admin_token, job.json())
@@ -162,7 +162,7 @@ def test_preprint_sweep_skips_papers_that_already_have_a_doi(
     monkeypatch.setattr(
         integrity,
         "find_published_version",
-        lambda title, timeout=15: called.append(title) or None,
+        lambda title, timeout=15, threshold=0.8: called.append(title) or None,
     )
     job = client.post(f"/api/libraries/{library_id}/preprints/check", headers=auth(admin_token))
     report = wait_job(client, admin_token, job.json())
@@ -320,7 +320,7 @@ def test_find_published_version_tolerates_null_title(monkeypatch):
     monkeypatch.setattr(
         integrity,
         "crossref_title_search",
-        lambda title, timeout=15: {
+        lambda title, timeout=15, threshold=0.8: {
             "type": "journal-article", "title": [None], "DOI": "10.1/j",
         },
     )

@@ -13,11 +13,12 @@ from sqlalchemy import select
 from .config import Settings
 from .models import Library, LibraryWatch
 from .scanner import scan_library
-from .server_settings import effective_settings
+from .server_settings import effective_settings, reader
+from .settings_registry import default_value
 
 logger = logging.getLogger(__name__)
 
-POLL_SECONDS = 60
+POLL_SECONDS = default_value("watch_poll_seconds")
 
 
 def run_due_watches(sessionmaker, settings: Settings) -> int:
@@ -63,6 +64,16 @@ def run_watch(db, watch: LibraryWatch, library: Library, settings: Settings) -> 
     return report
 
 
+def poll_seconds(sessionmaker) -> int:
+    """The scheduler's wait between checks, read fresh each time so an
+    admin's change applies from the next check without a restart."""
+    try:
+        return reader(sessionmaker, "watch_poll_seconds")()
+    except Exception:
+        logger.exception("reading watch_poll_seconds failed")
+        return POLL_SECONDS
+
+
 def start_scheduler(sessionmaker, settings: Settings) -> threading.Thread:
     def loop() -> None:
         while True:
@@ -70,7 +81,7 @@ def start_scheduler(sessionmaker, settings: Settings) -> threading.Thread:
                 run_due_watches(sessionmaker, settings)
             except Exception:
                 logger.exception("library watch scheduler tick failed")
-            event.wait(POLL_SECONDS)
+            event.wait(poll_seconds(sessionmaker))
 
     event = threading.Event()
     thread = threading.Thread(target=loop, daemon=True, name="library-watch")

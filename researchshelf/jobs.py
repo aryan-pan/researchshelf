@@ -14,22 +14,27 @@ from typing import Callable
 
 from sqlalchemy.orm import Session
 
+from .settings_registry import default_value
+
 logger = logging.getLogger(__name__)
 
-MAX_JOBS = 200
+MAX_JOBS = default_value("job_history_size")
 
 
 class JobManager:
-    def __init__(self, sessionmaker) -> None:
+    def __init__(self, sessionmaker, history_size: Callable[[], int] | None = None) -> None:
+        """``history_size`` is read on every start, so an admin's change to
+        the job history setting applies without a restart."""
         self._sessionmaker = sessionmaker
+        self._history_size = history_size or (lambda: MAX_JOBS)
         self._jobs: dict[str, dict] = {}
         self._lock = threading.Lock()
 
-    def _evict_finished(self) -> None:
+    def _evict_finished(self, limit: int) -> None:
         """Cap in-memory history so a long-running server doesn't grow the
         job map without bound. Running jobs are always kept; the oldest
         finished ones drop first. Caller holds the lock."""
-        overflow = len(self._jobs) - MAX_JOBS
+        overflow = len(self._jobs) - limit
         if overflow <= 0:
             return
         finished = sorted(
@@ -59,9 +64,14 @@ class JobManager:
             "started_at": datetime.now(timezone.utc).isoformat(),
             "finished_at": None,
         }
+        try:
+            limit = self._history_size()
+        except Exception:
+            logger.exception("reading the job history size failed")
+            limit = MAX_JOBS
         with self._lock:
             self._jobs[job["id"]] = job
-            self._evict_finished()
+            self._evict_finished(limit)
 
         def run() -> None:
             db = self._sessionmaker()

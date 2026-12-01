@@ -20,10 +20,12 @@ from .discovery import ARXIV_API, parse_arxiv_atom
 from .ingest import create_fileless, find_by_identifier, ingest_pdf
 from .metadata import crossref_work
 from .models import Library, Paper
+from .server_settings import conf_value
+from .settings_registry import default_value
 
 DOI_RE = re.compile(r"\b(10\.\d{4,9}/[^\s\"'<>?#]+)", re.IGNORECASE)
 ARXIV_ID_RE = re.compile(r"\b(\d{4}\.\d{4,5})(?:v\d+)?\b")
-MAX_PDF_BYTES = 80 * 1024 * 1024
+MAX_PDF_BYTES = default_value("max_download_mb") * 1024 * 1024
 
 
 class ResolveError(Exception):
@@ -92,14 +94,16 @@ def _unpaywall_pdf_url(doi: str, email: str, timeout: float) -> str | None:
         return None
 
 
-def _download_pdf(url: str, timeout: float = 60) -> bytes | None:
+def _download_pdf(
+    url: str, timeout: float = 60, max_bytes: int = MAX_PDF_BYTES
+) -> bytes | None:
     try:
         with httpx.stream("GET", url, timeout=timeout, follow_redirects=True) as resp:
             resp.raise_for_status()
             chunks, total = [], 0
             for chunk in resp.iter_bytes():
                 total += len(chunk)
-                if total > MAX_PDF_BYTES:
+                if total > max_bytes:
                     return None
                 chunks.append(chunk)
         content = b"".join(chunks)
@@ -123,7 +127,7 @@ def resolve_and_add(
         raise ResolveError("This paper is already in the library.", 409)
 
     meta = None
-    if arxiv_id:
+    if arxiv_id and conf_value(server_conf, "arxiv_metadata_enabled"):
         meta = _arxiv_metadata(arxiv_id, settings.crossref_timeout)
     if meta is None and doi:
         meta = _crossref_metadata(
@@ -142,16 +146,30 @@ def resolve_and_add(
         if publisher_meta and publisher_meta.get("abstract"):
             meta["abstract"] = publisher_meta["abstract"]
 
+    downloads = conf_value(server_conf, "open_access_download_enabled")
     pdf_url = None
-    if arxiv_id or meta.get("arxiv_id"):
+    if downloads and (arxiv_id or meta.get("arxiv_id")):
         pdf_url = f"https://arxiv.org/pdf/{arxiv_id or meta['arxiv_id']}"
-    elif doi:
+    elif downloads and doi:
         contact_email = server_conf.get("contact_email", "")
         pdf_url = _unpaywall_pdf_url(doi, contact_email, settings.crossref_timeout)
 
-    content = _download_pdf(pdf_url) if pdf_url else None
+    content = (
+        _download_pdf(
+            pdf_url,
+            timeout=conf_value(server_conf, "download_timeout"),
+            max_bytes=conf_value(server_conf, "max_download_mb") * 1024 * 1024,
+        )
+        if pdf_url
+        else None
+    )
     if content is None:
         if not allow_fileless:
+            if not downloads:
+                raise ResolveError(
+                    "Downloading open-access PDFs is turned off on this server. "
+                    "Add the paper without a PDF and attach one, or upload it directly."
+                )
             if pdf_url:
                 raise ResolveError(f"Could not download a valid PDF from {pdf_url}.", 502)
             raise ResolveError(

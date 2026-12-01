@@ -27,6 +27,7 @@ from .models import (
     SuggestionStatus,
     utcnow,
 )
+from .settings_registry import default_value
 
 logger = logging.getLogger(__name__)
 
@@ -35,7 +36,8 @@ OPENALEX_WORKS_API = "https://api.openalex.org/works"
 
 # A Crossref title match below this Jaccard word-overlap is not trusted as
 # the same paper — false positives would misattribute a DOI onto a paper.
-TITLE_MATCH_THRESHOLD = 0.8
+# Admins tune it with the integrity_title_threshold setting.
+TITLE_MATCH_THRESHOLD = default_value("integrity_title_threshold")
 PEER_REVIEWED_TYPES = {"journal-article", "proceedings-article", "book-chapter"}
 
 _WORD_RE = re.compile(r"[a-z0-9]+")
@@ -91,7 +93,9 @@ def _words(title: str) -> set[str]:
     return set(_WORD_RE.findall(title.lower()))
 
 
-def find_published_version(title: str, timeout: float = 15) -> dict | None:
+def find_published_version(
+    title: str, timeout: float = 15, threshold: float = TITLE_MATCH_THRESHOLD
+) -> dict | None:
     """Best-effort: a Crossref work whose title strongly overlaps this
     paper's and whose type indicates peer review (not a posted preprint).
     None if the search failed or no confident match exists — conservative
@@ -111,7 +115,7 @@ def find_published_version(title: str, timeout: float = 15) -> dict | None:
     if not ours or not theirs:
         return None
     overlap = len(ours & theirs) / len(ours | theirs)
-    if overlap < TITLE_MATCH_THRESHOLD:
+    if overlap < threshold:
         return None
     containers = candidate.get("container-title") or []
     issued = (candidate.get("issued") or {}).get("date-parts") or [[]]
@@ -187,7 +191,12 @@ def sweep_retractions(db: Session, papers: list[Paper], timeout: float = 15) -> 
     return {"checked": checked, "retracted": retracted, "failed": failed}
 
 
-def sweep_published_updates(db: Session, papers: list[Paper], timeout: float = 15) -> dict:
+def sweep_published_updates(
+    db: Session,
+    papers: list[Paper],
+    timeout: float = 15,
+    threshold: float = TITLE_MATCH_THRESHOLD,
+) -> dict:
     """Look for a peer-reviewed version of every DOI-less arXiv paper.
     Papers whose suggestion was already accepted or dismissed are left
     alone — respecting a prior user decision rather than re-nagging."""
@@ -207,7 +216,7 @@ def sweep_published_updates(db: Session, papers: list[Paper], timeout: float = 1
         if prior is not None and prior.status != SuggestionStatus.pending:
             continue
         checked += 1
-        match = find_published_version(paper.title, timeout)
+        match = find_published_version(paper.title, timeout, threshold)
         if match is None:
             no_match += 1
             continue

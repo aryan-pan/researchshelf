@@ -56,7 +56,7 @@ from ..schemas import (
     SuggestionOut,
     SuggestionStatusIn,
 )
-from ..server_settings import discovery_enabled, get_setting
+from ..server_settings import discovery_enabled, get_bool, get_float, get_int, get_setting
 from .libraries import _tags_for_papers
 
 router = APIRouter(prefix="/api/projects", tags=["projects"])
@@ -68,8 +68,15 @@ def _get_project(
     return get_project_with_role(db, user, project_id, minimum)
 
 
+def _discovery_fields(db: Session) -> dict:
+    return {
+        "discovery_enabled": discovery_enabled(db),
+        "discovery_stale_seconds": get_int(db, "discovery_stale_hours") * 3600,
+    }
+
+
 def _project_out(db: Session, project: Project, user: User) -> ProjectOut:
-    out = ProjectOut.model_validate(project)
+    out = ProjectOut.model_validate(project).model_copy(update=_discovery_fields(db))
     out.paper_count = (
         db.scalar(
             select(func.count(ProjectPaper.id)).where(ProjectPaper.project_id == project.id)
@@ -141,8 +148,9 @@ def list_projects(db: Session = Depends(get_db), user: User = Depends(get_curren
         ).all()
     )
     out = []
+    discovery_fields = _discovery_fields(db)
     for project in projects:
-        item = ProjectOut.model_validate(project)
+        item = ProjectOut.model_validate(project).model_copy(update=discovery_fields)
         item.paper_count = papers.get(project.id, 0)
         item.pending_count = pending.get(project.id, 0)
         item.shared = member_counts.get(project.id, 0) > 0
@@ -530,14 +538,23 @@ def refresh_project(
         return SuggestionBatchResult(added=0, duplicates=0)
     keywords = _keywords(project)
     email = get_setting(db, "contact_email")
-    results = discovery.fetch_arxiv(keywords) + discovery.fetch_openalex(keywords, email)
-    for feed in db.scalars(
-        select(ProjectFeed).where(ProjectFeed.project_id == project.id)
-    ):
-        feed_title, entries = discovery.fetch_feed(feed.url)
-        if feed_title and feed.title != feed_title:
-            feed.title = feed_title
-        results += entries
+    max_results = get_int(db, "discovery_max_results")
+    timeout = get_float(db, "external_timeout")
+    results: list[dict] = []
+    if get_bool(db, "discovery_arxiv_enabled"):
+        results += discovery.fetch_arxiv(keywords, max_results=max_results, timeout=timeout)
+    if get_bool(db, "discovery_openalex_enabled"):
+        results += discovery.fetch_openalex(
+            keywords, email, max_results=max_results, timeout=timeout
+        )
+    if get_bool(db, "discovery_feeds_enabled"):
+        for feed in db.scalars(
+            select(ProjectFeed).where(ProjectFeed.project_id == project.id)
+        ):
+            feed_title, entries = discovery.fetch_feed(feed.url, timeout=timeout)
+            if feed_title and feed.title != feed_title:
+                feed.title = feed_title
+            results += entries
     outcome = _insert_suggestions(
         db, project, [SuggestionIn(**item) for item in results]
     )
@@ -571,8 +588,10 @@ def add_feed(
     is not fetched."""
     project = _get_project(db, user, project_id, Role.editor)
     feed_title, entries = "", []
-    if discovery_enabled(db):
-        feed_title, entries = discovery.fetch_feed(req.url)
+    if discovery_enabled(db) and get_bool(db, "discovery_feeds_enabled"):
+        feed_title, entries = discovery.fetch_feed(
+            req.url, timeout=get_float(db, "external_timeout")
+        )
     feed = ProjectFeed(project_id=project.id, url=req.url, title=feed_title)
     db.add(feed)
     if entries:
@@ -643,7 +662,6 @@ def refresh_project_citations(
     Background job scoped to the caller; poll GET /api/jobs/{id} for a
     CitationRefreshReport."""
     project = _get_project(db, user, project_id, Role.editor)
-    grobid_url = get_setting(db, "grobid_url")
     project_id = project.id
     # Only papers the caller can read: GROBID would otherwise parse a private
     # PDF on behalf of a collaborator who cannot open it.
@@ -655,7 +673,7 @@ def refresh_project_citations(
             p for p in (_project_papers(job_db, project) if project else [])
             if readable is None or p.library_id in readable
         ]
-        report = refresh_papers(job_db, papers, grobid_url=grobid_url)
+        report = refresh_papers(job_db, papers)
         return CitationRefreshReport(**report).model_dump()
 
     return request.app.state.jobs.start("citations-refresh", 0, work, user_id=user.id)
