@@ -77,7 +77,9 @@ HTTP clients of that same API and run on other machines.
   (login, reader, manuscript editor).
 - `views/` — one file per screen: Home, Library, Paper, Reader, Project,
   Manuscript, Settings, Login. `components/` — Modal, PaperList,
-  CitationGraph, CitationGaps, LibraryInsights.
+  CitationGraph (zoom/pan view; clustering, layout and label placement
+  are pure functions in `components/graph/layout.js`), CitationGaps,
+  LibraryInsights.
 - `views/SettingsView.vue` + `views/settings/` — the Settings shell
   (`/settings/:section`, sidebar or phone picker, search, unsaved-changes
   guard) and its pages. `sections.js` is the page map and search index;
