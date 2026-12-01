@@ -585,11 +585,18 @@ suggestion→paper matching.
   proceed during long imports; extracted PDF text is scrubbed of lone
   surrogates/NULs before FTS indexing, and indexing failures never abort an
   ingest.
-- **Settings console** (`/settings`): admin user management (create,
-  promote/demote, password reset — the first account is the root admin),
-  per-user **API keys** (named, shown once, revocable; accepted wherever a
-  bearer token is) and copy-paste snippets that wire up the Zotero connector
-  relay and agent access without leaving the UI.
+- **Settings console** (`/settings/<page>`): pages grouped under
+  Account (profile, password, sessions, API keys — named, shown once,
+  revocable — agent connection snippets, links to each library's and
+  project's own settings), Preferences (appearance, reader, editor,
+  narration, search & library; saved instantly), and, for admins, Server:
+  an overview (setup checklist linking to the page that fixes each item,
+  server details, what needs attention), one page per registry section
+  rendered from the schema with a per-page save bar, the outbound-services
+  table, share-link and automation overviews, user management (the first
+  account is the root admin), and an Advanced page holding every
+  `advanced` setting grouped by section. A search box finds any page or
+  setting by label, help text, key or section.
 
 ## Ingestion pipeline
 
@@ -804,6 +811,15 @@ many cite them and added by identifier in one click).
   hard-coded tunable and environment-only option exposed (advanced ones
   flagged); per-service privacy switches; admin overviews of outbound
   services, share links and automation.
+
+- Settings redesign: route-addressable pages under Account, Preferences
+  and Server; every server setting rendered generically from the
+  registry schema (switches, segmented choices, bounded numbers with
+  units, masked secrets with change/remove, environment-following values
+  with explicit override, reset to default, dependency greying, outbound
+  host notes); per-page save of changed keys only with field-level
+  errors and an unsaved-changes guard; an Advanced tab; settings search;
+  outbound-services, share-link and automation overviews.
 
 - Account self-service: change your own name, email, and password
   (changing it signs out your other sessions), review and revoke sign-in
