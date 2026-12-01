@@ -122,12 +122,9 @@ def search_evidence(
         passage = _collapse(annotation.quote)
         if not passage:
             continue
-        hits.append(
-            (
-                annotation.created_at,
-                _hit("highlight", paper, citekey, annotation.page, passage),
-            )
-        )
+        hit = _hit("highlight", paper, citekey, annotation.page, passage)
+        hit["annotation_id"] = annotation.id
+        hits.append((annotation.created_at, hit))
     for note in notes:
         entry = keys.get(note.paper_id)
         if entry is None:

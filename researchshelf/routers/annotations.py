@@ -2,6 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
+from ..claims import delete_annotation_evidence
 from ..deps import get_current_user, get_db, get_paper_with_role
 from ..models import Annotation, AnnotationComment, Paper, Role, User
 from ..schemas import (
@@ -122,6 +123,7 @@ def delete_annotation(
         select(AnnotationComment).where(AnnotationComment.annotation_id == annotation.id)
     ):
         db.delete(comment)
+    delete_annotation_evidence(db, annotation.id)
     db.delete(annotation)
     db.commit()
 

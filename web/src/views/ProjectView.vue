@@ -4,6 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { api, downloadText, pollJob, reportError } from '../api.js'
 import CitationGaps from '../components/CitationGaps.vue'
 import CitationGraph from '../components/CitationGraph.vue'
+import ClaimLedger from '../components/ClaimLedger.vue'
 import Modal from '../components/Modal.vue'
 import PaperList from '../components/PaperList.vue'
 import ReadingOrder from '../components/ReadingOrder.vue'
@@ -16,6 +17,8 @@ const papers = ref([])
 const suggestions = ref([])
 const initialTab = useRoute().query.tab
 const tab = ref(['inbox', 'graph', 'write'].includes(initialTab) ? initialTab : 'papers')
+if (initialTab === 'claims') tab.value = 'claims'
+const claimCount = ref(null)
 const manuscripts = ref([])
 const showNewManuscript = ref(false)
 const newManuscript = ref({ name: '', mode: 'rich' })
@@ -392,6 +395,9 @@ async function removeMember(member) {
       <button class="chip" :class="{ active: tab === 'write' }" @click="setTab('write')">
         ✍ Write <span v-if="manuscripts.length" class="count">{{ manuscripts.length }}</span>
       </button>
+      <button class="chip" :class="{ active: tab === 'claims' }" @click="setTab('claims')">
+        ⚖ Claims <span v-if="claimCount" class="count">{{ claimCount }}</span>
+      </button>
     </div>
 
     <section v-if="tab === 'papers'">
@@ -461,6 +467,10 @@ async function removeMember(member) {
         Write the paper where its sources live — drafts created here stay
         attached to this project.
       </div>
+    </section>
+
+    <section v-else-if="tab === 'claims'">
+      <ClaimLedger :project-id="id" :can-edit="canEdit" @count="claimCount = $event" />
     </section>
 
     <section v-else>

@@ -797,6 +797,7 @@ class EvidenceHit(BaseModel):
     citekey: str
     page: int | None = None
     passage: str
+    annotation_id: int | None = None  # set for highlights
 
 
 class ReadingOrderItem(BaseModel):
@@ -835,3 +836,56 @@ class ReadingOrderOut(BaseModel):
     continue_reading: list[ReadingOrderItem]
     queue: list[ReadingOrderItem]
     read: list[ReadingOrderItem]
+
+
+class ClaimIn(BaseModel):
+    text: str = Field(min_length=1, max_length=1000)
+
+
+class ClaimEvidenceIn(BaseModel):
+    """Link a highlight or a whole paper — exactly one of the two ids."""
+
+    annotation_id: int | None = None
+    paper_id: int | None = None
+    stance: Literal["supports", "contradicts"]
+    note: str = Field(default="", max_length=500)
+
+
+class ClaimEvidencePatch(BaseModel):
+    stance: Literal["supports", "contradicts"] | None = None
+    note: str | None = Field(default=None, max_length=500)
+
+
+class ClaimEvidenceOut(BaseModel):
+    """One evidence link. When the caller cannot read the library the
+    evidence lives in, the link and its stance still show, but the quote,
+    page and file details do not (`openable` false), and the paper's
+    bibliographic details only if the paper is in the project anyway."""
+
+    id: int
+    kind: str  # "highlight" or "paper"
+    stance: Literal["supports", "contradicts"]
+    note: str = ""
+    annotation_id: int | None = None
+    paper_id: int | None = None
+    library_id: int | None = None
+    title: str = ""
+    authors: list[str] = []
+    year: int | None = None
+    page: int | None = None
+    quote: str = ""
+    color: str = ""
+    openable: bool = True
+    added_by: str = ""
+    created_at: datetime
+
+
+class ClaimOut(BaseModel):
+    id: int
+    project_id: int
+    text: str
+    created_by: int
+    author: str = ""
+    created_at: datetime
+    updated_at: datetime
+    evidence: list[ClaimEvidenceOut] = []
