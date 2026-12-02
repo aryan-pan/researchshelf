@@ -13,7 +13,7 @@ from datetime import datetime, timedelta, timezone
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from . import discovery
+from . import discovery, domains
 from .models import (
     Paper,
     Project,
@@ -122,11 +122,16 @@ def refresh_project_inbox(
         email = get_setting(db, "contact_email")
         max_results = get_int(db, "discovery_max_results")
         timeout = get_float(db, "external_timeout")
+        sources = domains.domain_of(db, project.id).sources
         results: list[dict] = []
-        if keywords and get_bool(db, "discovery_arxiv_enabled"):
+        if keywords and "arxiv" in sources and get_bool(db, "discovery_arxiv_enabled"):
             results += discovery.fetch_arxiv(keywords, max_results=max_results, timeout=timeout)
-        if keywords and get_bool(db, "discovery_openalex_enabled"):
+        if keywords and "openalex" in sources and get_bool(db, "discovery_openalex_enabled"):
             results += discovery.fetch_openalex(
+                keywords, email, max_results=max_results, timeout=timeout
+            )
+        if keywords and "pubmed" in sources and get_bool(db, "discovery_pubmed_enabled"):
+            results += discovery.fetch_pubmed(
                 keywords, email, max_results=max_results, timeout=timeout
             )
         if get_bool(db, "discovery_feeds_enabled"):
