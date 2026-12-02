@@ -15,6 +15,7 @@ export const DEFAULT_PREFS = {
   reader_text_font: 'serif',
   reader_text_spacing: 'normal',
   reader_text_tint: 'none',
+  reading_goal_per_week: 0,
   editor_default_mode: 'rich',
   editor_font_size: 'default',
   editor_line_wrap: true,

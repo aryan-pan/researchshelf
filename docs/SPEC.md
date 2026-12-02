@@ -1034,6 +1034,27 @@ on, and all of them stop with `notify_push_enabled`. A scheduler thread
 messages need the `public_url` setting; without it, messages carry none.
 "Test" sends a sample through a channel as a background job.
 
+## Everyday extras
+
+- **Reading goal** (`Prefs.reading_goal_per_week`, 0 = off): once set in
+  Preferences › Reader, Home shows this week's papers marked read
+  against the goal and the last eight weeks
+  (`GET /api/me/reading-goal`; weeks start Monday, UTC, counted from
+  reading-state changes to *read*).
+- **Scan pages** (the add dialog in a library): photos from the phone
+  camera or files, reordered, rotated and optionally cleaned up
+  (greyscale with stretched contrast), become one PDF built in the
+  browser (`web/src/scanpdf.js`: each page a JPEG image, which PDF reads
+  natively) and go through the ordinary upload; the OCR fallback makes the
+  text searchable when installed.
+- **Notes vault** (`vault.py`, an option of the personal export): `vault/`
+  holds one Markdown note per paper the member has notes or highlights on
+  or collected in a project, named by citekey, with YAML properties
+  Obsidian and Logseq both read, highlights as quotes with page numbers
+  and threads, `[[citekey]]` links to the vault papers it cites (stored
+  references resolved with `match_keys`), a note per project, and the
+  notebook by day with `/papers/<id>` links rewritten as wikilinks.
+
 ## Install and offline reading
 
 The web app is installable (a web app manifest with icons and shortcuts
@@ -1666,6 +1687,10 @@ many cite them and added by identifier in one click).
   state), and browser push notifications as a delivery channel (VAPID,
   end-to-end encrypted payloads, known push services only).
 
+- Everyday extras: a weekly reading goal on Home (hidden until set),
+  scanning pages with a phone camera into a PDF, and a notes vault for
+  Obsidian or Logseq in the personal export.
+
 - Grants and funding: a project grant tracker with deadlines and
   totals, a search of funded NIH and NSF awards like the project's work,
   a private calendar feed of every dated item, and a member's own
@@ -1754,7 +1779,9 @@ many cite them and added by identifier in one click).
 
 **Then — research intelligence**
 More discovery sources (Crossref); EPUB books in the text view; an
-email-in address for forwarding PDFs and alerts into a library.
+email-in address for forwarding PDFs and alerts into a library; stylus
+ink in the reader; depositing a project's datasets and code to Zenodo for
+a DOI; a topic map across a whole shelf.
 
 **Later — collaboration**
 SAML for institutions without OpenID Connect.

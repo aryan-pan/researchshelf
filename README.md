@@ -60,6 +60,9 @@ primitive — not an add-on.
   review with a generated response-to-reviewers letter
 - **Synthesise evidence**: meta-analyses with forest plots, and
   dual-reviewer risk of bias (RoB 2, ROBINS-I)
+- **Little things that add up**: a weekly reading goal, scanning book
+  pages with your phone camera into a searchable PDF, and your notes as an
+  Obsidian or Logseq vault
 - **Funding and your record**: a grant tracker with deadlines, a search
   of funded NIH and NSF awards like your work, a calendar feed of every
   deadline, and your publications from ORCID as a ready publication list

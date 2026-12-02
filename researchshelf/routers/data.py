@@ -11,7 +11,7 @@ from ..config import Settings
 from ..deps import get_current_user, get_db, get_settings_dep, require_admin
 from ..models import User
 from ..schemas import BackupList, BackupOut, BackupRequest, ExportInfo, ExportRequest, JobOut
-from ..server_settings import get_int
+from ..server_settings import get_int, get_str
 
 router = APIRouter(prefix="/api", tags=["data"])
 
@@ -35,6 +35,7 @@ def export_info(
 def start_export(
     req: ExportRequest,
     request: Request,
+    db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
     settings: Settings = Depends(get_settings_dep),
 ):
@@ -42,10 +43,13 @@ def start_export(
     briefs, manuscripts, and optionally PDFs. Background job; download the
     result from GET /api/me/export/file. Kept for a week."""
     user_id, data_dir = user.id, settings.data_dir
+    base = None
+    if req.vault:
+        base = get_str(db, "public_url").strip().rstrip("/") or str(request.base_url).rstrip("/")
 
     def work(job_db: Session) -> dict:
         return backup.export_user_data(
-            job_db, job_db.get(User, user_id), data_dir, req.include_pdfs
+            job_db, job_db.get(User, user_id), data_dir, req.include_pdfs, base
         )
 
     return request.app.state.jobs.start("data-export", 0, work, user_id=user.id)

@@ -10,6 +10,7 @@ import { clipBookmarklet } from '../clip.js'
 import CitationGraph from '../components/CitationGraph.vue'
 import LibraryInsights from '../components/LibraryInsights.vue'
 import Modal from '../components/Modal.vue'
+import ScanPages from '../components/ScanPages.vue'
 import PaperList from '../components/PaperList.vue'
 import SharePanel from '../components/SharePanel.vue'
 
@@ -334,6 +335,11 @@ async function uploadFiles(fileList) {
     uploading.value = false
     if (uploadInput.value) uploadInput.value.value = ''
   }
+}
+
+async function scanAdded(paper) {
+  showFetch.value = false
+  router.push(`/papers/${paper.id}`)
 }
 
 function onDrop(event) {
@@ -1192,6 +1198,10 @@ function timeAgo(iso) {
             <button class="btn btn-primary" :disabled="!manual.title.trim()">Add entry</button>
           </div>
         </form>
+      </details>
+      <details class="manual-entry">
+        <summary>Scan pages with your camera</summary>
+        <ScanPages :library-id="id" @added="scanAdded" />
       </details>
       <details class="manual-entry">
         <summary>Save from any web page with a browser button</summary>

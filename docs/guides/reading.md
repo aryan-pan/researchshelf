@@ -141,3 +141,10 @@ the reader with no connection (on a plane, say); highlights and notes you
 make while offline won't save until you reconnect. Signing out removes
 the saved copies. To get an app icon, use your browser's **Install** or
 **Add to Home Screen**.
+
+## A weekly reading goal
+
+In Settings › Preferences › Reader, set **Weekly reading goal** to the
+number of papers you mean to finish each week. Home then shows how far
+along you are, and the last eight weeks at a glance; a paper counts when
+you mark it read. Set it back to 0 to hide it.
