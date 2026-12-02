@@ -4,7 +4,7 @@ from fastapi.responses import PlainTextResponse
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from .. import career, itemtypes, notebook, review, synthesis, teamwork
+from .. import career, itemtypes, notebook, retractionwatch, review, synthesis, teamwork
 from ..bibtex import scoped_bibtex
 from ..citations import build_graph, refresh_papers
 from ..claims import claims_markdown, delete_project_claims
@@ -412,7 +412,7 @@ def list_suggestions(
     user: User = Depends(get_current_user),
 ):
     project = _get_project(db, user, project_id)
-    return db.scalars(
+    rows = db.scalars(
         select(ProjectSuggestion)
         .where(
             ProjectSuggestion.project_id == project.id,
@@ -420,6 +420,13 @@ def list_suggestions(
         )
         .order_by(ProjectSuggestion.created_at.desc())
     ).all()
+    flagged = retractionwatch.retracted_dois(db, [r.doi for r in rows if r.doi])
+    out = []
+    for row in rows:
+        item = SuggestionOut.model_validate(row)
+        item.retracted = (row.doi or "").lower() in flagged
+        out.append(item)
+    return out
 
 
 @router.post("/{project_id}/suggestions", response_model=SuggestionBatchResult, status_code=201)

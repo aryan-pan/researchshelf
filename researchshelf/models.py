@@ -1442,3 +1442,50 @@ class UserOrcid(Base):
     name: Mapped[str] = mapped_column(String(300), default="")
     library_id: Mapped[int | None] = mapped_column(ForeignKey("libraries.id"), nullable=True)
     imported_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+
+class ScholarlyRecord(Base):
+    """A cached slice of an open scholarly source's record for one work —
+    OpenAlex metrics or Semantic Scholar's summary — keyed by the source and
+    the identifier it was asked for (``doi:…`` / ``arxiv:…``). ``found`` is
+    false when the source answered that it has no such work, so misses are
+    cached too. Shared by every library: it holds public data only."""
+
+    __tablename__ = "scholarly_records"
+    __table_args__ = (UniqueConstraint("source", "ident"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    source: Mapped[str] = mapped_column(String(16))
+    ident: Mapped[str] = mapped_column(String(300), index=True)
+    found: Mapped[bool] = mapped_column(default=True)
+    payload: Mapped[str] = mapped_column(Text, default="{}")
+    fetched_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class RetractionNotice(Base):
+    """One entry of the local Retraction Watch copy: a notice (retraction,
+    correction, expression of concern, reinstatement) about the work with
+    ``original_doi``. Replaced wholesale on each refresh."""
+
+    __tablename__ = "retraction_notices"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    record_id: Mapped[int] = mapped_column(Integer)
+    original_doi: Mapped[str] = mapped_column(String(255), index=True)
+    nature: Mapped[str] = mapped_column(String(40))
+    reasons: Mapped[str] = mapped_column(Text, default="")
+    notice_doi: Mapped[str] = mapped_column(String(255), default="")
+    notice_date: Mapped[str] = mapped_column(String(10), default="")
+
+
+class RetractionMirror(Base):
+    """State of the local Retraction Watch copy (a single row)."""
+
+    __tablename__ = "retraction_mirror"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    etag: Mapped[str] = mapped_column(String(200), default="")
+    entries: Mapped[int] = mapped_column(Integer, default=0)
+    refreshed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    checked_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    error: Mapped[str] = mapped_column(Text, default="")

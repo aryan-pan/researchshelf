@@ -15,7 +15,7 @@ import httpx
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from . import grobid, integrity
+from . import grobid, integrity, semscholar
 from .dedupe import normalized_title
 from .models import Paper, PaperReference, ReadingState, RetractionStatus
 from .server_settings import get_bool, get_float, get_str
@@ -57,6 +57,7 @@ def fetch_references_s2(
         resp = httpx.get(
             S2_API.format(key=key),
             params={"fields": "externalIds,title,year", "limit": 1000},
+            headers=semscholar.headers(),
             timeout=timeout,
         )
         resp.raise_for_status()
@@ -115,7 +116,7 @@ def refresh_papers(db: Session, papers: list[Paper]) -> dict:
     ``db`` when the refresh runs. Individual failures are counted, not
     fatal."""
     use_s2 = get_bool(db, "semantic_scholar_enabled")
-    pause = get_float(db, "semantic_scholar_pause")
+    pause = max(get_float(db, "semantic_scholar_pause"), semscholar.min_pause())
     timeout = get_float(db, "external_timeout")
     grobid_url = get_str(db, "grobid_url")
     grobid_timeout = get_float(db, "grobid_timeout")

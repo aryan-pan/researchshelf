@@ -261,7 +261,11 @@ cd web && npm run dev
   sign-in), open or close self-registration, toggle external calls
   (Crossref, arXiv, OpenAlex) on or off, and set a contact email — sent with
   OpenAlex/Unpaywall requests to get your server into their faster
-  "polite" pools
+  "polite" pools. Add a free **OpenAlex API key** (OpenAlex now meters
+  keyless servers to a tenth of the free daily allowance) and set a daily
+  budget; optionally keep a **local copy of the Retraction Watch
+  database** so every paper is checked on the server, corrections and
+  expressions of concern included
 - **Integrations**: point at a GROBID instance for offline reference
   extraction (`docker compose --profile grobid up`), add publisher API
   keys (Elsevier, Springer Nature, IEEE Xplore) as metadata fallbacks for

@@ -976,6 +976,69 @@ admin kill switch, on by default) and the `contact_email` polite-pool
 convention already used for OpenAlex; a lookup failure is logged and
 counted in the job report, never raised into the request.
 
+**The local Retraction Watch copy** (`retraction_mirror_enabled`, off by
+default). Crossref publishes the Retraction Watch database as a CSV on
+GitLab (about 70 MB, updated every working day). With the copy on, a
+scheduler downloads it when its ETag changes (every
+`retraction_mirror_hours`), replaces the `retraction_notices` table, and
+checks every paper's DOI against it on the server — no DOIs leave the
+server. Retractions flag papers (source "Retraction Watch") and notify
+their libraries' members; a later reinstatement clears a flag the copy set;
+new expressions of concern notify; corrections are shown but don't notify.
+The paper page shows each notice with its date, the reasons Retraction
+Watch records, and a link. The library sweep consults the copy first and
+asks Crossref only for papers it doesn't list as retracted. The admin's
+outbound-services page shows the copy's size and date.
+
+**Where the flag shows.** Library lists, the paper page, citation graph
+nodes, reading order, the manuscript audit, shelf search, Find papers
+results and project inbox suggestions (by DOI against the local copy;
+OpenAlex already leaves retracted works out of its lists), screening
+records, and the manuscript editor's citation picker, which asks before
+citing a retracted paper.
+
+### Paper metrics and one-line summaries
+
+Open data about a work is cached once per identifier in
+`scholarly_records`, shared by every library (it is public data):
+
+- **OpenAlex**: cited-by count, field-weighted citation impact (FWCI:
+  citations relative to works of the same field, type and year; 1.0 is
+  average), the citation percentile among similar works (top 1% / 10%),
+  the open-access link, primary topic and field, and OpenAlex's retraction
+  flag. Governed by `integrity_cited_by_enabled`; the cited-by sweep fills
+  it as a side effect.
+- **Semantic Scholar**: the one-sentence TL;DR and the influential-citation
+  count. Governed by `semantic_scholar_summaries_enabled` (needs
+  `semantic_scholar_enabled`).
+
+`GET /api/scholarly?doi=|arxiv_id=` returns what is cached plus how the
+work sits on the caller's shelf (`paper_id` of the paper holding it,
+`cited_by_yours`: how many of their papers cite it) and `pending`, the
+sources a refresh would ask. It never calls out. `POST
+/api/scholarly/refresh` runs those lookups as a job (OpenAlex records live
+14 days, Semantic Scholar's 30, misses 7). The paper page shows the TL;DR
+and FWCI / top-percent / influential-citation chips, and a "Free copy" link
+when the paper has no file; the reader's citation popover shows the cited
+work's TL;DR, "cited by N of your papers" and OpenAlex's retraction flag.
+Nothing shows until there is something to show.
+
+### OpenAlex keys and the daily budget
+
+Since 2026 OpenAlex needs a free API key for regular use and meters calls
+per key per UTC day: one-record lookups are free, list/filter calls cost
+$0.0001 and searches $0.001; a key gets $1 a day, keyless use a tenth of
+that. Every OpenAlex call (discovery, Find papers, alerts, integrity, the
+metrics cache) goes through one client (`openalex.get`) that sends
+`openalex_api_key` as a bearer token, totals the day's cost from
+OpenAlex's `X-RateLimit-Credits-Used` header (estimated when absent),
+refuses paid calls once `openalex_daily_budget_cents` is spent, waits and
+retries once on a per-second 429, and pauses until midnight UTC when
+OpenAlex reports the daily budget exhausted. The setup checklist asks for
+a key while anything uses OpenAlex, and the outbound-services page shows
+today's calls and spend. `semantic_scholar_api_key` is sent as
+`x-api-key`; with a key, calls are spaced at least a second apart.
+
 ## For you: followed authors, citation alerts, recommendations
 
 Each member has a personal feed (`/alerts`, `alert_items`) filled from
@@ -1732,6 +1795,14 @@ many cite them and added by identifier in one click).
   worker, papers saved for offline reading (PDF, highlights, reading
   state), and browser push notifications as a delivery channel (VAPID,
   end-to-end encrypted payloads, known push services only).
+
+- Open scholarly data: an OpenAlex key and daily budget for every
+  OpenAlex call, an optional Semantic Scholar key, a local Retraction Watch
+  copy (corrections and expressions of concern too, with reasons, checked
+  on the server), retraction flags in search, the inbox, screening and the
+  citation picker, and cached paper metrics (FWCI, citation percentile,
+  influential citations) with one-line summaries on paper pages and in the
+  reader's citation popover.
 
 - Everyday extras: a weekly reading goal on Home (hidden until set),
   scanning pages with a phone camera into a PDF, and a notes vault for
