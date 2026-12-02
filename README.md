@@ -36,6 +36,7 @@ Prefer containers or a checkout? See [Install](#install).
 - **Stay organized**: tags, nested collections, saved searches, duplicate
   merge, and bulk edits.
 - **Find anything**: search inside the PDFs, with OCR for scanned ones.
+- **Save any web page**, or the paper on it, with a browser button.
 
 ### Read
 
@@ -73,6 +74,8 @@ Prefer containers or a checkout? See [Install](#install).
 - **Citation graphs** with automatic topic clusters, and the papers your
   project cites most but doesn't hold yet.
 - **Integrity signals**: retractions and published versions of preprints.
+- **See how a paper is cited**: the sentences where your other papers cite
+  it, labelled supporting, contrasting or mentioning.
 - **Ask your papers**: question a paper or a whole project and get answers
   cited to the page; search by meaning with an embedding model.
 
