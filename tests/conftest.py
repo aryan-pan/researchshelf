@@ -200,6 +200,13 @@ def wait_job(client: TestClient, token: str, job: dict, timeout: float = 30.0) -
     raise TimeoutError(f"job {job['id']} did not finish")
 
 
+def refresh_inbox(client: TestClient, token: str, project: dict) -> dict:
+    """Run a project's discovery refresh job; return its batch result."""
+    resp = client.post(f"/api/projects/{project['id']}/refresh", headers=auth(token))
+    assert resp.status_code == 202, resp.text
+    return wait_job(client, token, resp.json())
+
+
 def scan(client: TestClient, token: str, library_id: int) -> dict:
     resp = client.post(f"/api/libraries/{library_id}/scan", headers=auth(token))
     assert resp.status_code == 202, resp.text

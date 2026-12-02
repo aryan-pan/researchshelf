@@ -1,7 +1,7 @@
 import io
 from pathlib import Path
 
-from conftest import auth
+from conftest import auth, refresh_inbox
 from fastapi.testclient import TestClient
 from pypdf import PdfReader
 from test_annotations import seed_paper
@@ -75,7 +75,10 @@ def test_project_feeds_fill_inbox(client: TestClient, admin_token: str, monkeypa
         json={"url": "https://journal.example/rss"},
         headers=auth(admin_token),
     ).json()
-    assert feed["title"] == "Journal of Attention Studies"
+    assert feed["title"] == ""
+    assert refresh_inbox(client, admin_token, project) == {"added": 1, "duplicates": 0}
+    feeds = client.get(f"/api/projects/{project['id']}/feeds", headers=auth(admin_token)).json()
+    assert feeds[0]["title"] == "Journal of Attention Studies"
 
     inbox = client.get(
         f"/api/projects/{project['id']}/suggestions", headers=auth(admin_token)
@@ -84,9 +87,7 @@ def test_project_feeds_fill_inbox(client: TestClient, admin_token: str, monkeypa
     assert inbox[0]["source"] == "feed"
 
     # Refresh pulls the feed again; the same entry stays deduplicated.
-    result = client.post(
-        f"/api/projects/{project['id']}/refresh", headers=auth(admin_token)
-    ).json()
+    result = refresh_inbox(client, admin_token, project)
     assert result == {"added": 0, "duplicates": 1}
 
     client.delete(
@@ -177,9 +178,7 @@ def test_feeds_honor_discovery_switch(client: TestClient, admin_token: str, monk
     feed = resp.json()
     assert feed["url"] == "https://journal.example/rss"
     assert feed["title"] == ""
-    result = client.post(
-        f"/api/projects/{project['id']}/refresh", headers=auth(admin_token)
-    ).json()
+    result = refresh_inbox(client, admin_token, project)
     assert result == {"added": 0, "duplicates": 0}
     assert fetched == []
     assert client.get(
@@ -190,9 +189,7 @@ def test_feeds_honor_discovery_switch(client: TestClient, admin_token: str, monk
     client.put(
         "/api/server-settings", json={"discovery_enabled": "1"}, headers=auth(admin_token)
     )
-    result = client.post(
-        f"/api/projects/{project['id']}/refresh", headers=auth(admin_token)
-    ).json()
+    result = refresh_inbox(client, admin_token, project)
     assert result == {"added": 1, "duplicates": 0}
     assert fetched == ["https://journal.example/rss"]
     feeds = client.get(
