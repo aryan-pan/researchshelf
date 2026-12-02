@@ -242,14 +242,14 @@ def test_not_configured_explains_how_to_enable(
         f"/api/manuscripts/{manuscript['id']}/draft-related-work", headers=auth(admin_token)
     ).json()
     assert status["ready"] is False
-    assert "Settings → Server → Writing assistant" in status["reason"]
+    assert "Settings → Server → AI & writing assistant" in status["reason"]
     resp = client.post(
         f"/api/manuscripts/{manuscript['id']}/draft-related-work",
         json={},
         headers=auth(admin_token),
     )
     assert resp.status_code == 422
-    assert "Drafting is off" in resp.json()["detail"]
+    assert "AI features are off" in resp.json()["detail"]
 
 
 def test_unreachable_model_fails_soft_with_a_plain_message(
