@@ -164,3 +164,60 @@ def complete(conf: dict[str, str], system: str, prompt: str) -> str:
     if not isinstance(text, str) or not text.strip():
         raise LLMError(f"The model at {root} returned an empty draft.")
     return text
+
+
+def embedding_model(conf: dict[str, str]) -> str:
+    return (conf.get("embedding_model") or "").strip()
+
+
+def embeddings_ready(conf: dict[str, str]) -> tuple[bool, str]:
+    """Is semantic search configured? It uses the writing assistant's
+    endpoint with its own embedding model."""
+    ready, reason = readiness(conf)
+    if not ready:
+        return False, reason
+    if not embedding_model(conf):
+        return False, (
+            "Semantic search is off on this server. An admin can turn it on by "
+            "naming an embedding model under Settings → Server → Writing "
+            "assistant (for example nomic-embed-text with Ollama)."
+        )
+    return True, ""
+
+
+def embed(conf: dict[str, str], texts: list[str]) -> list[list[float]]:
+    """Embed texts with the configured embedding model, one vector per text.
+    Raises LLMError with a message fit to show."""
+    ready, reason = embeddings_ready(conf)
+    if not ready:
+        raise LLMError(reason)
+    if not texts:
+        return []
+    root = base_url(conf)
+    model = embedding_model(conf)
+    headers: dict[str, str] = {}
+    if conf["llm_provider"] == "ollama":
+        url, payload = f"{root}/api/embed", {"model": model, "input": texts}
+    else:
+        url = root if root.endswith("/embeddings") else f"{root}/embeddings"
+        payload = {"model": model, "input": texts}
+        if conf.get("llm_api_key"):
+            headers["Authorization"] = f"Bearer {conf['llm_api_key']}"
+    try:
+        data = _post_json(url, payload, headers, conf_value(conf, "llm_timeout"))
+    except httpx.TimeoutException as exc:
+        raise LLMError(f"The embedding model at {root} took too long to answer.") from exc
+    except httpx.HTTPStatusError as exc:
+        raise LLMError(
+            f"The embedding endpoint answered {exc.response.status_code}. Check that "
+            f"the model “{model}” exists there."
+        ) from exc
+    except (httpx.HTTPError, ValueError) as exc:
+        raise LLMError(f"Couldn't reach the embedding endpoint at {root}.") from exc
+    if conf["llm_provider"] == "ollama":
+        vectors = data.get("embeddings")
+    else:
+        vectors = [item.get("embedding") for item in data.get("data") or []]
+    if not isinstance(vectors, list) or len(vectors) != len(texts):
+        raise LLMError("The embedding endpoint returned an unexpected answer.")
+    return [[float(x) for x in v] for v in vectors]
