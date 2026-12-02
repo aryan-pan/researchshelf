@@ -44,6 +44,9 @@ primitive — not an add-on.
 - **Systematic reviews in any project**: protocol, blind two-reviewer
   screening with conflicts and agreement, PRISMA diagram, a literature
   matrix, and field presets (PubMed for biomedical and psychology)
+- **For you**: follow authors, get alerts when new work cites your papers,
+  and recommendations from what you read — anything already on your
+  shelf left out
 - **Manuscripts that go the distance**: citation styles (APA, Chicago,
   Harvard, IEEE, Vancouver), version history with diffs and restore,
   review comments on passages, and submission tracking through peer

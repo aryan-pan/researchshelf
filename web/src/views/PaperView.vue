@@ -439,6 +439,28 @@ onMounted(loadItemTypes)
 
 const backlinks = ref([])
 const similar = ref([])
+const alertsOn = ref(false)
+const citationWatch = ref(null)
+onMounted(async () => {
+  const status = await api('/api/me/alerts/status').catch(() => null)
+  alertsOn.value = !!status?.enabled
+  if (alertsOn.value) {
+    citationWatch.value = await api(`/api/papers/${props.id}/citation-watch`).catch(() => null)
+  }
+})
+
+async function toggleCitationWatch() {
+  try {
+    if (citationWatch.value) {
+      await api(`/api/papers/${props.id}/citation-watch`, { method: 'DELETE' })
+      citationWatch.value = null
+    } else {
+      citationWatch.value = await api(`/api/papers/${props.id}/citation-watch`, { method: 'PUT' })
+    }
+  } catch (e) {
+    reportError(e, "Couldn't change the citation alert")
+  }
+}
 onMounted(async () => {
   backlinks.value = await api(`/api/papers/${props.id}/notebook`).catch(() => [])
 })
@@ -511,6 +533,17 @@ async function saveEdit() {
         <span v-if="paper.cited_by_count !== null && paper.cited_by_count !== undefined" class="muted">
           {{ paper.cited_by_count }} citation{{ paper.cited_by_count === 1 ? '' : 's' }} (OpenAlex)
         </span>
+      </p>
+      <p v-if="alertsOn" class="follow-row small">
+        <button v-if="paper.doi || paper.arxiv_id" class="btn btn-ghost btn-sm"
+          :class="{ 'panel-toggle-active': citationWatch }"
+          :title="citationWatch ? 'Stop alerts for new citations' : 'Get an alert when new work cites this paper'"
+          @click="toggleCitationWatch">
+          🔔 {{ citationWatch ? 'Watching for citations' : 'Watch for citations' }}
+        </button>
+        <span v-if="paper.authors.length" class="muted">Follow:</span>
+        <router-link v-for="a in paper.authors.slice(0, 4)" :key="a"
+          :to="{ path: '/alerts', query: { follow: a } }" class="follow-author">{{ a }}</router-link>
       </p>
       <dl v-if="detailRows.length" class="details small">
         <template v-for="row in detailRows" :key="row.key">
@@ -993,4 +1026,7 @@ async function saveEdit() {
 .year-input { max-width: 8rem; }
 .similar-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
 .similar-list li { display: flex; flex-direction: column; }
+.follow-row { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; margin: 4px 0 8px; }
+.follow-author { white-space: nowrap; }
+.btn-sm { padding: 3px 10px; font-size: 12.5px; }
 </style>
