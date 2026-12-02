@@ -5,7 +5,8 @@ from fastapi.responses import FileResponse, PlainTextResponse
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from .. import drafting, llm
+from .. import citestyles, drafting, llm
+from .. import manuscript_history as history
 from ..config import Settings
 from ..deps import (
     accessible_project_ids,
@@ -15,6 +16,7 @@ from ..deps import (
     get_settings_dep,
     project_role,
 )
+from ..domains import DOMAINS
 from ..latex import (
     MANUSCRIPTS_DIR,
     TEMPLATE,
@@ -24,22 +26,23 @@ from ..latex import (
     detect_engine,
     files_dir,
     missing_engine_message,
+    papers_with_citekeys,
     safe_project_filename,
 )
 from ..manuscript_audit import audit as run_audit
-from ..models import ROLE_ORDER, Manuscript, Project, Role, User
+from ..models import ROLE_ORDER, Manuscript, Project, ProjectDomain, Role, User
 from ..richtext import (
     DOCX_MISSING,
     MODE_RICH,
     RICH_TEMPLATE,
     citation_labels,
+    cited_keys,
     clear_mode,
     docx_available,
     docx_path,
     get_mode,
     markdown_to_latex,
     mode_map,
-    reference_entries,
     render_docx,
     set_mode,
 )
@@ -82,6 +85,20 @@ def _get_manuscript(
                 return manuscript
             raise HTTPException(status.HTTP_403_FORBIDDEN, f"Requires {minimum.value} role")
     raise HTTPException(status.HTTP_404_NOT_FOUND, "Manuscript not found")
+
+
+def _domain_style(domain_key: str) -> str | None:
+    domain = DOMAINS.get(domain_key)
+    style = domain.citation_style if domain else None
+    return style if style in citestyles.STYLES else None
+
+
+def _caller_role(db: Session, user: User, manuscript: Manuscript) -> Role:
+    if manuscript.owner_id == user.id or user.is_admin:
+        return Role.owner
+    project = db.get(Project, manuscript.project_id) if manuscript.project_id else None
+    role = project_role(db, user, project) if project is not None else None
+    return role or Role.viewer
 
 
 def _out(manuscript: Manuscript, settings: Settings, mode: str) -> ManuscriptOut:
@@ -131,6 +148,14 @@ def create_manuscript(
     db.commit()
     db.refresh(manuscript)
     set_mode(db, manuscript.id, req.mode)
+    if req.project_id is not None:
+        domain = db.scalar(
+            select(ProjectDomain).where(ProjectDomain.project_id == req.project_id)
+        )
+        if domain is not None:
+            preset = _domain_style(domain.domain)
+            if preset:
+                citestyles.set_style(db, manuscript.id, preset)
     db.commit()
     detail = ManuscriptDetail.model_validate(manuscript)
     detail.mode = req.mode
@@ -186,6 +211,7 @@ def get_manuscript(
     detail.mode = get_mode(db, manuscript.id)
     detail.engine = detect_engine(get_str(db, "latex_engine"))
     detail.docx_available = docx_available()
+    detail.role = _caller_role(db, user, manuscript).value
     return detail
 
 
@@ -208,8 +234,13 @@ def update_manuscript(
             )
         if updates["project_id"] is not None:
             get_project_with_role(db, user, updates["project_id"], Role.editor)
+    content_changed = "content" in updates and updates["content"] != manuscript.content
+    if content_changed:
+        history.before_edit(db, manuscript)
     for field, value in updates.items():
         setattr(manuscript, field, value)
+    if content_changed:
+        history.record(db, manuscript, user.id)
     db.commit()
     db.refresh(manuscript)
     return _out(manuscript, settings, get_mode(db, manuscript.id))
@@ -229,6 +260,9 @@ def delete_manuscript(
     base.with_suffix(".docx").unlink(missing_ok=True)
     shutil.rmtree(files_dir(settings.data_dir, manuscript.id), ignore_errors=True)
     clear_mode(db, manuscript.id)
+    citestyles.clear_style(db, manuscript.id)
+    history.delete_manuscript_history(db, manuscript.id)
+    db.flush()
     db.delete(manuscript)
     db.commit()
 
@@ -343,13 +377,16 @@ def compile_endpoint(
         )
     data_dir = settings.data_dir
     rich = get_mode(db, manuscript.id) == MODE_RICH
+    style = citestyles.style_of(db, manuscript.id)
 
     author_id = user.id
 
     def work(job_db: Session) -> dict:
         job_manuscript = job_db.get(Manuscript, manuscript.id)
         source = (
-            markdown_to_latex(job_manuscript.content, job_manuscript.name)
+            markdown_to_latex(
+                job_manuscript.content, job_manuscript.name, style.natbib, style.numeric
+            )
             if rich
             else None
         )
@@ -375,8 +412,9 @@ def get_latex(
     manuscript = _get_manuscript(db, user, manuscript_id)
     if get_mode(db, manuscript.id) != MODE_RICH:
         return PlainTextResponse(manuscript.content, media_type="application/x-tex")
+    style = citestyles.style_of(db, manuscript.id)
     return PlainTextResponse(
-        markdown_to_latex(manuscript.content, manuscript.name),
+        markdown_to_latex(manuscript.content, manuscript.name, style.natbib, style.numeric),
         media_type="application/x-tex",
     )
 
@@ -395,8 +433,12 @@ def export_docx(
     if not docx_available():
         raise HTTPException(422, DOCX_MISSING)
     data_dir = settings.data_dir
-    labels = citation_labels(db, user)
-    references = reference_entries(db, user)
+    style = citestyles.style_of(db, manuscript.id)
+    papers = {key: paper for paper, key in papers_with_citekeys(db, user)}
+    cited = cited_keys(manuscript.content)
+    labels = citestyles.labels(style, papers, cited)
+    references = citestyles.references(style, papers, cited)
+    wrap = (style.open, style.close, style.separator)
     assets = files_dir(data_dir, manuscript.id)
     rich = get_mode(db, manuscript.id) == MODE_RICH
 
@@ -408,6 +450,7 @@ def export_docx(
             labels,
             references,
             assets_dir=assets if assets.is_dir() else None,
+            wrap=wrap,
         )
         target = docx_path(data_dir, job_manuscript)
         target.parent.mkdir(parents=True, exist_ok=True)

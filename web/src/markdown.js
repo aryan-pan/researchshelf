@@ -23,11 +23,26 @@ function citeSpan(raw, labels) {
     .map((part) => part.trim().replace(/^@/, ''))
     .filter((key) => CITEKEY.test(key))
   if (!keys.length) return null
-  const shown = keys.map((key) => labels[key] || key).join('; ')
+  const shown = keys.map((key) => labels[key] || key).join(citeFormat.separator)
   const missing = keys.some((key) => !labels[key])
   return `<span class="md-cite${missing ? ' md-cite-unknown' : ''}" title="${esc(
     keys.join(', '),
-  )}">(${esc(shown)})</span>`
+  )}">${esc(citeFormat.open)}${esc(shown)}${esc(citeFormat.close)}</span>`
+}
+
+const DEFAULT_FORMAT = { open: '(', close: ')', separator: '; ' }
+let citeFormat = DEFAULT_FORMAT
+
+// Citekeys in order of first citation (numeric styles number them so).
+export function citedKeys(source) {
+  const keys = []
+  for (const match of String(source ?? '').matchAll(/\[(@[^\]]+)\]/g)) {
+    for (const part of match[1].split(';')) {
+      const key = part.trim().replace(/^@/, '')
+      if (CITEKEY.test(key) && !keys.includes(key)) keys.push(key)
+    }
+  }
+  return keys
 }
 
 const INLINE =
@@ -59,7 +74,8 @@ function inline(text, labels) {
   return out + esc(text.slice(last))
 }
 
-export function renderMarkdown(source, labels = {}) {
+export function renderMarkdown(source, labels = {}, format = DEFAULT_FORMAT) {
+  citeFormat = { ...DEFAULT_FORMAT, ...format }
   const lines = String(source ?? '')
     .replace(/\r\n?/g, '\n')
     .split('\n')

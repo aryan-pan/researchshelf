@@ -367,7 +367,9 @@ def _latex_inline(text: str) -> str:
     return "".join(out)
 
 
-def markdown_to_latex(markdown: str, title: str) -> str:
+def markdown_to_latex(
+    markdown: str, title: str, bibstyle: str = "plainnat", numeric: bool = False
+) -> str:
     """A complete LaTeX document, ready for ``latex.compile_manuscript``."""
     body: list[str] = []
     for block in parse_blocks(markdown):
@@ -405,7 +407,7 @@ def markdown_to_latex(markdown: str, title: str) -> str:
             body.append(f"\\begin{{{env}}}\n{items}\n\\end{{{env}}}")
     bibliography = ""
     if cited_keys(markdown):
-        bibliography = "\n\\bibliographystyle{plainnat}\n\\bibliography{references}\n"
+        bibliography = f"\n\\bibliographystyle{{{bibstyle}}}\n\\bibliography{{references}}\n"
     return (
         "\\documentclass[11pt]{article}\n"
         "\\usepackage[utf8]{inputenc}\n"
@@ -413,8 +415,8 @@ def markdown_to_latex(markdown: str, title: str) -> str:
         "\\usepackage{textcomp}\n"
         "\\usepackage[margin=1in]{geometry}\n"
         "\\usepackage{graphicx}\n"
-        "\\usepackage{natbib}\n"
-        "\\usepackage{hyperref}\n"
+        + ("\\usepackage[numbers]{natbib}\n" if numeric else "\\usepackage{natbib}\n")
+        + "\\usepackage{hyperref}\n"
         "\\setlength{\\parskip}{0.6em}\n\n"
         f"\\title{{{latex_escape(title)}}}\n"
         "\\author{}\n\\date{\\today}\n\n"
@@ -460,14 +462,16 @@ def _docx_hyperlink(paragraph, text: str, url: str) -> None:
     paragraph._p.append(link)
 
 
-def _docx_runs(paragraph, text: str, labels: dict[str, str]) -> None:
+def _docx_runs(
+    paragraph, text: str, labels: dict[str, str], wrap: tuple[str, str, str] = ("(", ")", "; ")
+) -> None:
     for token in inline_tokens(text):
         kind = token[0]
         if kind == "link":
             _docx_hyperlink(paragraph, token[1], token[2])
         elif kind == "cite":
-            shown = "; ".join(labels.get(k, k) for k in token[1])
-            paragraph.add_run(f"({shown})")
+            shown = wrap[2].join(labels.get(k, k) for k in token[1])
+            paragraph.add_run(f"{wrap[0]}{shown}{wrap[1]}")
         elif kind == "image":
             paragraph.add_run(token[1] or token[2])
         else:
@@ -482,11 +486,14 @@ def render_docx(
     markdown: str,
     title: str,
     labels: dict[str, str],
-    references: dict[str, str],
+    references: dict[str, str] | list[str],
     assets_dir: Path | None = None,
+    wrap: tuple[str, str, str] = ("(", ")", "; "),
 ) -> bytes:
     """The manuscript as a .docx byte stream, with in-text citations resolved
-    to author-year and a generated reference list. Raises RuntimeError with
+    to author-year (or the labels and brackets given) and a generated reference
+    list: ``references`` is citekey → entry (sorted alphabetically) or the
+    already ordered entries. Raises RuntimeError with
     install guidance when python-docx is absent."""
     try:
         from docx import Document
@@ -500,11 +507,11 @@ def render_docx(
         kind = block["type"]
         if kind == "heading":
             document.add_heading("", min(block["level"], 4))
-            _docx_runs(document.paragraphs[-1], block["text"], labels)
+            _docx_runs(document.paragraphs[-1], block["text"], labels, wrap)
         elif kind == "para":
-            _docx_runs(document.add_paragraph(), block["text"], labels)
+            _docx_runs(document.add_paragraph(), block["text"], labels, wrap)
         elif kind == "quote":
-            _docx_runs(document.add_paragraph(style="Quote"), block["text"], labels)
+            _docx_runs(document.add_paragraph(style="Quote"), block["text"], labels, wrap)
         elif kind == "code":
             run = document.add_paragraph().add_run(block["text"])
             run.font.name = "Consolas"
@@ -513,7 +520,7 @@ def render_docx(
         elif kind == "list":
             style = "List Number" if block["ordered"] else "List Bullet"
             for item in block["items"]:
-                _docx_runs(document.add_paragraph(style=style), item, labels)
+                _docx_runs(document.add_paragraph(style=style), item, labels, wrap)
         elif kind == "image":
             path = (assets_dir / Path(block["src"]).name) if assets_dir else None
             if path is not None and path.is_file():
@@ -526,9 +533,13 @@ def render_docx(
             if block["alt"]:
                 document.add_paragraph(block["alt"], style="Caption")
     keys = cited_keys(markdown)
-    if keys:
+    if isinstance(references, dict):
+        entries = sorted(references.get(key, key) for key in keys)
+    else:
+        entries = list(references) if keys else []
+    if entries:
         document.add_heading("References", 1)
-        for entry in sorted(references.get(key, key) for key in keys):
+        for entry in entries:
             document.add_paragraph(entry)
     buffer = BytesIO()
     document.save(buffer)

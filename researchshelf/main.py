@@ -29,6 +29,7 @@ from .routers import (
     search,
     shares,
 )
+from .routers import manuscript_history as manuscript_history_router
 from .routers import semantic as semantic_router
 
 STATIC_DIR = (Path(__file__).parent / "static").resolve()
@@ -101,6 +102,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(review.router)
     app.include_router(review.domains_router)
     app.include_router(semantic_router.router)
+    app.include_router(manuscript_history_router.router)
+    app.include_router(manuscript_history_router.styles_router)
 
     @app.get("/api/health", tags=["meta"])
     def health() -> dict:
