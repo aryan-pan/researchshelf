@@ -76,6 +76,10 @@ const activeCount = computed(() => server.services.filter((s) => onNow(s)).lengt
             </dd>
             <dt class="muted">Sends</dt>
             <dd>{{ service.sends }}</dd>
+            <template v-if="service.note && onNow(service)">
+              <dt class="muted">Status</dt>
+              <dd>{{ service.note }}</dd>
+            </template>
           </dl>
         </div>
         <div class="service-control">

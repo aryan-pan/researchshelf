@@ -137,6 +137,31 @@ def reader(sessionmaker, key: str):
     return read
 
 
+_bound = {"sessionmaker": None}
+
+
+def bind(sessionmaker) -> None:
+    """Remember the app's sessionmaker for `live`, so shared API clients
+    (OpenAlex, Semantic Scholar) can read their key at call time without
+    every caller passing it through."""
+    _bound["sessionmaker"] = sessionmaker
+
+
+def live(key: str) -> Any:
+    """A setting's current typed value from a fresh session (the default
+    when no app is bound, as in a standalone CLI)."""
+    maker = _bound["sessionmaker"]
+    if maker is None:
+        return parse(REGISTRY[key], DEFAULTS[key])
+    db = maker()
+    try:
+        return value(db, key)
+    except Exception:
+        return parse(REGISTRY[key], DEFAULTS[key])
+    finally:
+        db.close()
+
+
 def oversized_upload(db: Session, uploads) -> str | None:
     """A plain-language refusal if any upload exceeds the admin's size
     limit (``upload_max_mb``, 0 = none), else None. Checked before anything

@@ -20,7 +20,7 @@ from dataclasses import dataclass, field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from . import domains
+from . import domains, integrity
 from .models import (
     Paper,
     ProjectPaper,
@@ -131,6 +131,7 @@ def records(db: Session, user: User, project_id: int, stage: str, dual: bool) ->
             )
         )
     }
+    retracted = integrity.retracted_ids(db, list(papers))
     out = []
     for pid, state in by_paper.items():
         paper = papers[pid]
@@ -147,6 +148,7 @@ def records(db: Session, user: User, project_id: int, stage: str, dual: bool) ->
             "doi": paper.doi,
             "abstract": paper.abstract,
             "has_pdf": bool(paper.file_path),
+            "retracted": pid in retracted,
             "status": state.status,
             "final": state.final,
             "final_reason": state.reason,

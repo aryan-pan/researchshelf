@@ -13,11 +13,10 @@ import threading
 from collections import Counter
 from datetime import date, timedelta
 
-import httpx
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
-from . import integrity
+from . import integrity, openalex
 from .citations import match_keys
 from .deps import accessible_library_ids
 from .discovery import parse_openalex
@@ -38,7 +37,6 @@ from .server_settings import all_settings, conf_value, get_int
 
 logger = logging.getLogger(__name__)
 
-OPENALEX = "https://api.openalex.org"
 FIRST_LOOKBACK_DAYS = 120
 OVERLAP_DAYS = 7
 MAX_PER_SOURCE = 25
@@ -48,17 +46,9 @@ KINDS = ("author", "citation", "recommended")
 
 
 def openalex_get(path: str, params: dict, email: str = "", timeout: float = 15) -> dict | None:
-    """GET an OpenAlex API path; None on any failure."""
-    params = dict(params)
-    if email:
-        params["mailto"] = email
-    try:
-        resp = httpx.get(f"{OPENALEX}{path}", params=params, timeout=timeout)
-        resp.raise_for_status()
-        return resp.json()
-    except Exception as exc:
-        logger.info("openalex %s failed: %s", path, exc)
-        return None
+    """GET an OpenAlex API path through the shared client (key, budget);
+    None on any failure."""
+    return openalex.get(path, params, timeout)
 
 
 def short_id(openalex_id: str) -> str:

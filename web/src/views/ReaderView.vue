@@ -7,6 +7,7 @@ import { api, apiForm, authorizedUrl, currentUser, pollJob, reportError, token }
 import { useRoute, useRouter } from 'vue-router'
 import AddToClaim from '../components/AddToClaim.vue'
 import AreaImage from '../components/AreaImage.vue'
+import CiteFacts from '../components/CiteFacts.vue'
 import ExplainCard from '../components/ExplainCard.vue'
 import TextView from '../components/TextView.vue'
 import TranscribeCard from '../components/TranscribeCard.vue'
@@ -1095,6 +1096,7 @@ async function setZoom(delta) {
             <span v-if="t.doi">doi:{{ t.doi }}</span>
             <span v-if="t.arxiv_id">arXiv:{{ t.arxiv_id }}</span>
           </div>
+          <CiteFacts v-if="t.doi || t.arxiv_id" :doi="t.doi" :arxiv-id="t.arxiv_id" />
           <p class="cite-entry small" :class="{ full: t.status === 'unresolved' }">{{ t.text }}</p>
 
           <div v-if="t.status === 'library'" class="cite-actions">

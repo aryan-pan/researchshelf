@@ -73,7 +73,9 @@ Prefer containers or a checkout? See [Install](#install).
   papers, and recommendations from what you read.
 - **Citation graphs** with automatic topic clusters, and the papers your
   project cites most but doesn't hold yet.
-- **Integrity signals**: retractions and published versions of preprints.
+- **Integrity signals**: retractions and published versions of preprints,
+  optionally checked against a local copy of the Retraction Watch
+  database, plus citation metrics from OpenAlex.
 - **See how a paper is cited**: the sentences where your other papers cite
   it, labelled supporting, contrasting or mentioning.
 - **Ask your papers**: question a paper or a whole project and get answers

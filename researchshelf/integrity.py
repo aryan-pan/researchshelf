@@ -17,6 +17,7 @@ import httpx
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from . import openalex
 from .metadata import crossref_work
 from .models import (
     Paper,
@@ -33,7 +34,6 @@ from .settings_registry import default_value
 logger = logging.getLogger(__name__)
 
 CROSSREF_SEARCH_API = "https://api.crossref.org/works"
-OPENALEX_WORKS_API = "https://api.openalex.org/works"
 
 # A Crossref title match below this Jaccard word-overlap is not trusted as
 # the same paper — false positives would misattribute a DOI onto a paper.
@@ -135,33 +135,27 @@ def openalex_work(
     on failure or no match."""
     if not doi and not arxiv_id:
         return None
-    params = {"mailto": email} if email else {}
-    try:
-        if doi:
-            resp = httpx.get(f"{OPENALEX_WORKS_API}/doi:{doi}", params=params, timeout=timeout)
-            if resp.status_code == 404:
-                return None
-            resp.raise_for_status()
-            return resp.json()
-        params["filter"] = f"locations.landing_page_url:arxiv.org/abs/{arxiv_id}"
-        params["per-page"] = 1
-        resp = httpx.get(OPENALEX_WORKS_API, params=params, timeout=timeout)
-        resp.raise_for_status()
-        results = resp.json().get("results") or []
-        return results[0] if results else None
-    except Exception as exc:
-        logger.info("openalex work lookup failed (doi=%s arxiv=%s): %s", doi, arxiv_id, exc)
-        return None
+    if doi:
+        return openalex.get(f"/works/doi:{doi}", {}, timeout)
+    payload = openalex.get("/works", {
+        "filter": f"locations.landing_page_url:arxiv.org/abs/{arxiv_id}", "per-page": 1,
+    }, timeout)
+    results = (payload or {}).get("results") or []
+    return results[0] if results else None
 
 
-def fetch_cited_by_count(
-    doi: str | None, arxiv_id: str | None, email: str = "", timeout: float = 15
-) -> int | None:
-    work = openalex_work(doi, arxiv_id, email, timeout)
-    if work is None:
+def _from_local_copy(db: Session, doi: str) -> dict | None:
+    """A retraction found in the local Retraction Watch copy, without asking
+    Crossref (None when the copy is off or lists no retraction)."""
+    from . import retractionwatch
+
+    if not retractionwatch.enabled(db):
         return None
-    count = work.get("cited_by_count")
-    return count if isinstance(count, int) else None
+    notices = retractionwatch.notices_for(db, [doi]).get(doi.lower(), [])
+    if retractionwatch.verdict(notices) != "retracted":
+        return None
+    latest = next(n for n in reversed(notices) if n["nature"] == "Retraction")
+    return {"retracted": True, "source_url": latest["url"], "source": "retraction-watch"}
 
 
 def sweep_retractions(
@@ -174,7 +168,7 @@ def sweep_retractions(
     for paper in papers:
         if not paper.doi:
             continue
-        result = check_retraction(paper.doi, timeout)
+        result = _from_local_copy(db, paper.doi) or check_retraction(paper.doi, timeout)
         if result is None:
             failed += 1
             continue
@@ -186,7 +180,7 @@ def sweep_retractions(
             existing[paper.id] = row
         newly_retracted = result["retracted"] and row.status != RetractionStatus.retracted
         row.status = RetractionStatus.retracted if result["retracted"] else RetractionStatus.clear
-        row.source = "crossref"
+        row.source = result.get("source", "crossref")
         row.source_url = result["source_url"]
         row.checked_at = utcnow()
         if newly_retracted:
@@ -260,15 +254,21 @@ def sweep_published_updates(
 def refresh_citation_metrics(
     db: Session, papers: list[Paper], email: str = "", timeout: float = 15
 ) -> dict:
-    """Refresh OpenAlex cited-by counts for papers with a DOI or arXiv id."""
+    """Refresh OpenAlex cited-by counts for papers with a DOI or arXiv id,
+    caching the rest of each OpenAlex record (FWCI, percentile) as well."""
+    from . import scholarly
+
     checked = updated = failed = 0
     existing = citation_metrics_for(db, [p.id for p in papers])
     for paper in papers:
         if not paper.doi and not paper.arxiv_id:
             continue
         checked += 1
-        count = fetch_cited_by_count(paper.doi, paper.arxiv_id, email, timeout)
-        if count is None:
+        work = openalex_work(paper.doi, paper.arxiv_id, email, timeout)
+        if work is not None:
+            scholarly.store_openalex_work(db, paper.doi, paper.arxiv_id, work)
+        count = work.get("cited_by_count") if work is not None else None
+        if not isinstance(count, int):
             failed += 1
             continue
         row = existing.get(paper.id)
@@ -293,6 +293,11 @@ def retractions_for(db: Session, paper_ids: list[int]) -> dict[int, PaperRetract
             select(PaperRetraction).where(PaperRetraction.paper_id.in_(paper_ids))
         )
     }
+
+
+def retracted_ids(db: Session, paper_ids: list[int]) -> set[int]:
+    return {pid for pid, row in retractions_for(db, paper_ids).items()
+            if row.status == RetractionStatus.retracted}
 
 
 def citation_metrics_for(db: Session, paper_ids: list[int]) -> dict[int, PaperCitationMetric]:
