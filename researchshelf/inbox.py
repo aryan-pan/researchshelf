@@ -14,7 +14,15 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from . import discovery
-from .models import Paper, Project, ProjectFeed, ProjectPaper, ProjectSuggestion
+from .models import (
+    Paper,
+    Project,
+    ProjectFeed,
+    ProjectPaper,
+    ProjectSuggestion,
+    SuggestionStatus,
+)
+from .notify import notify, project_member_ids
 from .schemas import SuggestionBatchResult, SuggestionIn
 from .server_settings import discovery_enabled, get_bool, get_float, get_int, get_setting, reader
 from .settings_registry import default_value
@@ -100,7 +108,9 @@ def insert_suggestions(
     return SuggestionBatchResult(added=added, duplicates=duplicates)
 
 
-def refresh_project_inbox(db: Session, project_id: int) -> SuggestionBatchResult:
+def refresh_project_inbox(
+    db: Session, project_id: int, actor_id: int | None = None
+) -> SuggestionBatchResult:
     """Run built-in discovery for one project and file new results into its
     inbox. A no-op when the admin has disabled discovery or the project is
     gone. Fetchers fail soft, so a source that is down only adds nothing."""
@@ -129,8 +139,37 @@ def refresh_project_inbox(db: Session, project_id: int) -> SuggestionBatchResult
                 results += entries
         outcome = insert_suggestions(db, project, [SuggestionIn(**item) for item in results])
         project.last_refreshed_at = datetime.now(timezone.utc)
+        if outcome.added:
+            announce_new_suggestions(db, project, actor_id)
         db.commit()
         return outcome
+
+
+def announce_new_suggestions(db: Session, project: Project, actor_id: int | None) -> None:
+    """One unread "papers waiting" notification per member and project,
+    updated in place as more arrive."""
+    pending = db.scalars(
+        select(ProjectSuggestion.title)
+        .where(
+            ProjectSuggestion.project_id == project.id,
+            ProjectSuggestion.status == SuggestionStatus.pending,
+        )
+        .order_by(ProjectSuggestion.created_at.desc(), ProjectSuggestion.id.desc())
+    ).all()
+    if not pending:
+        return
+    count = len(pending)
+    newest = "; ".join(t for t in pending[:3] if t)
+    notify(
+        db,
+        project_member_ids(db, project),
+        "inbox",
+        f"{count} paper{'s' if count != 1 else ''} waiting in {project.name}",
+        f"Newest: {newest}" if newest else "",
+        f"/projects/{project.id}?tab=inbox",
+        key=f"inbox:project:{project.id}",
+        actor_id=actor_id,
+    )
 
 
 def _has_sources(db: Session, project: Project) -> bool:

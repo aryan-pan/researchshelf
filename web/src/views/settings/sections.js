@@ -8,6 +8,7 @@
 export const ACCOUNT_PAGES = [
   { id: 'profile', title: 'Profile', description: 'Your name and the email you sign in with.', keywords: 'name email account' },
   { id: 'password', title: 'Password', description: 'Change the password you sign in with.', keywords: 'password change security' },
+  { id: 'notifications', title: 'Notifications', description: 'What you hear about, and where: in the app, email, ntfy or a webhook.', keywords: 'notifications alerts email digest daily weekly ntfy gotify webhook slack discord matrix mute bell' },
   { id: 'sessions', title: 'Sessions', description: "Every browser and device you're signed in on.", keywords: 'sessions devices browsers sign out everywhere logout revoke' },
   { id: 'api-keys', title: 'API keys', description: 'Long-lived keys for agents, scripts and the browser connector.', keywords: 'api keys tokens integrations scripts revoke' },
   { id: 'agents', title: 'Connect an agent', description: 'MCP, the Zotero browser connector, and plain REST.', keywords: 'mcp claude agent connector zotero browser capture curl rest brief' },

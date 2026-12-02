@@ -460,6 +460,51 @@ admin kill switch, on by default) and the `contact_email` polite-pool
 convention already used for OpenAlex; a lookup failure is logged and
 counted in the job report, never raised into the request.
 
+## Notifications
+
+Members hear about four kinds of events, each of which they can mute in
+Settings › Notifications (`Prefs.muted_notifications`; a muted kind is
+never created, in the app or anywhere else):
+
+- **inbox**: new papers in a project's inbox, for every project member
+  except whoever ran the refresh. One unread notification per project is
+  updated in place ("7 papers waiting in …") rather than stacking a row per
+  refresh, via the notification's `key`.
+- **reply**: a comment on a highlight, for its author and everyone already
+  in the thread who can still open the paper; links into the reader at the
+  highlight.
+- **membership**: being added to a library or project.
+- **integrity**: a paper in your library newly marked retracted, or a
+  published version found for a preprint (once per finding).
+
+Events call `notify.notify()` inside their own transaction. The bell in
+the top bar polls the unread count every minute (and when the tab becomes
+visible), lists recent notifications, and marks them read on click.
+
+**Delivery** beyond the app is per member, on channels they add, each
+instant or a daily/weekly digest (at most one message per period, only
+unread items, only when something is new):
+
+- **email**: always to the account's own address, through the SMTP server
+  an admin configures (Settings › Notification delivery). With no mail
+  server configured, email channels can't be added.
+- **ntfy**: a topic URL on ntfy.sh or a self-hosted ntfy server, published
+  as JSON (UTF-8 safe), with an optional access token for protected topics.
+- **webhook**: a JSON POST carrying `text` (Slack, Mattermost, Matrix
+  hookshot), `content` (Discord), and a structured `items` list for Home
+  Assistant, n8n and similar.
+
+A home server usually has no mail server, so push channels are the
+zero-setup path, and the in-app bell needs nothing at all. Because ntfy and
+webhook channels make the server POST to a member-chosen URL (including
+local-network hosts), they are admin-only unless `notify_push_members` is
+on, and all of them stop with `notify_push_enabled`. A scheduler thread
+(`notify_poll_seconds`) delivers and prunes notifications older than
+`notify_retention_days`. A failed delivery is recorded on the channel
+(`last_error`, shown in Settings) and retried next period. Links in
+messages need the `public_url` setting; without it, messages carry none.
+"Test" sends a sample through a channel as a background job.
+
 ## Zotero import
 
 Two entry points, one importer:
@@ -507,6 +552,8 @@ across both entry points.
 | `paper_published_updates` | detected peer-reviewed version of an arXiv paper: DOI/venue/year, status pending/accepted/dismissed |
 | `paper_citation_metrics` | cached OpenAlex cited-by count per paper, checked_at |
 | `shares` | public read-only links: token sha256, scope (library/collection/project), target id, downloads flag, optional expiry, view counter |
+| `notifications` | one row per notification per member: kind, title, body, SPA link, collapse key + count, read_at; pruned after `notify_retention_days` |
+| `notification_channels` | a member's delivery targets: kind (email/ntfy/webhook), URL, token, cadence, enabled, last sent, last error |
 | `session_infos` | one row per sign-in session (`auth_tokens` row): started, last used (refreshed at most once a minute), User-Agent; removed with its token |
 
 Papers are deduplicated within a library by file sha256; DOI/arXiv id are the
@@ -678,6 +725,13 @@ GET  /api/me/sessions          own sign-in sessions (current flagged)
 DELETE /api/me/sessions/{id}   revoke one session
 POST /api/me/sessions/revoke-others   sign out everywhere else
 GET/PUT /api/me/prefs          per-user preferences (PUT is partial)
+GET  /api/me/notifications     my notifications + unread count (?unread_only, limit)
+GET  /api/me/notifications/unread   unread count (the bell polls this)
+POST /api/me/notifications/read     mark {ids} or {all} read
+DELETE /api/me/notifications/{id}
+GET/POST /api/me/notification-channels     my delivery channels; what the server allows
+PATCH/DELETE /api/me/notification-channels/{id}   cadence, enabled, URL, token
+POST /api/me/notification-channels/{id}/test      202 job: send a test message
 GET  /api/me/reading           continue-reading list across libraries
 POST /api/users                admin: create user
 
@@ -873,6 +927,11 @@ many cite them and added by identifier in one click).
   entry number; author–year markers resolve only on a unique
   surname + year match, and superscript markers are not linked
   (`GET /api/papers/{id}/bibliography/lookup`).
+
+- Notifications: an in-app bell (new inbox papers, replies on highlights,
+  being added to a library or project, retractions and published
+  versions), per-kind muting, and delivery to email (admin SMTP), ntfy or
+  webhooks, instantly or as daily/weekly digests.
 
 - Project discovery as a background job, plus a server scheduler that
   refreshes stale project inboxes without anyone opening them
