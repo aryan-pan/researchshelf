@@ -1,4 +1,5 @@
 import json
+from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import ValidationError
@@ -25,6 +26,8 @@ from ..schemas import (
     PersonOut,
     Prefs,
     ProfilePatch,
+    ReadingGoalOut,
+    ReadingWeek,
     SessionOut,
     SessionsEnded,
     UserOut,
@@ -184,6 +187,26 @@ def revoke_session(
     if info is None or info.user_id != user.id:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Session not found")
     sessions.end_session(db, info.token_hash)
+
+
+@router.get("/reading-goal", response_model=ReadingGoalOut)
+def reading_goal(db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    """Papers marked read this week (weeks start Monday, UTC) against the
+    member's weekly goal, with the last eight weeks for context."""
+    goal = stored_prefs(db.get(UserPref, user.id)).reading_goal_per_week
+    today = datetime.now(timezone.utc).date()
+    monday = today - timedelta(days=today.weekday())
+    first = monday - timedelta(weeks=7)
+    finished = db.scalars(select(ReadingState.updated_at).where(
+        ReadingState.user_id == user.id, ReadingState.status == ReadingStatus.read,
+        ReadingState.updated_at >= datetime.combine(first, datetime.min.time()))).all()
+    counts = {first + timedelta(weeks=i): 0 for i in range(8)}
+    for when in finished:
+        day = when.date()
+        counts[day - timedelta(days=day.weekday())] = counts.get(
+            day - timedelta(days=day.weekday()), 0) + 1
+    weeks = [ReadingWeek(week_start=w.isoformat(), read=n) for w, n in sorted(counts.items())]
+    return ReadingGoalOut(goal=goal, read_this_week=counts.get(monday, 0), weeks=weeks)
 
 
 @router.get("/reading", response_model=list[ContinueReadingItem])

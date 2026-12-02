@@ -162,3 +162,20 @@ with one click, or dismiss it for good. The feed refreshes in the
 background (daily by default) and the bell tells you when something new
 arrives; **Check now** refreshes it immediately. This uses OpenAlex, and an
 admin can turn it off under Settings → Server → Privacy.
+
+## Scan pages with your camera
+
+For a book chapter, a printout or handwritten notes: in **Fetch a paper**,
+open **Scan pages with your camera**, take a photo of each page (or pick
+photos you already have), put them in order and rotate any that came out
+sideways. **Save as a PDF** turns them into one PDF in the library —
+cleaned up to black and white unless you untick it. If the server has OCR
+installed, the text becomes searchable like any other paper.
+
+## Take your notes to Obsidian or Logseq
+
+Settings › Your data › tick **Add a notes vault** and prepare an export.
+The zip's `vault/` folder opens as an Obsidian vault or a Logseq graph:
+one note per paper you've annotated or collected in a project, named by
+its citekey, with your notes, highlights (with page numbers) and links to
+the papers it cites.

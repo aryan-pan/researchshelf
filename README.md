@@ -37,6 +37,7 @@ Prefer containers or a checkout? See [Install](#install).
   merge, and bulk edits.
 - **Find anything**: search inside the PDFs, with OCR for scanned ones.
 - **Save any web page**, or the paper on it, with a browser button.
+- **Scan book pages** with your phone camera into a searchable PDF.
 
 ### Read
 
@@ -44,7 +45,9 @@ Prefer containers or a checkout? See [Install](#install).
   reflowable text view and a cited paper side by side.
 - **Shared highlights and comment threads** that update live for everyone
   in the library, plus boxed figures, tables and equations.
-- **Private notes** per paper, exported as one literature-review document.
+- **Private notes** per paper, exported as one literature-review document
+  or as an Obsidian or Logseq vault.
+- **A weekly reading goal**, if you want one.
 - **Listen**: narrate a paper and start from any sentence, with a local
   voice or an API one.
 - **Summaries** with page references, written by a model you choose.

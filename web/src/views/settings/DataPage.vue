@@ -4,6 +4,7 @@ import { api, downloadBlob, pollJob, reportError } from '../../api.js'
 
 const info = ref(null)
 const includePdfs = ref(false)
+const vault = ref(false)
 const busy = ref(false)
 const error = ref('')
 
@@ -27,7 +28,7 @@ async function build() {
   busy.value = true
   error.value = ''
   try {
-    const job = await api('/api/me/export', { method: 'POST', body: { include_pdfs: includePdfs.value } })
+    const job = await api('/api/me/export', { method: 'POST', body: { include_pdfs: includePdfs.value, vault: vault.value } })
     await pollJob(job)
     await load()
   } catch (e) {
@@ -59,6 +60,10 @@ async function discard() {
     <label class="check small">
       <input v-model="includePdfs" type="checkbox" />
       Include the PDFs (much larger)
+    </label>
+    <label class="check small">
+      <input v-model="vault" type="checkbox" />
+      Add a notes vault for Obsidian or Logseq — one linked note per paper, by citekey
     </label>
     <div class="form-actions">
       <button type="button" class="btn btn-primary" :disabled="busy" @click="build">

@@ -53,6 +53,7 @@ HTTP clients of that same API and run on other machines.
 | `annotated_pdf.py` | Embeds shared highlights as standard PDF annotations (pypdf; top-left fractions → bottom-up points) |
 | `tts.py` | Narration: text cleanup, sentence chunking, providers (kokoro/openai/elevenlabs), transcript sidecar |
 | `latex.py` | Manuscript compile: engine detection (tectonic+bwrap/latexmk/pdflatex), generated `references.bib`, confined scratch-dir compile (TeX Live paranoid env, tectonic in a bwrap sandbox) |
+| `vault.py` | The Obsidian/Logseq notes vault written into the personal export: per-paper notes by citekey with YAML properties, highlights, `[[citekey]]` citation links, project and notebook notes |
 | `career.py` | Grants (serializer, totals, counts, project-delete hook), the member's calendar events and ICS rendering (escaping, line folding), the ORCID publication list (Markdown in a citation style, BibTeX) |
 | `funding.py` | Funded-award search: NIH RePORTER (`_post_nih`) and NSF Award Search (`_get_nsf`) — parsers and an interleaved, fail-soft search |
 | `orcid.py` | ORCID iD validation (checksum), public-record works → `RefEntry`s, person name; `_get_json` is the network call |
@@ -96,6 +97,7 @@ HTTP clients of that same API and run on other machines.
   papers saved for offline reading (Cache Storage `rs-offline`, index in
   localStorage, cleared on sign-out), the `online` ref, and push display.
   `public/` is copied as-is to the static root.
+- `scanpdf.js` — camera scans → PDF in the browser (JPEG pages, hand-written PDF structure).
 - `api.js` — fetch wrapper (bearer token from `localStorage.rs_token`,
   `ApiError` with `.status`), `downloadText`/`downloadBlob`, `authorizedUrl`.
 - `clip.js` — the browser button (bookmarklet) that posts a page to `/clip` (`views/ClipView.vue`).
