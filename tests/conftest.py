@@ -16,6 +16,7 @@ from researchshelf import (
     llm,
     metadata,
     notify,
+    oidc,
     publishers,
     resolver,
     tts,
@@ -70,6 +71,8 @@ NETWORK_ENTRY_POINTS = [
     (notify, "_post_ntfy", _blocked),
     (notify, "_post_webhook", _blocked),
     (webpush, "_post", _blocked),
+    (oidc, "_get_json", _none),
+    (oidc, "_post_form", _none),
 ]
 _REAL = {(module, name): getattr(module, name) for module, name, _ in NETWORK_ENTRY_POINTS}
 
