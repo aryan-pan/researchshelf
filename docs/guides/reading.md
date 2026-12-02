@@ -7,6 +7,35 @@ reading-progress sync — start on the desktop, continue on your phone
 from the same page. Reading states (Inbox / Reading / Read) drive the
 library's triage filters.
 
+### Text view
+
+**Aa** in the reader's toolbar reflows the paper's text to fit the
+screen, which is easier on a phone. Make the text larger or smaller,
+choose a typeface (“Easier to read” is a plain sans-serif with wider
+spacing that many dyslexic readers prefer), add wide spacing, or tint
+the background to cut glare. Your choices follow you to every paper and
+device; they are also under **Settings → Reader**. Figures, tables and
+equations stay in the PDF view: press **Aa** again to return to the page
+you were on.
+
+### Equations and tables out of the PDF
+
+Draw an area box (**▭**) around an equation and choose **∑ LaTeX**, or
+around a table and choose **▦ CSV**. A model that reads images
+transcribes it; copy the result, or download the table as `.csv`. Check
+it against the paper: models can misread. These buttons appear only
+when an AI model is available to you, and the model must accept images
+(Claude, the GPT models and vision models in Ollama such as
+`llama3.2-vision` do).
+
+### Side by side
+
+When a citation in the text points to a paper in your library, its
+popover offers **◫ Side by side**: the two papers open next to each
+other (one above the other on a phone), each with its own highlights,
+explanations and text view. **⇄ Swap** switches sides; **Second only**
+carries on with the cited paper.
+
 ## Explain this
 
 Select a passage and choose **✨ Explain** to have it explained in plain
