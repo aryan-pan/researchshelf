@@ -388,7 +388,7 @@ def _drafting_item(s: dict[str, str]) -> SetupItem:
         )
     if not ready:
         return SetupItem(key="drafting", title=title, ready=False, summary=reason, action=reason)
-    model, host = s["llm_model"].strip(), llm.endpoint_host(s)
+    model, host = llm.model_name(s), llm.endpoint_host(s)
     if llm.is_remote(s):
         summary = (
             f"Ready — drafting with {model} at {host}, which is not on this "

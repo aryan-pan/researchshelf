@@ -328,6 +328,58 @@ PUT  /api/annotations/{id}/image             author: the area's PNG snapshot
 GET  /api/annotations/{id}/image             the snapshot (anyone who can see the highlight)
 ```
 
+## AI models and “Explain this”
+
+Every AI feature (explanations, summaries, flashcards, questions, drafts)
+goes through one client (`llm.py`). The server's model is set under
+Settings → Server → AI & writing assistant: Ollama, any OpenAI-compatible
+endpoint (llama.cpp, vLLM, LM Studio, OpenRouter), OpenAI with an API key,
+or Claude with an API key (the official Anthropic SDK; default model
+`claude-opus-5-5`, adaptive reasoning with an optional effort setting,
+streamed, with the server-side refusal fallback on models that take it).
+Embeddings always come from the server's own Ollama or OpenAI-compatible
+endpoint; Claude offers none, so semantic search says how to enable it.
+
+When the admin allows it (`ai_member_connections`, on by default), each
+member may connect their own model under Settings → AI connection, used
+for their requests only (`ai_connections`, one row per member):
+
+- **Claude API key** or **OpenAI API key**, billed to their account.
+- **ChatGPT plan** (`ai_chatgpt_enabled`): OpenAI's Sign in with ChatGPT
+  for open-source apps. OAuth with PKCE against `auth.openai.com`; the
+  first sign-in registers this server as an agent for the member
+  (`dynamic_agent_client` → an issued client id kept with a stable host
+  id). The callback must be a loopback address, so the member pastes the
+  address the browser lands on back into the page and the server finishes
+  the exchange; the attempt (`chatgpt_logins`) is bound to that member
+  and lives fifteen minutes. The ID token is verified against OpenAI's
+  JWKS, plan usage (`chatgpt.tokens.use.direct`) must be granted, tokens
+  refresh before expiry (serialized per member) and are revoked on
+  disconnect. Requests go to the Responses API (streamed, `store: false`)
+  and count against the member's plan; a usage-limit failure links to
+  ChatGPT's usage settings. The page shows “You're using your ChatGPT
+  plan” once and keeps a “Manage usage” link.
+
+Claude subscriptions (Pro/Max) cannot be connected: Anthropic does not
+allow third-party apps to offer claude.ai sign-in; a Claude API key is the
+supported route.
+
+**Explain this**: selecting text in the reader offers ✨ Explain when a
+model is available to the reader (it is not shown otherwise). A small card
+explains, defines, simplifies or translates the selection, grounded in the
+text of its page and the neighbouring pages; answers are not stored.
+
+```
+GET    /api/me/ai                        what powers my AI features, what I may connect, my connection
+PUT    /api/me/ai                        connect a Claude or OpenAI API key ({kind, api_key, model})
+PATCH  /api/me/ai                        change my model; dismiss the ChatGPT welcome
+DELETE /api/me/ai                        disconnect (revokes a ChatGPT sign-in)
+POST   /api/me/ai/chatgpt/start          {url, redirect_uri} to open for the ChatGPT sign-in
+POST   /api/me/ai/chatgpt/finish         {url}: the address the sign-in ended on
+GET    /api/me/ai/chatgpt/models         models my plan may use
+POST   /api/papers/{id}/explain          202 job: {text, mode, page, language} → {answer}
+```
+
 ## Study tools: summaries and flashcards
 
 When the writing assistant is configured, a paper page offers
@@ -997,6 +1049,8 @@ the personal data export as `notebook.md`.
 | `notifications` | one row per notification per member: kind, title, body, SPA link, collapse key + count, read_at; pruned after `notify_retention_days` |
 | `notification_channels` | a member's delivery targets: kind (email/ntfy/webhook/browser), URL or push endpoint, token or subscription keys, cadence, enabled, last sent, last error |
 | `oidc_identities` | an account's identity at the sign-on provider (issuer + subject, unique) |
+| `ai_connections` | a member's own AI model: kind, model, API key or ChatGPT-plan tokens, client and host ids |
+| `chatgpt_logins` | ChatGPT-plan sign-ins in flight (state, nonce, PKCE verifier, member); fifteen-minute lifetime |
 | `oidc_logins` | sign-on attempts in flight (state, nonce, PKCE verifier) and one-time exchange codes; ten-minute lifetime |
 | `vapid_keys` | the server's Web Push signing key (one row, made on first use) |
 | `removed_files` | hashes of PDFs whose papers were deleted from a library, so scans and syncs skip them; cleared when the file is added again on purpose |
@@ -1443,6 +1497,11 @@ many cite them and added by identifier in one click).
   worker, papers saved for offline reading (PDF, highlights, reading
   state), and browser push notifications as a delivery channel (VAPID,
   end-to-end encrypted payloads, known push services only).
+
+- AI connections and Explain this: Claude and OpenAI API keys for the
+  server's model, members' own Claude or OpenAI keys or ChatGPT plan
+  (Sign in with ChatGPT), and explain, define, simplify or translate a
+  selection in the reader.
 
 - Study tools: area highlights for figures and equations (snapshot,
   exported as PDF square annotations), model-written paper summaries,

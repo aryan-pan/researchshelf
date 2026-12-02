@@ -146,9 +146,10 @@ SECTIONS: tuple[Section, ...] = (
     Section("listening", "Listening", "Narrating papers aloud with a text-to-speech provider."),
     Section(
         "writing",
-        "Writing assistant",
-        "The related-work drafting model, what it may see, and the editor's citation "
-        "suggestions and evidence search.",
+        "AI & writing assistant",
+        "The model behind every AI feature (explanations, summaries, questions, "
+        "drafts), whether members may connect their own, what it may see, and the "
+        "editor's citation suggestions and evidence search.",
     ),
     Section("latex", "Manuscripts", "How manuscripts compile to PDF and keep their history."),
     Section("sharing", "Sharing", "Public read-only links to libraries, collections and projects."),
@@ -571,19 +572,23 @@ SETTINGS: tuple[Setting, ...] = (
     # ---------------- writing ----------------
     Setting(
         "llm_provider", "enum", "", "writing", "Model provider",
-        "The model behind related-work drafts. Ollama on this server keeps "
+        "The server's model for every AI feature. Ollama on this server keeps "
         "unpublished work in-house; an OpenAI-compatible endpoint can be local "
-        "(llama.cpp, vLLM, LM Studio) or a hosted API.",
+        "(llama.cpp, vLLM, LM Studio) or hosted (OpenRouter and others); Claude "
+        "and OpenAI use the lab's API key and bill its account.",
         choices=(
             Choice("", "Off"),
             Choice("ollama", "Ollama"),
             Choice("openai_compatible", "OpenAI-compatible endpoint"),
+            Choice("anthropic", "Claude (API key)"),
+            Choice("openai", "OpenAI (API key)"),
         ),
         external=True, link="https://ollama.com", link_text="Get Ollama",
     ),
     Setting(
         "llm_base_url", "url", "", "writing", "Base URL",
-        "The endpoint's API root. Empty means http://localhost:11434 for Ollama. "
+        "The endpoint's API root. Empty means http://localhost:11434 for Ollama, "
+        "and the official API for Claude and OpenAI. "
         "If it is not on this server or its network, each draft sends the "
         "chosen papers' metadata and abstracts, and (if allowed below) the "
         "writer's notes and highlights, to it.",
@@ -591,13 +596,41 @@ SETTINGS: tuple[Setting, ...] = (
     ),
     Setting(
         "llm_model", "string", "", "writing", "Model",
-        "The model name the endpoint knows, e.g. llama3.1:8b.",
+        "The model name the endpoint knows, e.g. llama3.1:8b. Empty with "
+        "Claude means claude-opus-5-5.",
         placeholder="llama3.1:8b", max_length=200, depends_on="llm_provider",
     ),
     Setting(
         "llm_api_key", "secret", "", "writing", "API key",
-        "Optional; sent as a bearer token to an OpenAI-compatible endpoint.",
+        "Required for Claude and OpenAI; optional for an OpenAI-compatible endpoint.",
         external=True, depends_on="llm_provider",
+        link="https://platform.claude.com/settings/keys", link_text="Get a Claude API key",
+    ),
+    Setting(
+        "llm_effort", "enum", "", "writing", "Reasoning effort",
+        "How hard Claude thinks before answering. Lower is faster and cheaper; "
+        "higher suits long drafts. Applies to Claude only.",
+        choices=(
+            Choice("", "Model default"),
+            Choice("low", "Low"),
+            Choice("medium", "Medium"),
+            Choice("high", "High"),
+        ),
+        depends_on="llm_provider", advanced=True,
+    ),
+    Setting(
+        "ai_member_connections", "bool", "1", "writing", "Members may connect their own AI",
+        "Each member may use their own Claude or OpenAI API key, or their "
+        "ChatGPT plan, for their AI requests instead of the server's model. "
+        "Their requests then send the passages and notes involved to that "
+        "provider, billed to them. Off uses only the server's model.",
+        external=True,
+    ),
+    Setting(
+        "ai_chatgpt_enabled", "bool", "1", "writing", "Allow ChatGPT plans",
+        "Members may sign in with ChatGPT and use their plan's allowance "
+        "(OpenAI's Sign in with ChatGPT for open-source apps).",
+        external=True, depends_on="ai_member_connections",
     ),
     Setting(
         "llm_max_tokens", "int", "1200", "writing", "Maximum draft length",
@@ -1194,6 +1227,16 @@ SERVICES: tuple[ExternalService, ...] = (
         ("llm_provider", "llm_base_url", "llm_model", "llm_api_key",
          "drafting_include_notes", "drafting_include_highlights", "ask_max_passages"),
         requires=("llm_provider",), host_from="llm_base_url",
+    ),
+    ExternalService(
+        "member_ai", "Members' own AI connections",
+        ("api.anthropic.com", "api.openai.com", "auth.openai.com"),
+        "AI requests of members who connected their own Claude or OpenAI key or "
+        "ChatGPT plan.",
+        "For that member's requests only: the passages, notes and highlights the "
+        "request involves, and their own key or sign-in.",
+        ("ai_member_connections", "ai_chatgpt_enabled"),
+        switches=("ai_member_connections",),
     ),
     ExternalService(
         "embedding_model", "Embedding model (semantic search)", (),

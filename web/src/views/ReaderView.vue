@@ -7,6 +7,7 @@ import { api, apiForm, authorizedUrl, currentUser, pollJob, reportError, token }
 import { useRoute } from 'vue-router'
 import AddToClaim from '../components/AddToClaim.vue'
 import AreaImage from '../components/AreaImage.vue'
+import ExplainCard from '../components/ExplainCard.vue'
 import { prefs } from '../prefs.js'
 
 pdfjs.GlobalWorkerOptions.workerSrc = workerUrl
@@ -51,6 +52,9 @@ let areaDrag = null
 const activeId = ref(null)
 const replyText = ref({})
 const popover = ref(null) // {x, y, page, rects, quote, mode, text}
+// “Explain this”: offered only when an AI model is available to this reader.
+const aiReady = ref(false)
+const explaining = ref(null) // {quote, page, x, y}
 
 // In-text citations: the paper's parsed bibliography and the open popover.
 const bib = ref(null) // {style, maxNumber, surnames}
@@ -82,6 +86,7 @@ const sortedAnnotations = computed(() =>
 )
 
 onMounted(async () => {
+  api('/api/me/ai').then((s) => (aiReady.value = s.ready)).catch(() => {})
   try {
     paper.value = await api(`/api/papers/${props.id}`)
     const [state, anns] = await Promise.all([
@@ -680,7 +685,7 @@ function onPointerUp(event) {
   if (citePop.value && !(el && (el.closest('.cite-pop') || el.closest('.cite-hot')))) {
     closeCitation()
   }
-  if (el && (el.closest('.hl-popover') || el.closest('.panel') || el.closest('.cite-pop'))) return
+  if (el && (el.closest('.hl-popover') || el.closest('.panel') || el.closest('.cite-pop') || el.closest('.explain'))) return
   setTimeout(captureSelection, 10)
 }
 
@@ -731,6 +736,13 @@ function captureSelection() {
     mode: 'bar',
     text: '',
   }
+}
+
+function explainSelection() {
+  const draft = popover.value
+  if (!draft?.quote) return
+  explaining.value = { quote: draft.quote, page: draft.page, x: draft.x, y: draft.y }
+  popover.value = null
 }
 
 async function createHighlight(color, comment = null) {
@@ -1093,6 +1105,10 @@ async function setZoom(delta) {
         ></button>
         <button class="btn btn-ghost popover-comment" @click="popover.mode = 'comment'">💬 Comment</button>
         <button
+          v-if="aiReady && popover.kind !== 'area' && popover.quote" class="btn btn-ghost popover-comment"
+          title="Explain, define, simplify or translate the selection" @click="explainSelection"
+        >✨ Explain</button>
+        <button
           v-if="audioInfo && popover.kind !== 'area'" class="btn btn-ghost popover-comment"
           @click="listenFromSelection"
         >🎧 From here</button>
@@ -1110,6 +1126,10 @@ async function setZoom(delta) {
         </div>
       </form>
     </div>
+    <ExplainCard
+      v-if="explaining" :key="explaining.quote" :paper-id="Number(id)" :quote="explaining.quote"
+      :page="explaining.page" :x="explaining.x" :y="explaining.y" @close="explaining = null"
+    />
   </div>
 </template>
 

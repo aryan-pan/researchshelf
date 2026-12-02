@@ -1835,3 +1835,61 @@ class FlashcardStats(BaseModel):
 
 class GenerateCardsIn(BaseModel):
     count: int = Field(default=8, ge=1, le=30)
+
+
+class AiConnectionOut(BaseModel):
+    kind: str
+    label: str
+    model: str = ""
+    key_hint: str = ""
+    account_email: str = ""
+    needs_sign_in: bool = False
+    welcomed: bool = True
+    manage_url: str = ""
+
+
+class AiStatus(BaseModel):
+    """What powers this member's AI features, and what they may connect."""
+
+    ready: bool
+    reason: str = ""
+    provider_label: str = ""
+    model: str = ""
+    endpoint_host: str = ""
+    remote: bool = False
+    own: bool = False
+    connections_allowed: bool = False
+    chatgpt_allowed: bool = False
+    connection: AiConnectionOut | None = None
+
+
+class AiKeyIn(BaseModel):
+    kind: Literal["anthropic", "openai"]
+    api_key: str = Field(min_length=8, max_length=500)
+    model: str = Field(default="", max_length=200)
+
+
+class AiConnectionPatch(BaseModel):
+    model: str | None = Field(default=None, max_length=200)
+    welcomed: bool | None = None
+
+
+class ChatgptStartOut(BaseModel):
+    url: str
+    redirect_uri: str
+
+
+class ChatgptFinishIn(BaseModel):
+    url: str = Field(min_length=10, max_length=8000)
+
+
+class AiModelOut(BaseModel):
+    slug: str
+    name: str
+
+
+class ExplainIn(BaseModel):
+    text: str = Field(min_length=1, max_length=4000)
+    mode: Literal["explain", "define", "simplify", "translate"] = "explain"
+    page: int | None = None
+    language: str = Field(default="", max_length=60)

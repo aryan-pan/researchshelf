@@ -23,13 +23,12 @@ from ..schemas import (
     JobOut,
     SummaryStatus,
 )
-from ..server_settings import all_settings
 
 router = APIRouter(prefix="/api", tags=["study"])
 
 
-def _ready(db: Session) -> tuple[dict, bool, str]:
-    conf = all_settings(db)
+def _ready(db: Session, user: User) -> tuple[dict, bool, str]:
+    conf = llm.for_user(db, user.id)
     ready, reason = llm.readiness(conf)
     return conf, ready, reason
 
@@ -44,7 +43,7 @@ def get_summary(
     user: User = Depends(get_current_user),
 ):
     paper = get_paper_with_role(db, user, paper_id, Role.viewer)
-    conf, ready, reason = _ready(db)
+    conf, ready, reason = _ready(db, user)
     row = db.scalar(select(PaperSummary).where(PaperSummary.paper_id == paper.id))
     author = db.get(User, row.created_by) if row and row.created_by else None
     return {
@@ -69,7 +68,7 @@ def make_summary(
     """Write (or rewrite) the paper's summary with the writing-assistant
     model, from the paper's own text. A background job."""
     paper = get_paper_with_role(db, user, paper_id, Role.viewer)
-    conf, ready, reason = _ready(db)
+    conf, ready, reason = _ready(db, user)
     if not ready:
         raise HTTPException(422, reason)
     data_dir, user_id, pid = settings.data_dir, user.id, paper.id
@@ -88,7 +87,7 @@ def make_summary(
             row = PaperSummary(paper_id=pid, content="")
             job_db.add(row)
         row.content = content
-        row.model = conf.get("llm_model") or ""
+        row.model = llm.model_name(conf)
         row.created_by = user_id
         row.created_at = study.utcnow()
         job_db.commit()
@@ -264,7 +263,7 @@ def generate_cards(
     """Have the writing-assistant model write cards from the paper's text
     (favouring what I highlighted). A background job."""
     paper = get_paper_with_role(db, user, paper_id, Role.viewer)
-    conf, ready, reason = _ready(db)
+    conf, ready, reason = _ready(db, user)
     if not ready:
         raise HTTPException(422, reason)
     data_dir, user_id, pid, count = settings.data_dir, user.id, paper.id, req.count
