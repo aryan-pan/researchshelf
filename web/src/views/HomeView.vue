@@ -5,6 +5,7 @@ import { useRouter } from 'vue-router'
 import { api, currentUser } from '../api.js'
 import { prefs } from '../prefs.js'
 import Modal from '../components/Modal.vue'
+import TemplatePicker from '../components/TemplatePicker.vue'
 
 const router = useRouter()
 const libraries = ref([])
@@ -45,7 +46,7 @@ const onboardDone = computed(() => steps.value.every((s) => s.done))
 const showOnboard = computed(() => loaded.value && online.value && !onboardDismissed.value && !onboardDone.value)
 
 function openNewManuscript() {
-  form.value = { mode: prefs.value.editor_default_mode }
+  form.value = { mode: prefs.value.editor_default_mode, template: 'article' }
   formError.value = ''
   showNewManuscript.value = true
 }
@@ -102,7 +103,10 @@ async function createManuscript() {
   try {
     const created = await api('/api/manuscripts', {
       method: 'POST',
-      body: { name: form.value.name, mode: form.value.mode || prefs.value.editor_default_mode },
+      body: {
+        name: form.value.name, mode: form.value.mode || prefs.value.editor_default_mode,
+        template: form.value.template || 'article',
+      },
     })
     showNewManuscript.value = false
     window.location.assign(`/manuscripts/${created.id}`)
@@ -363,6 +367,7 @@ async function createProject() {
             </span>
           </label>
         </fieldset>
+        <TemplatePicker v-if="form.mode === 'latex'" v-model="form.template" />
         <p v-if="formError" class="error-text">{{ formError }}</p>
         <button class="btn btn-primary" :disabled="busy">Create manuscript</button>
       </form>
