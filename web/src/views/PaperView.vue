@@ -3,6 +3,8 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { api, apiForm, currentUser, downloadBlob, reportError, token } from '../api.js'
 import { formatSize } from '../format.js'
 import { prefs } from '../prefs.js'
+import ItemFields from '../components/ItemFields.vue'
+import { loadItemTypes, typeInfo, typeLabel } from '../itemTypes.js'
 
 const props = defineProps({ id: String })
 
@@ -401,6 +403,19 @@ async function copy(text, which) {
   setTimeout(() => (copied.value = ''), 1400)
 }
 
+function visibleField(key) {
+  return Boolean(typeInfo(editForm.value.item_type)?.fields.some((f) => f.key === key))
+}
+
+const detailRows = computed(() => {
+  const info = typeInfo(paper.value?.item_type)
+  const details = paper.value?.details || {}
+  const known = (info?.fields || []).filter((f) => details[f.key])
+  return known.map((f) => ({ key: f.key, label: f.label, value: details[f.key] }))
+})
+
+onMounted(loadItemTypes)
+
 function startEdit() {
   editForm.value = {
     title: paper.value.title,
@@ -410,6 +425,8 @@ function startEdit() {
     doi: paper.value.doi,
     arxiv_id: paper.value.arxiv_id,
     abstract: paper.value.abstract,
+    item_type: paper.value.item_type || 'article',
+    details: { ...(paper.value.details || {}) },
   }
   editError.value = ''
   editing.value = true
@@ -421,6 +438,11 @@ async function saveEdit() {
       method: 'PATCH',
       body: {
         ...editForm.value,
+        // Fields the old type had and the new one doesn't are cleared.
+        details: Object.fromEntries(
+          [...new Set([...Object.keys(paper.value.details || {}), ...Object.keys(editForm.value.details)])]
+            .map((k) => [k, visibleField(k) ? editForm.value.details[k] || '' : '']),
+        ),
         year: editForm.value.year ? Number(editForm.value.year) : null,
         authors: editForm.value.authors.split(',').map((a) => a.trim()).filter(Boolean),
       },
@@ -444,6 +466,9 @@ async function saveEdit() {
     <p v-if="partialError" class="error-text small">{{ partialError }}</p>
 
     <template v-if="!editing">
+      <p v-if="paper.item_type && paper.item_type !== 'article'" class="type-label small">
+        {{ typeLabel(paper.item_type) }}
+      </p>
       <h1 class="display title">{{ paper.title }}</h1>
       <p class="muted byline">
         {{ paper.authors.join(', ') }}
@@ -457,15 +482,22 @@ async function saveEdit() {
           {{ paper.cited_by_count }} citation{{ paper.cited_by_count === 1 ? '' : 's' }} (OpenAlex)
         </span>
       </p>
+      <dl v-if="detailRows.length" class="details small">
+        <template v-for="row in detailRows" :key="row.key">
+          <dt class="muted">{{ row.label }}</dt>
+          <dd>
+            <a v-if="row.key === 'url' && /^https?:\/\//.test(row.value)" :href="row.value" target="_blank" rel="noopener">{{ row.value }}</a>
+            <template v-else>{{ row.value }}</template>
+          </dd>
+        </template>
+      </dl>
     </template>
 
     <form v-else class="card edit-card" @submit.prevent="saveEdit">
       <div><label>Title</label><input v-model="editForm.title" required /></div>
       <div><label>Authors (comma-separated)</label><input v-model="editForm.authors" /></div>
-      <div class="edit-row">
-        <div><label>Year</label><input v-model="editForm.year" type="number" /></div>
-        <div><label>Venue</label><input v-model="editForm.venue" /></div>
-      </div>
+      <div><label>Year</label><input v-model="editForm.year" type="number" class="year-input" /></div>
+      <ItemFields :model="editForm" />
       <div class="edit-row">
         <div><label>DOI</label><input v-model="editForm.doi" class="mono" /></div>
         <div><label>arXiv id</label><input v-model="editForm.arxiv_id" class="mono" /></div>
@@ -880,4 +912,13 @@ async function saveEdit() {
 @media (max-width: 520px) {
   .edit-row { grid-template-columns: 1fr; }
 }
+.type-label {
+  margin: 0 0 0.25rem; color: var(--accent); font-weight: 600;
+  text-transform: uppercase; letter-spacing: 0.04em;
+}
+.details {
+  display: grid; grid-template-columns: max-content 1fr; gap: 0.2rem 0.9rem; margin: 0.6rem 0 0;
+}
+.details dd { margin: 0; overflow-wrap: anywhere; }
+.year-input { max-width: 8rem; }
 </style>

@@ -56,6 +56,7 @@ HTTP clients of that same API and run on other machines.
 | `llm.py` | Writing-assistant client: providers (ollama / openai_compatible), `readiness`, `is_remote` (disclosure), key masking; `_post_json` is the one network call |
 | `drafting.py` | Grounded related-work drafts: paper selection via `papers_with_citekeys`, the caller's own notes/highlights as context, post-generation citation grounding |
 | `richtext.py` | Rich-text (Markdown) manuscripts: mode table helpers, Markdown parse, Markdown→LaTeX, .docx render (optional `python-docx`) |
+| `itemtypes.py` | THE item-type table (book, chapter, thesis, dataset, …): labels, venue label and fields per type, mappings to/from BibTeX, CSL-JSON, RIS, Zotero and Crossref; `paper_details` storage (`set_details`, `details_for`, `decorate` for outputs) |
 | `refimport.py` | Reference-file import: BibTeX (dependency-free parser, LaTeX → text), RIS, CSL-JSON → `RefEntry`; `import_entries` files them as fileless papers (DOI/arXiv/normalized-title dedupe, tags, notes) |
 | `backup.py` | Personal data export zip (`export_user_data`) and server backups (SQLite online-backup snapshot + manuscript files, optional managed library folders; schedule and retention) |
 | `zotero.py` | Zotero data-dir import (sqlite snapshot, storage/, notes, collections, tags) |
