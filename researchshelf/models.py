@@ -1167,3 +1167,45 @@ class OidcLogin(Base):
     user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     exchange_code: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class AiConnection(Base):
+    """A member's own AI model: a Claude or OpenAI API key, or their ChatGPT
+    plan (OAuth tokens from OpenAI's Sign in with ChatGPT). One per member;
+    used for their AI requests in place of the server's model."""
+
+    __tablename__ = "ai_connections"
+
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), primary_key=True)
+    kind: Mapped[str] = mapped_column(String(20))  # anthropic | openai | chatgpt
+    model: Mapped[str] = mapped_column(String(200), default="")
+    api_key: Mapped[str] = mapped_column(Text, default="")
+    # ChatGPT plan only.
+    account_email: Mapped[str] = mapped_column(String(255), default="")
+    subject: Mapped[str] = mapped_column(String(255), default="")
+    client_id: Mapped[str] = mapped_column(String(200), default="")
+    host_id: Mapped[str] = mapped_column(String(100), default="")
+    access_token: Mapped[str] = mapped_column(Text, default="")
+    refresh_token: Mapped[str] = mapped_column(Text, default="")
+    id_token: Mapped[str] = mapped_column(Text, default="")
+    scopes: Mapped[str] = mapped_column(Text, default="")
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    welcomed: Mapped[bool] = mapped_column(default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class ChatgptLogin(Base):
+    """A ChatGPT-plan sign-in in flight: PKCE verifier, state and nonce for
+    one member. Rows live minutes."""
+
+    __tablename__ = "chatgpt_logins"
+
+    state: Mapped[str] = mapped_column(String(64), primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    nonce: Mapped[str] = mapped_column(String(64))
+    verifier: Mapped[str] = mapped_column(String(128))
+    client_id: Mapped[str] = mapped_column(String(200))
+    host_id: Mapped[str] = mapped_column(String(100))
+    redirect_uri: Mapped[str] = mapped_column(String(200))
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)

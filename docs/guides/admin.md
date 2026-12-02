@@ -51,6 +51,11 @@ page generates ready-to-paste commands with a fresh key filled in.
   publisher metadata API keys (Elsevier, Springer Nature, IEEE Xplore —
   each field links to the portal that issues the key); text-to-speech
   provider and voice.
+- **AI & writing assistant**: the server's model for every AI feature —
+  Ollama, an OpenAI-compatible endpoint, or Claude or OpenAI with the
+  lab's API key — and whether members may connect their own Claude or
+  OpenAI key or ChatGPT plan instead (on by default; their requests go to
+  their provider, billed to them).
 - **Transparency**: server info (data directory, database size,
   contents) and a live background-job history.
 

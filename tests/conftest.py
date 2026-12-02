@@ -3,12 +3,14 @@ import textwrap
 from pathlib import Path
 
 import httpx
+import httpx2
 import pytest
 from fastapi.testclient import TestClient
 from pypdf import PdfReader, PdfWriter
 
 from researchshelf import (
     alerts,
+    chatgpt,
     citations,
     discovery,
     grobid,
@@ -67,6 +69,10 @@ NETWORK_ENTRY_POINTS = [
     (tts, "_openai_chunk", _blocked),
     (tts, "_elevenlabs_chunk", _blocked),
     (llm, "_post_json", _blocked),
+    (llm, "_anthropic_message", _blocked),
+    (chatgpt, "_post_form", _none),
+    (chatgpt, "_get_json", _none),
+    (chatgpt, "_stream", lambda *a, **kw: [{"type": "unreachable"}]),
     (notify, "_send_email", _blocked),
     (notify, "_post_ntfy", _blocked),
     (notify, "_post_webhook", _blocked),
@@ -102,6 +108,9 @@ def no_external_lookups(monkeypatch):
 
     monkeypatch.setattr(httpx.HTTPTransport, "handle_request", block_request)
     monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", block_async_request)
+    # The Anthropic SDK has its own HTTP stack.
+    monkeypatch.setattr(httpx2.HTTPTransport, "handle_request", block_request)
+    monkeypatch.setattr(httpx2.AsyncHTTPTransport, "handle_async_request", block_async_request)
     for module, name, stub in NETWORK_ENTRY_POINTS:
         monkeypatch.setattr(module, name, stub)
     yield

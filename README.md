@@ -58,6 +58,9 @@ primitive — not an add-on.
   Harvard, IEEE, Vancouver), version history with diffs and restore,
   review comments on passages, and submission tracking through peer
   review with a generated response-to-reviewers letter
+- **Explain this**: select a passage in the reader to have it explained,
+  a term defined, the wording simplified or translated — with a local
+  model, the lab's Claude or OpenAI key, or your own key or ChatGPT plan
 - **Ask your papers**: question a paper or a whole project and get an
   answer cited to the passages and pages it came from; with an embedding
   model, search by meaning and see similar papers (self-hostable, off by
