@@ -241,6 +241,7 @@ class AnnotationIn(BaseModel):
     quote: str = ""
     color: str = Field(default="yellow", max_length=16)
     comment: str | None = None
+    kind: Literal["text", "area"] = "text"
 
 
 class AnnotationOut(BaseModel):
@@ -252,6 +253,8 @@ class AnnotationOut(BaseModel):
     user: AnnotationUser
     created_at: datetime
     comments: list[AnnotationCommentOut] = []
+    kind: Literal["text", "area"] = "text"
+    has_image: bool = False
 
     model_config = {"from_attributes": True}
 
@@ -1772,3 +1775,55 @@ class AlertsStatus(BaseModel):
     watches: int
     new: dict[str, int]
     checked_at: datetime | None
+
+
+class SummaryStatus(BaseModel):
+    summary: str | None
+    model: str = ""
+    created_at: datetime | None = None
+    created_by_name: str = ""
+    ready: bool
+    reason: str = ""
+    remote: bool = False
+    endpoint_host: str = ""
+
+
+class FlashcardIn(BaseModel):
+    front: str = Field(min_length=1, max_length=2000)
+    back: str = Field(default="", max_length=5000)
+    paper_id: int | None = None
+
+
+class FlashcardPatch(BaseModel):
+    front: str | None = Field(default=None, min_length=1, max_length=2000)
+    back: str | None = Field(default=None, max_length=5000)
+
+
+class FlashcardOut(BaseModel):
+    id: int
+    paper_id: int | None
+    paper_title: str
+    annotation_id: int | None
+    front: str
+    back: str
+    source: str
+    due: str
+    interval: int
+    reps: int
+    lapses: int
+    created_at: datetime
+
+
+class FlashcardReview(BaseModel):
+    grade: Literal["again", "hard", "good", "easy"]
+
+
+class FlashcardStats(BaseModel):
+    due: int
+    total: int
+    learned: int
+    reviewed_today: int
+
+
+class GenerateCardsIn(BaseModel):
+    count: int = Field(default=8, ge=1, le=30)

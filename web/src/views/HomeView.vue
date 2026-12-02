@@ -63,8 +63,19 @@ const domainChoices = ref([])
 const formError = ref('')
 const busy = ref(false)
 const loadError = ref('')
+const studyDue = ref(0)
+const feedNew = ref(0)
 
 onMounted(load)
+onMounted(async () => {
+  const [cards, feed] = await Promise.allSettled([
+    api('/api/me/flashcards/stats'), api('/api/me/alerts/status'),
+  ])
+  if (cards.status === 'fulfilled') studyDue.value = cards.value.due
+  if (feed.status === 'fulfilled' && feed.value.enabled) {
+    feedNew.value = Object.values(feed.value.new).reduce((a, b) => a + b, 0)
+  }
+})
 
 async function load() {
   loadError.value = ''
@@ -172,6 +183,14 @@ async function createProject() {
 <template>
   <div v-if="loaded" class="home">
     <p v-if="loadError" class="error-text">{{ loadError }}</p>
+    <div v-if="studyDue || feedNew" class="home-nudges">
+      <router-link v-if="studyDue" to="/study" class="card nudge">
+        📚 <strong>{{ studyDue }}</strong> flashcard{{ studyDue === 1 ? '' : 's' }} due — study now
+      </router-link>
+      <router-link v-if="feedNew" to="/alerts" class="card nudge">
+        ✦ <strong>{{ feedNew }}</strong> new for you — followed authors, citations, recommendations
+      </router-link>
+    </div>
     <section v-if="showOnboard" class="card onboard">
       <div class="onboard-head">
         <div>
@@ -460,4 +479,7 @@ section > .section-title { margin-bottom: 12px; }
 
 .modal-form { display: flex; flex-direction: column; gap: 14px; }
 .hint { margin-top: 4px; }
+.home-nudges { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 14px; }
+.nudge { padding: 10px 14px; color: inherit; text-decoration: none; flex: 1 1 260px; }
+.nudge:hover { border-color: var(--accent); }
 </style>

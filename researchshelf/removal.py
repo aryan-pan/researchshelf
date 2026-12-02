@@ -16,7 +16,7 @@ from pathlib import Path
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
-from . import alerts, fts, semantic
+from . import alerts, fts, semantic, study
 from .claims import delete_annotation_evidence, delete_paper_evidence
 from .models import (
     AlertItem,
@@ -46,6 +46,7 @@ from .models import (
     ScreeningDecision,
     ScreeningResolution,
 )
+from .routers.annotations import remove_area
 
 _DESCRIBES_PAPER = (
     Note,
@@ -115,6 +116,7 @@ def delete_paper(db: Session, paper: Paper, data_dir: Path) -> None:
         ):
             db.delete(comment)
         delete_annotation_evidence(db, annotation.id)
+        remove_area(db, annotation.id, data_dir)
         db.delete(annotation)
     delete_paper_evidence(db, paper.id)
 
@@ -170,5 +172,6 @@ def delete_paper(db: Session, paper: Paper, data_dir: Path) -> None:
     fts.remove(db, paper.id)
     semantic.remove_paper(db, paper.id)
     alerts.remove_paper(db, paper.id)
+    study.remove_paper(db, paper.id, into=None)
     db.flush()
     db.delete(paper)
