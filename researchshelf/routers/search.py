@@ -11,7 +11,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
-from .. import discovery, fts, notebook
+from .. import discovery, fts, integrity, notebook, retractionwatch
 from ..deps import (
     accessible_library_ids,
     accessible_project_ids,
@@ -87,6 +87,7 @@ def search_mine(
             .order_by(Paper.added_at.desc())
             .limit(MINE_PER_KIND)
         ).all()
+        retracted = integrity.retracted_ids(db, [paper.id for paper in rows])
         for paper in rows:
             hits.append(
                 MineHit(
@@ -94,6 +95,7 @@ def search_mine(
                     subtitle=_trim(", ".join(paper.authors[:3]) or paper.venue or "", 90),
                     snippet=_trim(fts_hits.get(paper.id, "")),
                     path=f"/papers/{paper.id}",
+                    retracted=paper.id in retracted,
                 )
             )
 
@@ -259,4 +261,8 @@ def search_papers(
                 continue
             seen.add(key)
             merged.append(result)
-    return merged[: 2 * per_source]
+    merged = merged[: 2 * per_source]
+    flagged = retractionwatch.retracted_dois(db, [r["doi"] for r in merged if r.get("doi")])
+    for result in merged:
+        result["retracted"] = (result.get("doi") or "").lower() in flagged
+    return merged

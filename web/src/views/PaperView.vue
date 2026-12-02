@@ -7,6 +7,7 @@ import ItemFields from '../components/ItemFields.vue'
 import NotebookCards from '../components/NotebookCards.vue'
 import AskPanel from '../components/AskPanel.vue'
 import PaperSummary from '../components/PaperSummary.vue'
+import ScholarlyFacts from '../components/ScholarlyFacts.vue'
 import CitationContexts from '../components/CitationContexts.vue'
 import PaperFlashcards from '../components/PaperFlashcards.vue'
 import { loadSemanticStatus, semanticStatus } from '../semantic.js'
@@ -14,6 +15,16 @@ import { isSaved, offlineSupported, removeOffline, saveOffline } from '../offlin
 import { loadItemTypes, typeInfo, typeLabel } from '../itemTypes.js'
 
 const props = defineProps({ id: String })
+
+const retractionReasons = computed(() => {
+  const notices = (paper.value?.notices || []).filter((n) => n.nature === 'Retraction')
+  return notices.length ? notices[notices.length - 1].reasons : []
+})
+// Corrections and expressions of concern; a retraction has its own banner,
+// and a reinstatement only matters next to the retraction it reverses.
+const otherNotices = computed(() => (paper.value?.notices || []).filter(
+  (n) => n.nature === 'Expression of concern' || n.nature === 'Correction'
+    || (n.nature === 'Reinstatement' && !paper.value.retracted)))
 
 const paper = ref(null)
 const library = ref(null)
@@ -534,6 +545,7 @@ async function saveEdit() {
           {{ paper.cited_by_count }} citation{{ paper.cited_by_count === 1 ? '' : 's' }} (OpenAlex)
         </span>
       </p>
+      <ScholarlyFacts :doi="paper.doi" :arxiv-id="paper.arxiv_id" :has-file="!!paper.file_path" />
       <p v-if="alertsOn" class="follow-row small">
         <button v-if="paper.doi || paper.arxiv_id" class="btn btn-ghost btn-sm"
           :class="{ 'panel-toggle-active': citationWatch }"
@@ -580,8 +592,17 @@ async function saveEdit() {
         <template v-if="paper.retraction_source_url">
           <a :href="paper.retraction_source_url" target="_blank" rel="noopener"> View retraction notice ↗</a>
         </template>
-        <span class="muted small banner-line"> Source: Crossref retraction data{{
+        <span v-if="retractionReasons.length" class="small banner-line">Reasons given: {{ retractionReasons.join(' · ') }}</span>
+        <span class="muted small banner-line"> Source: {{ paper.retraction_source === 'retraction-watch' ? 'Retraction Watch' : 'Crossref retraction data' }}{{
           paper.retraction_checked_at ? ` · checked ${new Date(paper.retraction_checked_at + (paper.retraction_checked_at.endsWith('Z') ? '' : 'Z')).toLocaleDateString()}` : '' }}.</span>
+      </span>
+    </div>
+    <div v-for="(n, i) in otherNotices" :key="i" class="notice-banner" role="note">
+      <span>
+        <strong>{{ n.nature }}<template v-if="n.date"> · {{ n.date }}</template></strong>
+        <a v-if="n.url" :href="n.url" target="_blank" rel="noopener"> Read the notice ↗</a>
+        <span v-if="n.reasons.length" class="muted small banner-line">{{ n.reasons.join(' · ') }}</span>
+        <span class="muted small banner-line">Source: Retraction Watch.</span>
       </span>
     </div>
 
@@ -906,6 +927,11 @@ async function saveEdit() {
 }
 .retraction-banner a { color: inherit; text-decoration: underline; }
 .retraction-icon { font-size: 18px; line-height: 1.3; }
+.notice-banner {
+  margin: 10px 0; padding: 8px 14px; border-radius: var(--radius);
+  border: 1px solid var(--border); background: var(--surface-2); font-size: 14px;
+}
+.notice-banner a { color: inherit; text-decoration: underline; }
 .banner-line { display: block; margin-top: 2px; }
 
 .published-update-banner {

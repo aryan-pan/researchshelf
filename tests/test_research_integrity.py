@@ -177,7 +177,8 @@ def test_citation_metric_refresh_caches_and_serves_count(
     library_id = papers[0]["library_id"]
     paper = _set_doi(client, admin_token, papers[0], "10.1/cited")
 
-    monkeypatch.setattr(integrity, "fetch_cited_by_count", lambda *a, **kw: 42)
+    monkeypatch.setattr(integrity, "openalex_work",
+                        lambda *a, **kw: {"cited_by_count": 42, "fwci": 2.5})
 
     job = client.post(
         f"/api/libraries/{library_id}/citation-metrics/refresh", headers=auth(admin_token)
@@ -201,7 +202,7 @@ def test_citation_metric_refresh_fails_soft_and_keeps_no_stale_count(
     library_id = papers[0]["library_id"]
     paper = _set_doi(client, admin_token, papers[0], "10.1/uncited")
 
-    monkeypatch.setattr(integrity, "fetch_cited_by_count", lambda *a, **kw: None)
+    monkeypatch.setattr(integrity, "openalex_work", lambda *a, **kw: None)
 
     job = client.post(
         f"/api/libraries/{library_id}/citation-metrics/refresh", headers=auth(admin_token)
