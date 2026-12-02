@@ -102,3 +102,23 @@ you extract — method, sample size, findings, risk of bias. Start from
 number, choice, yes/no). Cells save as you type; **Only papers the review
 included** narrows it to the final set; export it as CSV.
 
+
+## Meta-analysis and risk of bias
+
+For a systematic review, two tools sit behind the **＋** after the
+project's tabs; a tool's tab stays once it has something in it:
+
+- **∑ Meta-analysis** — create an analysis for one outcome, choose the
+  effect measure (mean difference, standardised mean difference, odds or
+  risk ratio) and the model (random effects by default), then add the
+  included studies and type in each group's numbers. If a paper reports
+  only an effect with its confidence interval, tick **reported estimate**
+  and enter that instead. The forest plot, pooled effect and
+  heterogeneity (I², τ²) update as you type; download the plot as SVG or
+  the data as CSV. Agents connected over MCP can fill in study data too.
+- **⚖ Risk of bias** — pick RoB 2 (randomised trials) or ROBINS-I
+  (non-randomised studies) and **Assess** each study domain by domain.
+  Two reviewers judge independently: you see a colleague's judgments only
+  after making your own. Where you differ, **Reconcile** records the
+  agreed judgment. The agreed overall judgment also appears beside each
+  study in the forest plot.

@@ -196,7 +196,7 @@ key, and touches no database. Tools:
   `list_project_inbox`, `suggest_papers`, `add_paper_to_project`,
   `get_citation_gaps`, `list_claims`/`add_claim`/`add_claim_evidence`,
   `get_literature_matrix`/`set_matrix_cell`, `list_notebook`/
-  `add_notebook_entry`;
+  `add_notebook_entry`; meta-analysis data: `list_meta_analyses`, `set_meta_study`;
 - writing: `list_manuscripts`, `get_manuscript`, `update_manuscript`
   (the old text stays in version history), `suggest_citations`,
   `audit_manuscript`;
@@ -205,6 +205,49 @@ key, and touches no database. Tools:
 (like the resolver's no-OA-PDF guidance) are surfaced as tool errors, since
 agents act on the text they see. The REST contract stays simple enough to
 use without it.
+
+### Evidence synthesis: meta-analysis and risk of bias
+
+Two optional project tools, kept out of the tab bar until the project
+uses one; editors add them from the **＋** menu after the tabs. Both draw on the review's
+included papers when the project runs a systematic review with
+inclusions, otherwise on all the project's papers; titles of papers a
+member can't read are withheld. Viewers read, editors enter data.
+
+- **Meta-analysis** (`meta_analyses`, `meta_studies`): one outcome per
+  analysis with an effect measure: mean difference, Hedges' g,
+  odds ratio, risk ratio, or "other" (estimates only). Each study is
+  either raw group data (mean/SD/N, or events/N) or a reported estimate
+  with its 95% CI (ratios on the log scale; SE from the CI width). Zero
+  cells get a 0.5 correction; double-zero studies are not estimable. The
+  pooled estimate is inverse-variance, fixed effect or DerSimonian–Laird
+  random effects, with Q (χ² p-value), I² and τ². A study whose numbers
+  can't give an effect shows why and is left out. The forest plot is SVG
+  (squares sized by weight, the pooled diamond, each study's overall
+  risk of bias when assessed), downloadable as SVG; the data as CSV.
+- **Risk of bias** (`rob_assessments`, `rob_consensus`): RoB 2 (five
+  domains; low / some concerns / high) or ROBINS-I (seven domains; low /
+  moderate / serious / critical). Every editor assesses independently, with
+  optional support text per domain; others' judgments stay hidden from a
+  reviewer until they have made their own. The overall judgment defaults
+  to the worst domain and can be overridden. Where reviewers differ, the
+  disagreeing domains are marked and anyone with editor rights records a
+  consensus. A study's final judgment is the consensus, or the
+  assessments when they all agree. Shown as a traffic-light table and a
+  summary bar chart; exported as CSV.
+
+```
+GET    /api/projects/{id}/synthesis            which of the two tools are in use (counts)
+GET    /api/projects/{id}/meta-analyses        analyses with studies and pooled results, eligible papers, measures
+POST   /api/projects/{id}/meta-analyses        editor: {name, outcome, measure, model, group1, group2}
+PATCH/DELETE /api/meta-analyses/{id}
+PUT/DELETE   /api/meta-analyses/{id}/studies/{paper_id}   editor: {label, inputs}
+GET    /api/meta-analyses/{id}/studies.csv
+GET    /api/projects/{id}/risk-of-bias?tool=rob2|robins_i  rows with mine / others (once mine exists) / consensus / final
+PUT    /api/projects/{id}/risk-of-bias/{paper_id}           editor: {tool, judgments, notes, overall}
+PUT    /api/projects/{id}/risk-of-bias/{paper_id}/consensus editor: {tool, judgments, overall}
+GET    /api/projects/{id}/risk-of-bias.csv?tool=
+```
 
 ### Claim ledger
 
@@ -1079,6 +1122,8 @@ the personal data export as `notebook.md`.
 | `notifications` | one row per notification per member: kind, title, body, SPA link, collapse key + count, read_at; pruned after `notify_retention_days` |
 | `notification_channels` | a member's delivery targets: kind (email/ntfy/webhook/browser), URL or push endpoint, token or subscription keys, cadence, enabled, last sent, last error |
 | `oidc_identities` | an account's identity at the sign-on provider (issuer + subject, unique) |
+| `meta_analyses` / `meta_studies` | a project's meta-analyses and each study's raw data or reported estimate |
+| `rob_assessments` / `rob_consensus` | per-reviewer risk-of-bias judgments and the agreed ones |
 | `ai_connections` | a member's own AI model: kind, model, API key or ChatGPT-plan tokens, client and host ids |
 | `chatgpt_logins` | ChatGPT-plan sign-ins in flight (state, nonce, PKCE verifier, member); fifteen-minute lifetime |
 | `oidc_logins` | sign-on attempts in flight (state, nonce, PKCE verifier) and one-time exchange codes; ten-minute lifetime |
@@ -1526,6 +1571,12 @@ many cite them and added by identifier in one click).
   worker, papers saved for offline reading (PDF, highlights, reading
   state), and browser push notifications as a delivery channel (VAPID,
   end-to-end encrypted payloads, known push services only).
+
+- Evidence synthesis in projects, hidden until used: meta-analyses
+  (mean difference, Hedges' g, odds and risk ratios, or reported
+  estimates; fixed or random effects; heterogeneity) with an SVG forest
+  plot, and RoB 2 / ROBINS-I risk of bias by independent reviewers with
+  consensus, a traffic-light table and a summary chart.
 
 - How a paper is cited: the sentences in which other papers of its
   library cite it, labelled supports / contrasts / mentions by the

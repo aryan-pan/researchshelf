@@ -25,6 +25,7 @@ from .models import (
     CollectionPaper,
     Library,
     MatrixCell,
+    MetaStudy,
     Note,
     NotebookPaper,
     Notification,
@@ -43,6 +44,8 @@ from .models import (
     ProjectSuggestion,
     ReadingState,
     RemovedFile,
+    RobAssessment,
+    RobConsensus,
     ScreeningDecision,
     ScreeningResolution,
 )
@@ -64,6 +67,9 @@ _DESCRIBES_PAPER = (
     ScreeningDecision,
     ScreeningResolution,
     MatrixCell,
+    MetaStudy,
+    RobAssessment,
+    RobConsensus,
 )
 
 

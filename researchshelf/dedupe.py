@@ -14,7 +14,16 @@ from pathlib import Path
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from . import alerts, fts, notebook, readerview, review, semantic, study
+from . import (
+    alerts,
+    fts,
+    notebook,
+    readerview,
+    review,
+    semantic,
+    study,
+    synthesis,
+)
 from .claims import repoint_paper_evidence
 from .models import (
     Annotation,
@@ -217,6 +226,7 @@ def _merge_one(db: Session, keep: Paper, merged: Paper, data_dir: Path) -> None:
     semantic.remove_paper(db, merged.id)
     alerts.remove_paper(db, merged.id, into=keep.id)
     study.remove_paper(db, merged.id)
+    synthesis.remove_paper(db, merged.id, into=keep.id)
     readerview.remove_paper(data_dir, merged.id)
     fts.remove(db, merged.id)
     db.flush()
