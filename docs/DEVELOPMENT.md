@@ -56,6 +56,7 @@ HTTP clients of that same API and run on other machines.
 | `llm.py` | Writing-assistant client: providers (ollama / openai_compatible), `readiness`, `is_remote` (disclosure), key masking, `embed` (embedding model on the same endpoint); `_post_json` is the one network call |
 | `semantic.py` | Passages (`paper_chunks`, page-tagged, rebuilt on file change), embeddings and paper vectors, cosine search/similar, retrieval for questions (semantic or BM25 fallback), grounded answers with `[n]` citation checking, background indexer |
 | `drafting.py` | Grounded related-work drafts: paper selection via `papers_with_citekeys`, the caller's own notes/highlights as context, post-generation citation grounding |
+| `study.py` | Study tools: model-written summaries and cards from a paper's page-tagged passages, cloze cards from highlights, `parse_cards` (JSON or Q:/A:), SM-2 `review`, merge hook |
 | `alerts.py` | For you feed: OpenAlex author search, followed-author works, citation watches (`cites:` filter), related-works recommendations from recent reading, shelf exclusion by `match_keys`, the `alerts` notification and the per-member scheduler; `openalex_get` is the one network call |
 | `citestyles.py` | Citation styles (author-year default, APA, Chicago, Harvard, IEEE, Vancouver): in-text labels, reference entries, numeric ordering, natbib `.bst`; per-manuscript style row |
 | `manuscript_history.py` | Manuscript versions (session folding, pruning, named/sent versions, restore), submission status changes and timeline, reviewer-point splitting, the response-to-reviewers letter, manuscript-delete cleanup |
@@ -70,7 +71,7 @@ HTTP clients of that same API and run on other machines.
 | `connector.py` | Zotero browser-connector relay CLI (port 23119 protocol → REST API) |
 | `mcp_server.py` | MCP server CLI (FastMCP tools → REST API) |
 | `bibliography.py` | A paper's own reference section → cached entries (`PaperBibliography`, job-built, keyed to the PDF hash); in-text marker → entry mapping (numbered; unique surname+year); entry → work via `match_keys`, scoped to the caller's libraries |
-| `routers/` | `auth`, `libraries` (+`collections_router`), `papers` (+`attachments_router`), `annotations`, `projects`, `manuscripts`, `me`, `notifications`, `notebook`, `review` (domain, protocol, screening, PRISMA, matrix), `semantic` (search, similar, index, ask), `manuscript_history` (styles, versions, comments, submissions), `alerts` (feed, follows, citation watches), `data` (exports, backups), `admin` |
+| `routers/` | `auth`, `libraries` (+`collections_router`), `papers` (+`attachments_router`), `annotations`, `projects`, `manuscripts`, `me`, `notifications`, `notebook`, `review` (domain, protocol, screening, PRISMA, matrix), `semantic` (search, similar, index, ask), `manuscript_history` (styles, versions, comments, submissions), `alerts` (feed, follows, citation watches), `study` (summaries, flashcards), `data` (exports, backups), `admin` |
 
 ## Frontend map (`web/src/`)
 
@@ -88,7 +89,7 @@ HTTP clients of that same API and run on other machines.
 - `router.js` — routes; `meta: { bare: true }` hides the app chrome
   (login, reader, manuscript editor).
 - `views/` — one file per screen: Home, Library, Paper, Reader, Project,
-  Manuscript, Notebook, Alerts (For you), Settings, Login. `components/` — Modal, PaperList,
+  Manuscript, Notebook, Alerts (For you), Study, Settings, Login. `components/` — Modal, PaperList,
   CitationGraph (zoom/pan view; clustering, layout and label placement
   are pure functions in `components/graph/layout.js`), CitationGaps,
   LibraryInsights.

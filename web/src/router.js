@@ -10,6 +10,7 @@ const routes = [
   { path: '/papers/:id', component: () => import('./views/PaperView.vue'), props: true },
   { path: '/notebook', component: () => import('./views/NotebookView.vue'), meta: { viewKey: 'notebook' } },
   { path: '/alerts', component: () => import('./views/AlertsView.vue'), meta: { viewKey: 'alerts' } },
+  { path: '/study', component: () => import('./views/StudyView.vue'), meta: { viewKey: 'study' } },
   { path: '/papers/:id/read', component: () => import('./views/ReaderView.vue'), props: true, meta: { bare: true } },
   { path: '/manuscripts/:id', component: () => import('./views/ManuscriptView.vue'), props: true, meta: { bare: true } },
   // One view for every settings page, kept mounted while moving between them.
