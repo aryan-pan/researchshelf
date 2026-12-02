@@ -1975,3 +1975,39 @@ class WikiPageIn(BaseModel):
     title: str = Field(min_length=1, max_length=200)
     body_md: str = Field(default="", max_length=200000)
     pinned: bool | None = None
+
+
+_DATE = r"^(\d{4}-\d{2}-\d{2})?$"
+
+
+class GrantIn(BaseModel):
+    title: str = Field(min_length=1, max_length=300)
+    funder: str = Field(default="", max_length=200)
+    programme: str = Field(default="", max_length=300)
+    amount: float | None = Field(default=None, ge=0, le=1e12)
+    currency: str = Field(default="USD", pattern=r"^[A-Z]{3}$")
+    status: Literal["idea", "drafting", "submitted", "awarded", "declined", "withdrawn"] = "idea"
+    deadline: str = Field(default="", pattern=_DATE)
+    decision_date: str = Field(default="", pattern=_DATE)
+    lead_id: int | None = None
+    link: str = Field(default="", max_length=1000)
+    notes: str = Field(default="", max_length=20000)
+
+
+class GrantPatch(BaseModel):
+    title: str | None = Field(default=None, min_length=1, max_length=300)
+    funder: str | None = Field(default=None, max_length=200)
+    programme: str | None = Field(default=None, max_length=300)
+    amount: float | None = Field(default=None, ge=0, le=1e12)
+    currency: str | None = Field(default=None, pattern=r"^[A-Z]{3}$")
+    status: Literal["idea", "drafting", "submitted", "awarded", "declined", "withdrawn"] | None = None
+    deadline: str | None = Field(default=None, pattern=_DATE)
+    decision_date: str | None = Field(default=None, pattern=_DATE)
+    lead_id: int | None = None
+    link: str | None = Field(default=None, max_length=1000)
+    notes: str | None = Field(default=None, max_length=20000)
+
+
+class OrcidIn(BaseModel):
+    orcid: str = Field(min_length=1, max_length=100)
+    library_id: int

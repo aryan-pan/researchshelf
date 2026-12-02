@@ -1,4 +1,5 @@
 <script setup>
+import OrcidPanel from './OrcidPanel.vue'
 import { computed, ref, watch } from 'vue'
 import { api, currentUser, reportError } from '../../api.js'
 
@@ -92,4 +93,5 @@ async function save() {
       </div>
     </form>
   </section>
+  <OrcidPanel />
 </template>

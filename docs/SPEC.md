@@ -282,6 +282,45 @@ PUT    /api/projects/{id}/risk-of-bias/{paper_id}/consensus editor: {tool, judgm
 GET    /api/projects/{id}/risk-of-bias.csv?tool=
 ```
 
+### Grants, calendar feed, and ORCID publications
+
+- **💰 Grants** (`grants`), another project tool behind the **＋** menu:
+  each application's funder, programme, amount and currency, status
+  (idea → drafting → submitted → awarded / declined / withdrawn),
+  deadline, expected decision date, lead (a project member), link to the
+  call and notes. Viewers read, editors edit; totals show what is under
+  review and what has been awarded, per currency. **Who funds work like
+  this?** (folded away, prefilled from the project's keywords) searches
+  funded awards in NIH RePORTER and the NSF award database and offers to
+  track an application to the same funder (`funding.py`; the
+  `funding_search_enabled` privacy switch, on by default).
+- **Calendar feed** (`calendar_feeds`): from Settings › Notifications a
+  member gets a private iCalendar address listing, across their
+  projects, milestone due dates, reading-group sessions, open grant
+  deadlines and the tasks assigned to them. Calendar apps can't send
+  headers, so the address carries a secret (stored hashed, shown once,
+  rotatable and revocable), like a share link; each item links back to
+  its project tab.
+- **Your publications** (`user_orcids`): on the Profile page a member
+  enters their ORCID iD and a library; their public ORCID record's works
+  are filed there as metadata-only papers tagged `my-publications`
+  (authors from Crossref when it is on), re-run to pick up new ones
+  without duplicates. The publication list downloads as Markdown in any
+  citation style, grouped by year, or as BibTeX (the `orcid_enabled`
+  privacy switch).
+
+```
+GET    /api/projects/{id}/grants              grants, totals, statuses, whether funding search is on
+POST   /api/projects/{id}/grants              editor
+PATCH/DELETE /api/grants/{id}                 editor
+GET    /api/projects/{id}/funding?q=          funded awards from NIH RePORTER and NSF
+GET/POST/DELETE /api/me/calendar              feed status / new address (shown once) / turn off
+GET    /api/calendar/{secret}.ics             the feed (no sign-in; the secret is the credential)
+GET/PUT/DELETE /api/me/orcid                  {orcid, library_id}
+POST   /api/me/orcid/import                   202 job → added / duplicates
+GET    /api/me/cv.md?style=  /api/me/cv.bib   the publication list
+```
+
 ### Claim ledger
 
 A project's Claims tab holds its assertions ("warmup stabilizes early
@@ -1178,6 +1217,9 @@ the personal data export as `notebook.md`.
 | `wiki_pages` / `wiki_revisions` | project wiki pages and their recent earlier versions |
 | `meta_analyses` / `meta_studies` | a project's meta-analyses and each study's raw data or reported estimate |
 | `rob_assessments` / `rob_consensus` | per-reviewer risk-of-bias judgments and the agreed ones |
+| `grants` | a project's funding applications |
+| `calendar_feeds` | a member's calendar-feed secret (hashed) |
+| `user_orcids` | a member's ORCID iD and the library their publications are filed in |
 | `ai_connections` | a member's own AI model: kind, model, API key or ChatGPT-plan tokens, client and host ids |
 | `chatgpt_logins` | ChatGPT-plan sign-ins in flight (state, nonce, PKCE verifier, member); fifteen-minute lifetime |
 | `oidc_logins` | sign-on attempts in flight (state, nonce, PKCE verifier) and one-time exchange codes; ten-minute lifetime |
@@ -1623,6 +1665,11 @@ many cite them and added by identifier in one click).
   worker, papers saved for offline reading (PDF, highlights, reading
   state), and browser push notifications as a delivery channel (VAPID,
   end-to-end encrypted payloads, known push services only).
+
+- Grants and funding: a project grant tracker with deadlines and
+  totals, a search of funded NIH and NSF awards like the project's work,
+  a private calendar feed of every dated item, and a member's own
+  publications from ORCID with a downloadable publication list.
 
 - Publishing: journal, thesis, slide and poster starting points for
   LaTeX manuscripts; an arXiv/journal source bundle with preflight checks
