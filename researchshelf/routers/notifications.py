@@ -1,5 +1,6 @@
 """A member's notifications (the in-app inbox) and delivery channels."""
 
+import json
 from datetime import datetime, timezone
 from urllib.parse import urlsplit
 
@@ -7,7 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
-from .. import notify
+from .. import notify, webpush
 from ..deps import get_current_user, get_db
 from ..models import Notification, NotificationChannel, User
 from ..schemas import (
@@ -22,6 +23,7 @@ from ..schemas import (
     UnreadCount,
 )
 from ..server_settings import get_str
+from ..sessions import client_label
 
 router = APIRouter(prefix="/api/me", tags=["notifications"])
 
@@ -87,11 +89,14 @@ def delete_notification(
 
 
 def _channel_out(channel: NotificationChannel) -> ChannelOut:
+    browser = channel.kind == "browser"
     return ChannelOut(
         id=channel.id,
         kind=channel.kind,
-        target=channel.target,
-        has_secret=bool(channel.secret),
+        # A push endpoint is a capability URL: never echoed back.
+        target="" if browser else channel.target,
+        label=notify.browser_keys(channel).get("label", "") if browser else "",
+        has_secret=bool(channel.secret) and not browser,
         cadence=channel.cadence,
         enabled=channel.enabled,
         created_at=channel.created_at,
@@ -123,6 +128,10 @@ def _check_allowed(db: Session, user: User, kind: str) -> None:
             status.HTTP_409_CONFLICT,
             "Email needs a mail server: an admin sets one up in Settings › Notification delivery",
         )
+    if kind == "browser" and not notify.browser_allowed(db):
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN, "Browser notifications are turned off on this server"
+        )
     if kind in ("ntfy", "webhook") and not notify.push_allowed(db, user):
         raise HTTPException(
             status.HTTP_403_FORBIDDEN,
@@ -144,18 +153,25 @@ def list_channels(db: Session = Depends(get_db), user: User = Depends(get_curren
         email_address=user.email,
         push_allowed=notify.push_allowed(db, user),
         links_included=bool(get_str(db, "public_url").strip()),
+        browser_allowed=notify.browser_allowed(db),
+        browser_key=webpush.public_key(db) if notify.browser_allowed(db) else "",
     )
 
 
 @router.post("/notification-channels", response_model=ChannelOut, status_code=201)
 def add_channel(
     req: ChannelIn,
+    request: Request,
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
     """Email always goes to the account's own address; ntfy and webhook
-    channels take a URL (and ntfy an optional access token)."""
+    channels take a URL (and ntfy an optional access token); browser
+    channels take a PushSubscription (endpoint as ``target``, plus its
+    ``p256dh`` and ``auth`` keys)."""
     _check_allowed(db, user, req.kind)
+    if req.kind == "browser":
+        return _add_browser(db, user, req, request)
     target = "" if req.kind == "email" else _check_url(req.target)
     if req.kind == "email" and db.scalar(
         select(NotificationChannel.id).where(
@@ -177,6 +193,48 @@ def add_channel(
     return _channel_out(channel)
 
 
+def _add_browser(db: Session, user: User, req: ChannelIn, request: Request) -> ChannelOut:
+    endpoint = req.target.strip()
+    if not webpush.endpoint_allowed(endpoint):
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_ENTITY, "That is not a browser push service address"
+        )
+    try:
+        if len(webpush.b64url_decode(req.p256dh)) != 65 or len(webpush.b64url_decode(req.auth)) != 16:
+            raise ValueError
+    except ValueError:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_ENTITY, "The subscription keys are not valid"
+        ) from None
+    secret = json.dumps({
+        "p256dh": req.p256dh, "auth": req.auth,
+        "label": client_label(request.headers.get("user-agent", "")),
+    })
+    # The same browser subscribing again updates its channel.
+    channel = db.scalar(
+        select(NotificationChannel).where(
+            NotificationChannel.kind == "browser", NotificationChannel.target == endpoint
+        )
+    )
+    if channel is not None and channel.user_id != user.id:
+        db.delete(channel)
+        db.flush()
+        channel = None
+    if channel is None:
+        channel = NotificationChannel(
+            user_id=user.id, kind="browser", target=endpoint,
+            created_at=datetime.now(timezone.utc),
+        )
+        db.add(channel)
+    channel.secret = secret
+    channel.cadence = req.cadence
+    channel.enabled = True
+    channel.last_error = ""
+    db.commit()
+    db.refresh(channel)
+    return _channel_out(channel)
+
+
 @router.patch("/notification-channels/{channel_id}", response_model=ChannelOut)
 def update_channel(
     channel_id: int,
@@ -185,7 +243,7 @@ def update_channel(
     user: User = Depends(get_current_user),
 ):
     channel = _get_channel(db, user, channel_id)
-    if req.target is not None and channel.kind != "email":
+    if req.target is not None and channel.kind not in ("email", "browser"):
         channel.target = _check_url(req.target)
     if req.secret is not None and channel.kind == "ntfy":
         channel.secret = req.secret.strip()

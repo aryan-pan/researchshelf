@@ -57,6 +57,7 @@ HTTP clients of that same API and run on other machines.
 | `semantic.py` | Passages (`paper_chunks`, page-tagged, rebuilt on file change), embeddings and paper vectors, cosine search/similar, retrieval for questions (semantic or BM25 fallback), grounded answers with `[n]` citation checking, background indexer |
 | `drafting.py` | Grounded related-work drafts: paper selection via `papers_with_citekeys`, the caller's own notes/highlights as context, post-generation citation grounding |
 | `study.py` | Study tools: model-written summaries and cards from a paper's page-tagged passages, cloze cards from highlights, `parse_cards` (JSON or Q:/A:), SM-2 `review`, merge hook |
+| `webpush.py` | Browser push: VAPID key (`vapid_keys`), RFC 8291 payload encryption, known-push-service endpoint check; `_post` is the one network call |
 | `alerts.py` | For you feed: OpenAlex author search, followed-author works, citation watches (`cites:` filter), related-works recommendations from recent reading, shelf exclusion by `match_keys`, the `alerts` notification and the per-member scheduler; `openalex_get` is the one network call |
 | `citestyles.py` | Citation styles (author-year default, APA, Chicago, Harvard, IEEE, Vancouver): in-text labels, reference entries, numeric ordering, natbib `.bst`; per-manuscript style row |
 | `manuscript_history.py` | Manuscript versions (session folding, pruning, named/sent versions, restore), submission status changes and timeline, reviewer-point splitting, the response-to-reviewers letter, manuscript-delete cleanup |
@@ -75,6 +76,11 @@ HTTP clients of that same API and run on other machines.
 
 ## Frontend map (`web/src/`)
 
+- `offline.js` + `public/sw.js` + `public/manifest.webmanifest` — the
+  installable app: service-worker registration (production builds only),
+  papers saved for offline reading (Cache Storage `rs-offline`, index in
+  localStorage, cleared on sign-out), the `online` ref, and push display.
+  `public/` is copied as-is to the static root.
 - `api.js` — fetch wrapper (bearer token from `localStorage.rs_token`,
   `ApiError` with `.status`), `downloadText`/`downloadBlob`, `authorizedUrl`.
 - `prefs.js` — theme/accent/density applied by JS (`html.dark` class +

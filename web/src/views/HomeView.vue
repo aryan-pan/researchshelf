@@ -1,4 +1,5 @@
 <script setup>
+import { formatSize, online, removeOffline, savedPapers } from '../offline.js'
 import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { api, currentUser } from '../api.js'
@@ -41,7 +42,7 @@ const steps = computed(() => {
 })
 const projectName = computed(() => Object.fromEntries(projects.value.map((p) => [p.id, p.name])))
 const onboardDone = computed(() => steps.value.every((s) => s.done))
-const showOnboard = computed(() => loaded.value && !onboardDismissed.value && !onboardDone.value)
+const showOnboard = computed(() => loaded.value && online.value && !onboardDismissed.value && !onboardDone.value)
 
 function openNewManuscript() {
   form.value = { mode: prefs.value.editor_default_mode }
@@ -182,7 +183,7 @@ async function createProject() {
 
 <template>
   <div v-if="loaded" class="home">
-    <p v-if="loadError" class="error-text">{{ loadError }}</p>
+    <p v-if="loadError && online" class="error-text">{{ loadError }}</p>
     <div v-if="studyDue || feedNew" class="home-nudges">
       <router-link v-if="studyDue" to="/study" class="card nudge">
         📚 <strong>{{ studyDue }}</strong> flashcard{{ studyDue === 1 ? '' : 's' }} due — study now
@@ -191,6 +192,17 @@ async function createProject() {
         ✦ <strong>{{ feedNew }}</strong> new for you — followed authors, citations, recommendations
       </router-link>
     </div>
+    <section v-if="savedPapers.length" class="card offline-list">
+      <h2 class="block-title">Saved for offline</h2>
+      <ul>
+        <li v-for="p in savedPapers" :key="p.id">
+          <router-link :to="`/papers/${p.id}/read`">{{ p.title }}</router-link>
+          <span class="muted small">{{ formatSize(p.size) }}</span>
+          <button class="btn btn-ghost btn-icon" :aria-label="`Remove ${p.title} from offline`"
+            @click="removeOffline(p.id)">✕</button>
+        </li>
+      </ul>
+    </section>
     <section v-if="showOnboard" class="card onboard">
       <div class="onboard-head">
         <div>
@@ -482,4 +494,9 @@ section > .section-title { margin-bottom: 12px; }
 .home-nudges { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 14px; }
 .nudge { padding: 10px 14px; color: inherit; text-decoration: none; flex: 1 1 260px; }
 .nudge:hover { border-color: var(--accent); }
+.offline-list { padding: 14px 18px; margin-bottom: 14px; }
+.offline-list .block-title { font-size: 13.5px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-2); margin: 0 0 6px; }
+.offline-list ul { list-style: none; margin: 0; padding: 0; }
+.offline-list li { display: flex; align-items: center; gap: 10px; padding: 4px 0; }
+.offline-list li a { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 </style>
