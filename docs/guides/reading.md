@@ -7,6 +7,21 @@ reading-progress sync — start on the desktop, continue on your phone
 from the same page. Reading states (Inbox / Reading / Read) drive the
 library's triage filters.
 
+## Ask this paper
+
+The **Ask this paper** card on the paper page answers a question from the
+paper's own text — "what sample size?", "what are the limitations?" — and
+cites the passages it used; each citation opens the reader at that page.
+A project's **✦ Ask** button does the same across the project's papers.
+It needs the writing assistant set up by an admin; when its endpoint is
+remote the card says where passages are sent.
+
+With an embedding model configured as well, the search dialog adds
+**Related by meaning** results, papers get a **Similar papers** card, and
+questions retrieve passages by meaning instead of keywords. Editors can
+index a library at once with **✦ Semantic index**; new papers are indexed
+in the background.
+
 ## Group highlights & comments
 
 Select text → pick a highlight color or start a comment thread.
