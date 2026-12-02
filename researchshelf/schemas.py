@@ -469,6 +469,20 @@ class PaperAudioOut(BaseModel):
     model_config = {"from_attributes": True}
 
 
+class ClipIn(BaseModel):
+    """A web page sent by the browser button."""
+
+    url: str = Field(min_length=8, max_length=2000, pattern=r"^https?://")
+    title: str = Field(default="", max_length=500)
+    authors: list[str] = Field(default=[], max_length=50)
+    year: int | None = Field(default=None, ge=1000, le=3000)
+    site: str = Field(default="", max_length=300)
+    description: str = Field(default="", max_length=5000)
+    selection: str = Field(default="", max_length=20000)
+    text: str = Field(default="", max_length=2_000_000)
+    tags: list[str] = Field(default=[], max_length=30)
+
+
 class PaperCreate(BaseModel):
     """A metadata-only entry — no PDF yet; attach one later."""
 
@@ -1892,6 +1906,10 @@ class ChatgptFinishIn(BaseModel):
 class AiModelOut(BaseModel):
     slug: str
     name: str
+
+
+class CitationContextIn(BaseModel):
+    classify: bool = True
 
 
 class ExplainIn(BaseModel):
