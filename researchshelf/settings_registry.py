@@ -117,6 +117,12 @@ class ExternalService:
 SECTIONS: tuple[Section, ...] = (
     Section("general", "General", "The server's name, who may sign up, and sign-in sessions."),
     Section(
+        "sso",
+        "Single sign-on",
+        "Signing in with your institution's identity provider over OpenID Connect: "
+        "Keycloak, Authentik, Google Workspace, Microsoft Entra ID, Okta and others.",
+    ),
+    Section(
         "privacy",
         "External services & privacy",
         "Every switch here controls a call from this server to a service on the "
@@ -897,6 +903,59 @@ SETTINGS: tuple[Setting, ...] = (
         "Takes effect after the current wait.",
         min=15, max=3600, unit="seconds", advanced=True,
     ),
+    # ---------------- single sign-on ----------------
+    Setting(
+        "sso_enabled", "bool", "0", "sso", "Sign in with an identity provider",
+        "Adds a sign-in button that sends people to your identity provider. "
+        "Signing in contacts the provider's server; it learns who signed in to "
+        "this server and when. Password sign-in keeps working alongside. "
+        + _ON_OFF_HELP,
+        external=True,
+    ),
+    Setting(
+        "sso_issuer", "url", "", "sso", "Issuer URL",
+        "The provider's OpenID Connect issuer, the address its "
+        "/.well-known/openid-configuration lives under. Register this server "
+        "with the provider using the redirect address "
+        "<server address>/api/auth/sso/callback.",
+        depends_on="sso_enabled", placeholder="https://login.your-uni.edu/realms/lab",
+    ),
+    Setting(
+        "sso_client_id", "string", "", "sso", "Client ID",
+        "The client (application) ID the provider gave this server.",
+        depends_on="sso_enabled", max_length=300,
+    ),
+    Setting(
+        "sso_client_secret", "secret", "", "sso", "Client secret",
+        "The client secret, for providers that issue one (confidential clients). "
+        "Leave empty for a public client; sign-in always uses PKCE.",
+        depends_on="sso_enabled", external=True,
+    ),
+    Setting(
+        "sso_button_label", "string", "", "sso", "Button text",
+        "What the sign-in button says. Empty shows “Sign in with SSO”.",
+        depends_on="sso_enabled", placeholder="Sign in with your university account",
+        max_length=80,
+    ),
+    Setting(
+        "sso_create_accounts", "bool", "1", "sso", "Create accounts on first sign-in",
+        "Someone the provider vouches for gets an account the first time they "
+        "sign in. Off allows only people whose account an admin already created "
+        "(matched by email).",
+        depends_on="sso_enabled",
+    ),
+    Setting(
+        "sso_allowed_domains", "string", "", "sso", "Allowed email domains",
+        "Comma-separated email domains that may sign in this way, such as "
+        "your-uni.edu. Empty allows any verified email the provider sends.",
+        depends_on="sso_enabled", placeholder="your-uni.edu, lab.your-uni.edu",
+        max_length=500,
+    ),
+    Setting(
+        "sso_scopes", "string", "openid email profile", "sso", "Scopes",
+        "The OpenID Connect scopes requested. The email scope is required.",
+        depends_on="sso_enabled", max_length=300, advanced=True,
+    ),
     # ---------------- backups ----------------
     Setting(
         "backup_interval_hours", "int", "24", "backups", "Back up every",
@@ -982,6 +1041,15 @@ SERVICES: tuple[ExternalService, ...] = (
         "it sees the timing and size of each message.",
         ("notify_browser_enabled", "push_contact"),
         switches=("notify_browser_enabled",),
+    ),
+    ExternalService(
+        "sso", "Single sign-on provider", (),
+        "Signing members in with your institution's identity provider.",
+        "Who is signing in, when, and this server's address; the provider "
+        "returns their name and email.",
+        ("sso_enabled", "sso_issuer", "sso_client_id", "sso_client_secret"),
+        switches=("sso_enabled",), requires=("sso_issuer", "sso_client_id"),
+        host_from="sso_issuer",
     ),
     ExternalService(
         "crossref_metadata", "Crossref metadata", ("api.crossref.org",),

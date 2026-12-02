@@ -391,6 +391,8 @@ class AuthStatus(BaseModel):
     setup_required: bool
     server_name: str = "ResearchShelf"
     registration_open: bool = False
+    sso_enabled: bool = False
+    sso_label: str = ""
 
 
 class Prefs(BaseModel):

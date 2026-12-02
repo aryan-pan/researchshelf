@@ -32,10 +32,12 @@ MCP-capable tool.
      accept or dismiss, deduplicated automatically.
    - *"Add 10.1038/nature14539 to library 2."*
 
-The tools: `list_libraries`, `search_papers` (metadata + full text),
+The core tools: `list_libraries`, `search_papers` (metadata + full text),
 `get_paper`, `get_paper_references` / `set_paper_references`,
 `read_note` / `write_note`, `list_projects`, `get_project_brief`,
-`suggest_papers`, `add_paper_by_identifier`, `create_paper_entry`.
+`suggest_papers`, `add_paper_by_identifier`, `create_paper_entry` — and
+more for search, questions, highlights, claims, the matrix, the notebook
+and manuscripts (see below).
 
 ## The project loop
 
@@ -49,6 +51,18 @@ followed by instructions for posting suggestions back. The loop:
    OpenAlex / Semantic Scholar);
 3. posts candidates with a one-sentence reason each;
 4. you triage them in the inbox like email.
+
+## Beyond scouting
+
+The MCP server covers the rest of the shelf too. An agent can search
+by meaning (`semantic_search`), ask questions answered with page
+citations (`ask_papers`), read everyone's highlights and reply in their
+threads, record claims and the evidence for them, fill in the literature
+matrix, write notebook entries, check a manuscript before submission
+(`audit_manuscript`) or find what to cite in a paragraph
+(`suggest_citations`), and add flashcards. It can do only what the API
+key's account can do; `write_note` and `update_manuscript` replace text,
+so agents should read first (manuscripts keep a version history).
 
 ## Plain REST
 
