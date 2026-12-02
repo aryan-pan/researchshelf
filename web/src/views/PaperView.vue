@@ -4,6 +4,7 @@ import { api, apiForm, currentUser, downloadBlob, reportError, token } from '../
 import { formatSize } from '../format.js'
 import { prefs } from '../prefs.js'
 import ItemFields from '../components/ItemFields.vue'
+import NotebookCards from '../components/NotebookCards.vue'
 import { loadItemTypes, typeInfo, typeLabel } from '../itemTypes.js'
 
 const props = defineProps({ id: String })
@@ -416,6 +417,11 @@ const detailRows = computed(() => {
 
 onMounted(loadItemTypes)
 
+const backlinks = ref([])
+onMounted(async () => {
+  backlinks.value = await api(`/api/papers/${props.id}/notebook`).catch(() => [])
+})
+
 function startEdit() {
   editForm.value = {
     title: paper.value.title,
@@ -725,6 +731,18 @@ async function saveEdit() {
         v-model="note" rows="6" :disabled="noteUnavailable" @input="onNoteInput"
         placeholder="Markdown. Private to you — exports into your library-wide notes document."
       />
+    </section>
+
+    <section class="card block">
+      <div class="block-head">
+        <h2 class="block-title">In the notebook</h2>
+        <router-link class="btn small-btn" :to="`/notebook?new=1&paper=${paper.id}`">+ Write about this</router-link>
+      </div>
+      <NotebookCards v-if="backlinks.length" :entries="backlinks" />
+      <p v-else class="muted small">
+        No notebook entries link this paper yet. Entries you write, and those
+        shared in your projects, show up here when they link it.
+      </p>
     </section>
 
     <section class="card block">

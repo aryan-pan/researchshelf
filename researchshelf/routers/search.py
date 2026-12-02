@@ -11,7 +11,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
-from .. import discovery, fts
+from .. import discovery, fts, notebook
 from ..deps import (
     accessible_library_ids,
     accessible_project_ids,
@@ -22,6 +22,7 @@ from ..models import (
     Annotation,
     Manuscript,
     Note,
+    NotebookEntry,
     Paper,
     Project,
     User,
@@ -154,6 +155,27 @@ def search_mine(
             MineHit(
                 kind="project", id=project.id, title=project.name,
                 subtitle=_trim(project.keywords, 90), path=f"/projects/{project.id}",
+            )
+        )
+
+    entries = db.scalars(
+        notebook.readable_entries(db, user)
+        .where(
+            or_(NotebookEntry.title.ilike(pattern), NotebookEntry.body_md.ilike(pattern))
+        )
+        .order_by(NotebookEntry.entry_date.desc(), NotebookEntry.id.desc())
+        .limit(MINE_PER_KIND)
+    ).all()
+    for entry in entries:
+        body = entry.body_md
+        at = body.lower().find(q.lower())
+        hits.append(
+            MineHit(
+                kind="notebook", id=entry.id,
+                title=entry.title or notebook.KIND_LABELS.get(entry.kind, "Note"),
+                subtitle=f"notebook · {entry.entry_date}",
+                snippet=_trim(body[max(0, at - 60):] if at >= 0 else body),
+                path=f"/notebook?entry={entry.id}",
             )
         )
 

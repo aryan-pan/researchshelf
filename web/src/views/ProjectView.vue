@@ -5,6 +5,7 @@ import { api, downloadText, pollJob, reportError } from '../api.js'
 import { prefs } from '../prefs.js'
 import CitationGaps from '../components/CitationGaps.vue'
 import CitationGraph from '../components/CitationGraph.vue'
+import NotebookCards from '../components/NotebookCards.vue'
 import ClaimLedger from '../components/ClaimLedger.vue'
 import Modal from '../components/Modal.vue'
 import PaperList from '../components/PaperList.vue'
@@ -23,7 +24,8 @@ const suggestions = ref([])
 const route = useRoute()
 const initialTab = route.query.tab
 const tab = ref(['inbox', 'graph', 'write'].includes(initialTab) ? initialTab : 'papers')
-if (initialTab === 'claims') tab.value = 'claims'
+if (initialTab === 'claims' || initialTab === 'notebook') tab.value = initialTab
+const notebookEntries = ref(null)
 const claimCount = ref(null)
 const manuscripts = ref([])
 const showNewManuscript = ref(false)
@@ -86,6 +88,7 @@ onMounted(async () => {
   if (route.query.open === 'settings' && canEdit.value) openSettings()
   else if (route.query.open === 'share' && canOwn.value) showShare.value = true
   if (tab.value === 'graph') await loadGraph().catch((e) => reportError(e, "Couldn't load the graph"))
+  if (tab.value === 'notebook') loadNotebook()
   autoRefresh()
 })
 
@@ -195,9 +198,17 @@ async function refresh() {
 
 async function setTab(name) {
   tab.value = name
+  if (name === 'notebook') loadNotebook()
   if (name === 'graph' && !graph.value) {
     await loadGraph().catch((e) => reportError(e, "Couldn't load the graph"))
   }
+}
+
+async function loadNotebook() {
+  notebookEntries.value = await api(`/api/notebook?project_id=${props.id}`).catch((e) => {
+    reportError(e, "Couldn't load the notebook")
+    return []
+  })
 }
 
 async function loadGraph() {
@@ -412,6 +423,9 @@ async function removeMember(member) {
       <button class="chip" :class="{ active: tab === 'claims' }" @click="setTab('claims')">
         ⚖ Claims <span v-if="claimCount" class="count">{{ claimCount }}</span>
       </button>
+      <button class="chip" :class="{ active: tab === 'notebook' }" @click="setTab('notebook')">
+        📓 Notebook <span v-if="notebookEntries?.length" class="count">{{ notebookEntries.length }}</span>
+      </button>
     </div>
 
     <section v-if="tab === 'papers'">
@@ -480,6 +494,19 @@ async function removeMember(member) {
         <span class="glyph">✍️</span>
         Write the paper where its sources live — drafts created here stay
         attached to this project.
+      </div>
+    </section>
+
+    <section v-else-if="tab === 'notebook'">
+      <div class="toolbar-line">
+        <router-link v-if="canEdit" class="btn" :to="`/notebook?new=1&project=${id}`">+ New entry</router-link>
+        <router-link class="btn btn-ghost" :to="`/notebook?project=${id}`">Open in notebook</router-link>
+      </div>
+      <NotebookCards v-if="notebookEntries?.length" :entries="notebookEntries" />
+      <div v-else-if="notebookEntries" class="empty card">
+        <span class="glyph">📓</span>
+        No entries yet. A shared notebook keeps the project's reading notes,
+        experiments and meeting notes in one dated log every member can read.
       </div>
     </section>
 
