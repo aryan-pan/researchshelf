@@ -38,6 +38,7 @@ HTTP clients of that same API and run on other machines.
 | `resolver.py` | Add-by-identifier: parse DOI/arXiv → metadata (arXiv/Crossref/publishers) → OA PDF (arXiv/Unpaywall) or fileless |
 | `publishers.py` | Elsevier/Springer/IEEE metadata by API key (resolver fallback) |
 | `discovery.py` | Project-inbox sources: arXiv search, OpenAlex search, RSS/Atom feed parsing |
+| `notify.py` | Notifications: `notify()` (create or bump by key, honours mutes; never commits), member lookups, rendering, transports (`_send_email`, `_post_ntfy`, `_post_webhook`), cadence-aware delivery and pruning scheduler |
 | `inbox.py` | Project inbox: deduplicating suggestion insert, `refresh_project_inbox` (one discovery run, serialized per project), and the background scheduler for stale inboxes |
 | `citations.py` | Reference fetching (Semantic Scholar → GROBID fallback), graph building (edges resolved at query time by `match_keys`, the shared DOI/arXiv/normalized-title work matcher) |
 | `gaps.py` | Project citation gaps: groups stored references by `citations.match_keys`, drops what the caller's libraries already hold, ranks by how many project papers cite them |
@@ -59,7 +60,7 @@ HTTP clients of that same API and run on other machines.
 | `connector.py` | Zotero browser-connector relay CLI (port 23119 protocol → REST API) |
 | `mcp_server.py` | MCP server CLI (FastMCP tools → REST API) |
 | `bibliography.py` | A paper's own reference section → cached entries (`PaperBibliography`, job-built, keyed to the PDF hash); in-text marker → entry mapping (numbered; unique surname+year); entry → work via `match_keys`, scoped to the caller's libraries |
-| `routers/` | `auth`, `libraries` (+`collections_router`), `papers` (+`attachments_router`), `annotations`, `projects`, `manuscripts`, `me`, `admin` |
+| `routers/` | `auth`, `libraries` (+`collections_router`), `papers` (+`attachments_router`), `annotations`, `projects`, `manuscripts`, `me`, `notifications`, `admin` |
 
 ## Frontend map (`web/src/`)
 
@@ -209,6 +210,12 @@ pattern in LibraryView or the compile flow in ManuscriptView.
 returns suggestion dicts with `source` set), merge its results in
 `inbox.refresh_project_inbox`, stub it in the conftest autouse fixture, test the
 parser against canned payloads.
+
+**New notification kind**: add it to `notify.KINDS` and the
+`Prefs.muted_notifications` literal, call `notify(db, user_ids, kind, …,
+actor_id=…)` where the event happens (before its commit, after its rows
+are complete — `notify` queries and so autoflushes), and give it an icon
+in `NotificationBell.vue`.
 
 **New MCP tool**: add to `mcp_server.py` with a docstring (that's the
 tool description), route errors through `check()` so API messages reach

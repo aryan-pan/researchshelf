@@ -4,6 +4,7 @@ import { useRoute } from 'vue-router'
 import { api, currentUser, flash, loadCurrentUser, logout, token } from './api.js'
 import { loadPrefs } from './prefs.js'
 import FindPapers from './components/FindPapers.vue'
+import NotificationBell from './components/NotificationBell.vue'
 
 const route = useRoute()
 const bare = computed(() => route.meta.bare)
@@ -64,6 +65,7 @@ onUnmounted(() => {
           title="Search your shelf and arXiv/OpenAlex (press / or ⌘K)">
           🔍 <span class="find-label">Search</span>
         </button>
+        <NotificationBell />
         <span class="muted small user-name">{{ currentUser.name }}</span>
         <router-link to="/settings" class="btn btn-ghost btn-icon" title="Settings" aria-label="Settings">⚙</router-link>
         <button class="btn btn-ghost" @click="logout" title="Sign out">Sign out</button>
@@ -126,6 +128,7 @@ onUnmounted(() => {
 .brand {
   font-size: 19px;
   color: var(--text);
+  white-space: nowrap;
 }
 .brand:hover { text-decoration: none; }
 .brand-mark {
@@ -141,6 +144,7 @@ onUnmounted(() => {
 .topbar-right { display: flex; align-items: center; gap: 8px; }
 .find-btn { gap: 5px; }
 @media (max-width: 520px) {
+  .topbar-right { gap: 2px; }
   .user-name { display: none; }
   .find-label { display: none; }
 }
