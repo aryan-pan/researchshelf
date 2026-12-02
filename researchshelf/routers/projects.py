@@ -783,6 +783,10 @@ def project_brief(
     intent, keywords, collected papers with the owner's notes, and
     instructions for posting suggestions back."""
     project = _get_project(db, user, project_id)
+    return PlainTextResponse(brief_markdown(db, user, project), media_type="text/markdown")
+
+
+def brief_markdown(db: Session, user: User, project: Project) -> str:
     rows = db.execute(
         select(Paper, Note.content_md)
         .join(ProjectPaper, ProjectPaper.paper_id == Paper.id)
@@ -824,7 +828,7 @@ def project_brief(
         "the paper fits this brief. Duplicates by DOI/arXiv id are ignored, so "
         "posting is idempotent and safe to repeat.\n"
     )
-    return PlainTextResponse("\n".join(lines), media_type="text/markdown")
+    return "\n".join(lines)
 
 
 @router.get("/{project_id}/reading-order", response_model=ReadingOrderOut)

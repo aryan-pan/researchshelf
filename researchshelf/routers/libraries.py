@@ -1,16 +1,28 @@
 import json
+import os
 import re
 import shutil
 import tempfile
+import time
+import uuid
 import zipfile
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile, status
+from fastapi import (
+    APIRouter,
+    Depends,
+    File,
+    Form,
+    HTTPException,
+    Request,
+    UploadFile,
+    status,
+)
 from fastapi.responses import PlainTextResponse
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
-from .. import fts, integrity, ocr
+from .. import fts, integrity, ocr, refimport
 from .. import sync as sync_module
 from .. import watch as watch_module
 from ..bibtex import library_to_bibtex, scoped_bibtex
@@ -24,7 +36,7 @@ from ..deps import (
     get_settings_dep,
     library_role,
 )
-from ..exports import library_to_csl_json, library_to_ris
+from ..exports import library_to_csl_json, library_to_ris, notes_markdown
 from ..ingest import create_fileless, ingest_pdf, set_paper_tags
 from ..models import (
     Annotation,
@@ -81,6 +93,8 @@ from ..schemas import (
     WatchOut,
     YearCount,
     ZoteroImportRequest,
+    ZoteroUploadBatch,
+    ZoteroUploadOut,
 )
 from ..server_settings import (
     all_settings,
@@ -553,6 +567,201 @@ def zotero_import_archive(
     return request.app.state.jobs.start("zotero-import", library_id, work)
 
 
+ZOTERO_STAGE_TTL_HOURS = 24
+_ZOTERO_STAGE_PATH = re.compile(r"^(zotero\.sqlite|storage/[A-Za-z0-9]{8}/[^/\\]+\.pdf)$", re.I)
+_UPLOAD_ID = re.compile(r"^[0-9a-f]{32}$")
+
+
+def _zotero_stage_root(settings: Settings) -> Path:
+    return settings.data_dir / "uploads"
+
+
+def _prune_zotero_stages(settings: Settings) -> None:
+    root = _zotero_stage_root(settings)
+    if not root.is_dir():
+        return
+    cutoff = time.time() - ZOTERO_STAGE_TTL_HOURS * 3600
+    for child in root.glob("zotero-*"):
+        try:
+            if child.stat().st_mtime < cutoff:
+                shutil.rmtree(child, ignore_errors=True)
+        except OSError:
+            continue
+
+
+def _zotero_stage(settings: Settings, library_id: int, user_id: int, upload_id: str) -> Path:
+    """The staging folder of one folder upload, only for whoever started it
+    and for the library it was started on."""
+    stage = _zotero_stage_root(settings) / f"zotero-{upload_id}"
+    meta = stage / "upload.json"
+    if not _UPLOAD_ID.match(upload_id) or not meta.is_file():
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Upload not found")
+    info = json.loads(meta.read_text())
+    if info.get("user_id") != user_id or info.get("library_id") != library_id:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Upload not found")
+    return stage
+
+
+@router.post(
+    "/{library_id}/import/zotero-folder", response_model=ZoteroUploadOut, status_code=201
+)
+def start_zotero_folder_upload(
+    library_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+    settings: Settings = Depends(get_settings_dep),
+):
+    """Begin importing a Zotero data folder picked in the browser. The page
+    sends ``zotero.sqlite`` and the PDFs under ``storage/`` in batches
+    (``.../files``), then ``.../finish`` starts the import job. Nothing
+    needs zipping, and only the files the import reads are sent."""
+    library = get_library_with_role(db, user, library_id, Role.editor)
+    _prune_zotero_stages(settings)
+    upload_id = uuid.uuid4().hex
+    stage = _zotero_stage_root(settings) / f"zotero-{upload_id}"
+    (stage / "data").mkdir(parents=True)
+    (stage / "upload.json").write_text(
+        json.dumps({"user_id": user.id, "library_id": library.id})
+    )
+    return ZoteroUploadOut(upload_id=upload_id)
+
+
+@router.post(
+    "/{library_id}/import/zotero-folder/{upload_id}/files", response_model=ZoteroUploadBatch
+)
+def add_zotero_folder_files(
+    library_id: int,
+    upload_id: str,
+    files: list[UploadFile] = File(...),
+    paths: list[str] = Form(...),
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+    settings: Settings = Depends(get_settings_dep),
+):
+    """One batch of files, each with its path inside the Zotero folder
+    (``zotero.sqlite`` or ``storage/<KEY>/<name>.pdf``)."""
+    library = get_library_with_role(db, user, library_id, Role.editor)
+    stage = _zotero_stage(settings, library.id, user.id, upload_id)
+    if len(paths) != len(files):
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "One path per file")
+    root = (stage / "data").resolve()
+    targets = []
+    for rel in paths:
+        rel = rel.replace("\\", "/").lstrip("/")
+        target = (root / rel).resolve()
+        if not _ZOTERO_STAGE_PATH.match(rel) or not target.is_relative_to(root):
+            raise HTTPException(
+                status.HTTP_422_UNPROCESSABLE_ENTITY,
+                f"{rel} isn't part of a Zotero data folder this import reads",
+            )
+        targets.append(target)
+    pdfs = [f for f, rel in zip(files, paths, strict=True) if rel.lower().endswith(".pdf")]
+    if refusal := oversized_upload(db, pdfs):
+        raise HTTPException(status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, refusal)
+    for upload, target in zip(files, targets, strict=True):
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with target.open("wb") as out:
+            shutil.copyfileobj(upload.file, out)
+    os.utime(stage)
+    return ZoteroUploadBatch(received=len(files))
+
+
+@router.post(
+    "/{library_id}/import/zotero-folder/{upload_id}/finish",
+    response_model=JobOut,
+    status_code=202,
+)
+def finish_zotero_folder_upload(
+    library_id: int,
+    upload_id: str,
+    request: Request,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+    settings: Settings = Depends(get_settings_dep),
+):
+    library = get_library_with_role(db, user, library_id, Role.editor)
+    stage = _zotero_stage(settings, library.id, user.id, upload_id)
+    zotero_dir = stage / "data"
+    if not (zotero_dir / "zotero.sqlite").is_file():
+        raise HTTPException(
+            status.HTTP_400_BAD_REQUEST,
+            "No zotero.sqlite arrived — choose the Zotero data folder itself, the "
+            "one holding zotero.sqlite and storage/",
+        )
+    library_id, user_id = library.id, user.id
+
+    def work(job_db: Session) -> dict:
+        try:
+            job_library = job_db.get(Library, library_id)
+            return import_zotero(job_db, job_library, zotero_dir, user_id, confine=True)
+        finally:
+            shutil.rmtree(stage, ignore_errors=True)
+
+    return request.app.state.jobs.start("zotero-import", library_id, work)
+
+
+@router.delete("/{library_id}/import/zotero-folder/{upload_id}", status_code=204)
+def cancel_zotero_folder_upload(
+    library_id: int,
+    upload_id: str,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+    settings: Settings = Depends(get_settings_dep),
+):
+    library = get_library_with_role(db, user, library_id, Role.editor)
+    shutil.rmtree(_zotero_stage(settings, library.id, user.id, upload_id), ignore_errors=True)
+
+
+REFERENCE_FILE_MAX_MB = 100
+
+
+@router.post("/{library_id}/import/references", response_model=JobOut, status_code=202)
+def import_reference_file(
+    library_id: int,
+    request: Request,
+    file: UploadFile = File(...),
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """Import a BibTeX (.bib), RIS (.ris) or CSL-JSON (.json) file — exports
+    from Mendeley, EndNote, Paperpile, JabRef or Zotero — as metadata-only
+    entries. Background job; the report counts added, duplicate and skipped
+    entries."""
+    library = get_library_with_role(db, user, library_id, Role.editor)
+    raw = file.file.read(REFERENCE_FILE_MAX_MB * 1024 * 1024 + 1)
+    if len(raw) > REFERENCE_FILE_MAX_MB * 1024 * 1024:
+        raise HTTPException(
+            status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            f"Reference files are limited to {REFERENCE_FILE_MAX_MB} MB",
+        )
+    filename = file.filename or ""
+    try:
+        fmt = refimport.detect_format(filename, raw[:65536].decode("utf-8", "replace"))
+    except Exception:
+        fmt = None
+    if fmt is None:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_ENTITY,
+            "That isn't a BibTeX, RIS or CSL-JSON file",
+        )
+    library_id, user_id = library.id, user.id
+
+    def work(job_db: Session) -> dict:
+        try:
+            fmt, entries = refimport.parse_file(filename, raw)
+        except ValueError as exc:
+            return {"format": "", "added": 0, "duplicates": 0, "skipped": 0,
+                    "error": str(exc)}
+        job_library = job_db.get(Library, library_id)
+        report = refimport.import_entries(
+            job_db, job_library, entries, user_id, source=f"import-{fmt}"
+        )
+        report.pop("paper_ids", None)
+        return {"format": fmt, **report, "error": ""}
+
+    return request.app.state.jobs.start("reference-import", library_id, work)
+
+
 @router.get("/{library_id}/papers", response_model=list[PaperListItem])
 def list_papers(
     library_id: int,
@@ -815,49 +1024,7 @@ def export_notes(
     """The requesting user's notes and highlights across the library,
     assembled into a single literature-review Markdown document."""
     library = get_library_with_role(db, user, library_id, Role.viewer)
-    notes = dict(
-        db.execute(
-            select(Note.paper_id, Note.content_md).where(
-                Note.user_id == user.id, Note.content_md != ""
-            )
-        ).all()
-    )
-    highlights: dict[int, list[Annotation]] = {}
-    for annotation in db.scalars(
-        select(Annotation)
-        .join(Paper, Annotation.paper_id == Paper.id)
-        .where(Paper.library_id == library.id, Annotation.user_id == user.id)
-        .order_by(Annotation.page, Annotation.id)
-    ):
-        highlights.setdefault(annotation.paper_id, []).append(annotation)
-
-    papers = db.scalars(
-        select(Paper)
-        .where(Paper.library_id == library.id)
-        .order_by(Paper.year.desc().nulls_last(), Paper.title)
-    ).all()
-    sections = [f"# Notes — {library.name}\n"]
-    for paper in papers:
-        note_md = notes.get(paper.id, "").strip()
-        marks = highlights.get(paper.id, [])
-        if not note_md and not marks:
-            continue
-        authors = ", ".join(paper.authors)
-        heading = f"## {paper.title}" + (f" ({paper.year})" if paper.year else "")
-        meta = " — ".join(part for part in (authors, paper.venue, paper.doi) if part)
-        sections.append(f"{heading}\n\n{meta}\n")
-        if note_md:
-            sections.append(f"{note_md}\n")
-        for mark in marks:
-            if mark.quote.strip():
-                sections.append(f"> {mark.quote.strip()} (p.{mark.page})\n")
-            for comment in db.scalars(
-                select(AnnotationComment)
-                .where(AnnotationComment.annotation_id == mark.id)
-                .order_by(AnnotationComment.created_at)
-            ):
-                sections.append(f"- **{comment.user.name}:** {comment.content}\n")
-    return PlainTextResponse("\n".join(sections), media_type="text/markdown")
+    return PlainTextResponse(notes_markdown(db, user, library), media_type="text/markdown")
 
 
 @router.get("/{library_id}/graph", response_model=GraphOut)
