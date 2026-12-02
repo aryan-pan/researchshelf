@@ -362,6 +362,26 @@ SETTINGS: tuple[Setting, ...] = (
         external=True, depends_on="research_integrity_enabled",
     ),
     Setting(
+        "alerts_enabled", "bool", "1", "privacy", "Author and citation alerts",
+        "Lets members follow authors and watch papers for new citations; new "
+        "works appear in their For you feed. Sends followed OpenAlex author ids, "
+        "the DOIs or arXiv ids of watched papers, and the contact email to "
+        "api.openalex.org.",
+        external=True,
+    ),
+    Setting(
+        "alerts_recommendations_enabled", "bool", "1", "privacy", "Recommendations",
+        "Suggests papers related to what each member has been reading, from "
+        "OpenAlex's related-works links. Sends the DOIs or arXiv ids of recently "
+        "read papers to api.openalex.org.",
+        external=True, depends_on="alerts_enabled",
+    ),
+    Setting(
+        "alerts_interval_hours", "int", "24", "privacy", "Alerts check interval",
+        "How often each member's feed is refreshed in the background.",
+        min=1, max=720, unit="hours", depends_on="alerts_enabled", advanced=True,
+    ),
+    Setting(
         "integrity_title_threshold", "float", "0.8", "privacy", "Preprint title match",
         "How closely a Crossref title must match (word overlap, 0–1) before it "
         "is offered as a paper's published version. Lower finds more and risks "
@@ -893,6 +913,11 @@ SETTINGS: tuple[Setting, ...] = (
         min=10, max=3600, unit="seconds", advanced=True,
     ),
     Setting(
+        "alerts_poll_seconds", "int", "1800", "jobs", "Alerts scheduler",
+        "How often the server looks for members whose alerts are due a refresh.",
+        min=60, max=86400, unit="seconds", advanced=True,
+    ),
+    Setting(
         "semantic_poll_seconds", "int", "300", "jobs", "Semantic indexing interval",
         "How often the background indexer looks for papers without embeddings.",
         min=30, max=86400, unit="seconds", advanced=True,
@@ -1030,6 +1055,15 @@ SERVICES: tuple[ExternalService, ...] = (
         "Finding the peer-reviewed version of an arXiv preprint.", "Paper titles.",
         ("research_integrity_enabled", "integrity_preprints_enabled"),
         switches=("research_integrity_enabled", "integrity_preprints_enabled"),
+    ),
+    ExternalService(
+        "alerts_openalex", "OpenAlex (alerts and recommendations)", ("api.openalex.org",),
+        "Following authors, new-citation alerts and recommendations.",
+        "Followed author ids, DOIs or arXiv ids of watched and recently read papers, "
+        "author names searched for, and the contact email.",
+        ("alerts_enabled", "alerts_recommendations_enabled", "alerts_interval_hours",
+         "contact_email"),
+        switches=("alerts_enabled",),
     ),
     ExternalService(
         "cited_by", "OpenAlex cited-by counts", ("api.openalex.org",),

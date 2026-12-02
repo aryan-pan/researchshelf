@@ -422,7 +422,9 @@ class Prefs(BaseModel):
     library_default_filter: Literal["all", "unread", "reading", "read"] = "all"
     # Notifications: kinds this member never wants, in-app or delivered
     muted_notifications: list[
-        Literal["inbox", "reply", "membership", "integrity", "notebook", "manuscript"]
+        Literal[
+            "inbox", "reply", "membership", "integrity", "notebook", "manuscript", "alerts"
+        ]
     ] = []
 
 
@@ -1633,3 +1635,75 @@ class SubmissionOut(BaseModel):
     updated_at: datetime
     events: list[SubmissionEventOut]
     points: list[ReviewerPointOut]
+
+
+class AuthorCandidate(BaseModel):
+    openalex_id: str
+    name: str
+    orcid: str = ""
+    institution: str = ""
+    works_count: int = 0
+    cited_by_count: int = 0
+    topics: list[str] = []
+
+
+class FollowIn(BaseModel):
+    openalex_id: str = Field(min_length=2, max_length=40, pattern=r"^[A-Za-z]\d+$")
+    name: str = Field(min_length=1, max_length=300)
+    orcid: str = Field(default="", max_length=40)
+    institution: str = Field(default="", max_length=300)
+
+
+class FollowOut(BaseModel):
+    model_config = {"from_attributes": True}
+
+    id: int
+    openalex_id: str
+    name: str
+    orcid: str
+    institution: str
+    created_at: datetime
+    checked_at: datetime | None
+
+
+class CitationWatchOut(BaseModel):
+    id: int
+    paper_id: int
+    title: str
+    found: bool
+    checked_at: datetime | None
+
+
+class AlertItemOut(BaseModel):
+    id: int
+    kind: str
+    title: str
+    authors: list[str]
+    year: int | None
+    venue: str
+    doi: str | None
+    arxiv_id: str | None
+    url: str
+    abstract: str
+    reason: str
+    published: str
+    state: str
+    added_paper_id: int | None
+    found_at: datetime
+
+
+class AlertItemPatch(BaseModel):
+    state: Literal["new", "seen", "dismissed"]
+
+
+class AlertAddIn(BaseModel):
+    library_id: int
+
+
+class AlertsStatus(BaseModel):
+    enabled: bool
+    recommendations: bool
+    follows: int
+    watches: int
+    new: dict[str, int]
+    checked_at: datetime | None
