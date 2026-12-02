@@ -37,7 +37,7 @@ HTTP clients of that same API and run on other machines.
 | `metadata.py` | Local PDF metadata extraction + Crossref enrichment (`crossref_work`) |
 | `resolver.py` | Add-by-identifier: parse DOI/arXiv → metadata (arXiv/Crossref/publishers) → OA PDF (arXiv/Unpaywall) or fileless |
 | `publishers.py` | Elsevier/Springer/IEEE metadata by API key (resolver fallback) |
-| `discovery.py` | Project-inbox sources: arXiv search, OpenAlex search, RSS/Atom feed parsing |
+| `discovery.py` | Project-inbox sources: arXiv search, OpenAlex search, PubMed (E-utilities) search, RSS/Atom feed parsing |
 | `notify.py` | Notifications: `notify()` (create or bump by key, honours mutes; never commits), member lookups, rendering, transports (`_send_email`, `_post_ntfy`, `_post_webhook`), cadence-aware delivery and pruning scheduler |
 | `inbox.py` | Project inbox: deduplicating suggestion insert, `refresh_project_inbox` (one discovery run, serialized per project), and the background scheduler for stale inboxes |
 | `citations.py` | Reference fetching (Semantic Scholar → GROBID fallback), graph building (edges resolved at query time by `match_keys`, the shared DOI/arXiv/normalized-title work matcher) |
@@ -57,6 +57,8 @@ HTTP clients of that same API and run on other machines.
 | `drafting.py` | Grounded related-work drafts: paper selection via `papers_with_citekeys`, the caller's own notes/highlights as context, post-generation citation grounding |
 | `richtext.py` | Rich-text (Markdown) manuscripts: mode table helpers, Markdown parse, Markdown→LaTeX, .docx render (optional `python-docx`) |
 | `itemtypes.py` | THE item-type table (book, chapter, thesis, dataset, …): labels, venue label and fields per type, mappings to/from BibTeX, CSL-JSON, RIS, Zotero and Crossref; `paper_details` storage (`set_details`, `details_for`, `decorate` for outputs) |
+| `domains.py` | Project field presets (`DOMAINS`): discovery sources, suggested matrix columns, exclusion reasons, citation style, review-first |
+| `review.py` | Systematic review: per-stage screening state (single/dual, blind, conflicts, resolutions), Cohen's κ, PRISMA counts, included set, lifecycle hooks |
 | `notebook.py` | Research notebook: access rules (`readable_entries`, `can_read`, `can_delete`), `/papers/<id>` link sync (`sync_links`), per-reader redaction of linked papers (`entries_out`), Markdown export, lifecycle hooks for project delete and duplicate merge |
 | `refimport.py` | Reference-file import: BibTeX (dependency-free parser, LaTeX → text), RIS, CSL-JSON → `RefEntry`; `import_entries` files them as fileless papers (DOI/arXiv/normalized-title dedupe, tags, notes) |
 | `backup.py` | Personal data export zip (`export_user_data`) and server backups (SQLite online-backup snapshot + manuscript files, optional managed library folders; schedule and retention) |
@@ -64,7 +66,7 @@ HTTP clients of that same API and run on other machines.
 | `connector.py` | Zotero browser-connector relay CLI (port 23119 protocol → REST API) |
 | `mcp_server.py` | MCP server CLI (FastMCP tools → REST API) |
 | `bibliography.py` | A paper's own reference section → cached entries (`PaperBibliography`, job-built, keyed to the PDF hash); in-text marker → entry mapping (numbered; unique surname+year); entry → work via `match_keys`, scoped to the caller's libraries |
-| `routers/` | `auth`, `libraries` (+`collections_router`), `papers` (+`attachments_router`), `annotations`, `projects`, `manuscripts`, `me`, `notifications`, `notebook`, `data` (exports, backups), `admin` |
+| `routers/` | `auth`, `libraries` (+`collections_router`), `papers` (+`attachments_router`), `annotations`, `projects`, `manuscripts`, `me`, `notifications`, `notebook`, `review` (domain, protocol, screening, PRISMA, matrix), `data` (exports, backups), `admin` |
 
 ## Frontend map (`web/src/`)
 
