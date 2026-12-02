@@ -3,6 +3,7 @@ import { computed, onMounted, ref } from 'vue'
 import { api, pollJob, reportError } from '../../api.js'
 import { prefs, savePrefs } from '../../prefs.js'
 import ToggleSwitch from './ToggleSwitch.vue'
+import CalendarFeed from './CalendarFeed.vue'
 
 const props = defineProps({ isAdmin: Boolean })
 
@@ -278,6 +279,7 @@ async function test(channel) {
       Messages have no links until the server address is set.
     </p>
   </section>
+  <CalendarFeed />
 </template>
 
 <style scoped>

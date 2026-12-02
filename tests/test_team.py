@@ -29,7 +29,8 @@ def test_tasks(client: TestClient, admin_token: str, tmp_path: Path):
     project, student, viewer, outsider = _project(client, admin_token)
     pid = project["id"]
     assert client.get(f"/api/projects/{pid}/team", headers=auth(viewer)).json()["counts"] == {
-        "tasks": 0, "milestones": 0, "sessions": 0, "wiki": 0, "meta": 0, "rob": 0}
+        "tasks": 0, "milestones": 0, "sessions": 0, "wiki": 0, "meta": 0, "rob": 0,
+        "grants": 0}
     assert client.get(f"/api/projects/{pid}/tasks", headers=auth(outsider)).status_code == 404
 
     folder = tmp_path / "lib"
@@ -143,7 +144,8 @@ def test_reading_group_and_wiki(client: TestClient, admin_token: str):
     pages = client.get(f"/api/projects/{pid}/wiki", headers=auth(viewer)).json()
     assert pages[0]["slug"] == "start-here" and pages[0]["pinned"]
     counts = client.get(f"/api/projects/{pid}/team", headers=auth(viewer)).json()["counts"]
-    assert counts == {"tasks": 0, "milestones": 0, "sessions": 1, "wiki": 2, "meta": 0, "rob": 0}
+    assert counts == {"tasks": 0, "milestones": 0, "sessions": 1, "wiki": 2, "meta": 0, "rob": 0,
+                      "grants": 0}
 
     # Deleting the project takes the team tools with it.
     assert client.delete(f"/api/projects/{pid}", headers=auth(admin_token)).status_code == 204

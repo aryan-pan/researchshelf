@@ -23,6 +23,7 @@ import ReadingGroup from '../components/team/ReadingGroup.vue'
 import TaskBoard from '../components/team/TaskBoard.vue'
 import MetaAnalysis from '../components/synthesis/MetaAnalysis.vue'
 import RiskOfBias from '../components/synthesis/RiskOfBias.vue'
+import Grants from '../components/team/Grants.vue'
 
 const props = defineProps({ id: String })
 
@@ -45,6 +46,7 @@ const TEAM_TOOLS = [
   { id: 'wiki', label: '📄 Wiki', hint: 'Pages for onboarding, conventions and how-tos' },
   { id: 'meta', label: '∑ Meta-analysis', hint: 'Pool effect sizes across studies, with a forest plot' },
   { id: 'rob', label: '⚖ Risk of bias', hint: 'RoB 2 or ROBINS-I judgments by independent reviewers, with consensus' },
+  { id: 'grants', label: '💰 Grants', hint: 'Funding applications and deadlines, and who funds work like this' },
 ]
 const TEAM_IDS = TEAM_TOOLS.map((t) => t.id)
 if (TEAM_IDS.includes(initialTab)) tab.value = initialTab
@@ -902,6 +904,10 @@ async function removeMember(member) {
 
     <section v-else-if="tab === 'rob'">
       <RiskOfBias :project-id="id" :can-edit="canEdit" @count="setCount('rob', $event)" />
+    </section>
+
+    <section v-else-if="tab === 'grants'">
+      <Grants :project-id="id" :can-edit="canEdit" :members="team.members" @count="setCount('grants', $event)" />
     </section>
 
     <section v-else-if="tab === 'claims'">

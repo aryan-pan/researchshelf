@@ -42,6 +42,7 @@ from .routers import (
 )
 from .routers import ai as ai_router
 from .routers import alerts as alerts_router
+from .routers import career as career_router
 from .routers import manuscript_history as manuscript_history_router
 from .routers import reader as reader_router
 from .routers import semantic as semantic_router
@@ -129,6 +130,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(team_router.router)
     app.include_router(reader_router.router)
     app.include_router(synthesis_router.router)
+    app.include_router(career_router.router)
     app.include_router(sso_router.router)
 
     @app.get("/api/health", tags=["meta"])

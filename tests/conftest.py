@@ -13,12 +13,14 @@ from researchshelf import (
     chatgpt,
     citations,
     discovery,
+    funding,
     grobid,
     integrity,
     llm,
     metadata,
     notify,
     oidc,
+    orcid,
     publishers,
     resolver,
     tts,
@@ -79,6 +81,9 @@ NETWORK_ENTRY_POINTS = [
     (webpush, "_post", _blocked),
     (oidc, "_get_json", _none),
     (oidc, "_post_form", _none),
+    (funding, "_post_nih", _none),
+    (funding, "_get_nsf", _none),
+    (orcid, "_get_json", _none),
 ]
 _REAL = {(module, name): getattr(module, name) for module, name, _ in NETWORK_ENTRY_POINTS}
 

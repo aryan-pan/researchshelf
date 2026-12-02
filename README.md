@@ -68,6 +68,9 @@ Prefer containers or a checkout? See [Install](#install).
   passages, and submission tracking with a response-to-reviewers letter.
 - **Ready to submit**: an overlap check against your libraries' full
   text, and an arXiv-ready source zip with preflight warnings.
+- **Funding and your record**: a grant tracker with a deadline calendar
+  feed, a search of funded NIH and NSF awards, and a publication list
+  from ORCID.
 
 ### Discover
 
