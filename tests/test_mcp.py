@@ -218,6 +218,11 @@ async def test_research_tools(mcp_setup, monkeypatch):
         "annotation_id": annotation["id"],
     }))
     [ledger] = unwrap(await mcp.call_tool("list_claims", {"project_id": project["id"]}))
+    unwrap(await mcp.call_tool("add_project_task", {
+        "project_id": project["id"], "title": "Benchmark LSH", "paper_id": pid,
+    }))
+    [task] = unwrap(await mcp.call_tool("list_project_tasks", {"project_id": project["id"]}))
+    assert task["title"] == "Benchmark LSH" and task["paper"]["id"] == pid
     assert ledger["text"] == "LSH attention is sub-quadratic." and len(ledger["evidence"]) == 1
 
     column = server.post(f"/api/projects/{project['id']}/matrix/columns",
