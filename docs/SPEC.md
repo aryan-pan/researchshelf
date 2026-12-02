@@ -740,6 +740,19 @@ unread items, only when something is new):
 - **webhook**: a JSON POST carrying `text` (Slack, Mattermost, Matrix
   hookshot), `content` (Discord), and a structured `items` list for Home
   Assistant, n8n and similar.
+- **browser**: Web Push to a browser the member turned notifications on
+  in (one channel per browser, labelled from its User-Agent; subscribing
+  again updates it). The server signs with a VAPID key (RFC 8292) kept in
+  `vapid_keys`, so backups carry it and existing subscriptions survive a
+  restore, and encrypts each message for the browser (RFC 8291
+  `aes128gcm`), so the browser maker's push service relays text it cannot
+  read. Endpoints must be on a known push service (Google, Mozilla, Apple,
+  Microsoft): members cannot point the server anywhere else, so browser
+  channels need no admin permission. A push service answering 404/410
+  switches the channel off. The service worker shows the notification and
+  opens its link on click. Off switch: `notify_browser_enabled`; push
+  services are told how to reach the admin through `push_contact` (else
+  the `https` public address, else a placeholder).
 
 A home server usually has no mail server, so push channels are the
 zero-setup path, and the in-app bell needs nothing at all. Because ntfy and
@@ -751,6 +764,28 @@ on, and all of them stop with `notify_push_enabled`. A scheduler thread
 (`last_error`, shown in Settings) and retried next period. Links in
 messages need the `public_url` setting; without it, messages carry none.
 "Test" sends a sample through a channel as a background job.
+
+## Install and offline reading
+
+The web app is installable (a web app manifest with icons and shortcuts
+to Study, For you and Notebook), so it opens in its own window on
+desktops and from the home screen on phones and tablets. A service worker
+(`/sw.js`, served with `no-cache` so updates arrive on the next visit):
+
+- keeps the app shell: pages load network-first and fall back to the
+  cached shell offline; hashed `/assets/*` files are cached on first use;
+- caches the small start-up responses (`/api/me`, `/api/auth/status`,
+  `/api/me/prefs`) so the app opens offline;
+- answers other API requests from the offline cache only when the network
+  fails.
+
+**Save offline** on a paper's page stores its details, reading state,
+highlights and PDF (without range headers, so the reader takes it whole)
+in the browser's cache, plus the reader's code and the PDF engine. Saved
+papers are listed on Home and open in the reader with no connection; a
+banner says changes won't save until the connection returns. Signing out
+deletes everything saved in that browser. Nothing changes on the server:
+offline copies are per browser and per account.
 
 ## Zotero import
 
@@ -911,7 +946,8 @@ the personal data export as `notebook.md`.
 | `paper_citation_metrics` | cached OpenAlex cited-by count per paper, checked_at |
 | `shares` | public read-only links: token sha256, scope (library/collection/project), target id, downloads flag, optional expiry, view counter |
 | `notifications` | one row per notification per member: kind, title, body, SPA link, collapse key + count, read_at; pruned after `notify_retention_days` |
-| `notification_channels` | a member's delivery targets: kind (email/ntfy/webhook), URL, token, cadence, enabled, last sent, last error |
+| `notification_channels` | a member's delivery targets: kind (email/ntfy/webhook/browser), URL or push endpoint, token or subscription keys, cadence, enabled, last sent, last error |
+| `vapid_keys` | the server's Web Push signing key (one row, made on first use) |
 | `removed_files` | hashes of PDFs whose papers were deleted from a library, so scans and syncs skip them; cleared when the file is added again on purpose |
 | `paper_chunks` / `paper_vectors` | derived: page-tagged passages (with embeddings when on) and one normalized vector per paper and model; removed with the paper |
 | `author_follows` / `citation_watches` | a member's followed OpenAlex authors and the papers they watch for new citations, with last-checked times |
@@ -1122,7 +1158,7 @@ GET  /api/me/notifications     my notifications + unread count (?unread_only, li
 GET  /api/me/notifications/unread   unread count (the bell polls this)
 POST /api/me/notifications/read     mark {ids} or {all} read
 DELETE /api/me/notifications/{id}
-GET/POST /api/me/notification-channels     my delivery channels; what the server allows
+GET/POST /api/me/notification-channels     my delivery channels; what the server allows (incl. the push key)
 PATCH/DELETE /api/me/notification-channels/{id}   cadence, enabled, URL, token
 POST /api/me/notification-channels/{id}/test      202 job: send a test message
 GET  /api/me/reading           continue-reading list across libraries
@@ -1345,6 +1381,11 @@ many cite them and added by identifier in one click).
   entry number; author–year markers resolve only on a unique
   surname + year match, and superscript markers are not linked
   (`GET /api/papers/{id}/bibliography/lookup`).
+
+- Installable app and offline reading: a web app manifest and service
+  worker, papers saved for offline reading (PDF, highlights, reading
+  state), and browser push notifications as a delivery channel (VAPID,
+  end-to-end encrypted payloads, known push services only).
 
 - Study tools: area highlights for figures and equations (snapshot,
   exported as PDF square annotations), model-written paper summaries,

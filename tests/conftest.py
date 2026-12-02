@@ -19,6 +19,7 @@ from researchshelf import (
     publishers,
     resolver,
     tts,
+    webpush,
 )
 from researchshelf.config import Settings
 from researchshelf.main import create_app
@@ -68,6 +69,7 @@ NETWORK_ENTRY_POINTS = [
     (notify, "_send_email", _blocked),
     (notify, "_post_ntfy", _blocked),
     (notify, "_post_webhook", _blocked),
+    (webpush, "_post", _blocked),
 ]
 _REAL = {(module, name): getattr(module, name) for module, name, _ in NETWORK_ENTRY_POINTS}
 
