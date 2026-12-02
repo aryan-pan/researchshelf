@@ -1446,3 +1446,32 @@ class MatrixRow(BaseModel):
 class MatrixOut(BaseModel):
     columns: list[MatrixColumnOut]
     rows: list[MatrixRow]
+
+
+class SemanticStatus(BaseModel):
+    """What semantic search and asking can do on this server for the caller."""
+
+    search_ready: bool
+    search_reason: str
+    ask_ready: bool
+    ask_reason: str
+    remote: bool
+    endpoint_host: str
+    model: str
+    indexed: int
+    total: int
+
+
+class AskRequest(BaseModel):
+    question: str = Field(min_length=3, max_length=2000)
+
+
+class SemanticHit(BaseModel):
+    paper_id: int
+    title: str
+    authors: list[str]
+    year: int | None
+    venue: str | None
+    library_id: int
+    score: float
+    passage: str = ""

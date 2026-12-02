@@ -44,6 +44,10 @@ primitive — not an add-on.
 - **Systematic reviews in any project**: protocol, blind two-reviewer
   screening with conflicts and agreement, PRISMA diagram, a literature
   matrix, and field presets (PubMed for biomedical and psychology)
+- **Ask your papers**: question a paper or a whole project and get an
+  answer cited to the passages and pages it came from; with an embedding
+  model, search by meaning and see similar papers (self-hostable, off by
+  default)
 - **Research notebook**: a dated log of reading notes, experiments,
   meetings and ideas, private or shared with a project, linking papers
   (with backlinks on each paper)
