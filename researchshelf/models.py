@@ -730,3 +730,36 @@ class PaperDetail(Base):
     item_type: Mapped[str] = mapped_column(String(24), default="article")
     fields_json: Mapped[str] = mapped_column(Text, default="{}")
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
+
+
+class NotebookEntry(Base):
+    """A research-notebook entry: a dated Markdown page — a reading log, an
+    experiment, a meeting, an idea. Private to its author unless it belongs
+    to a project, where every project member can read it. Only the author
+    edits it."""
+
+    __tablename__ = "notebook_entries"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    project_id: Mapped[int | None] = mapped_column(
+        ForeignKey("projects.id"), nullable=True, index=True
+    )
+    kind: Mapped[str] = mapped_column(String(20), default="note")
+    title: Mapped[str] = mapped_column(String(300), default="")
+    body_md: Mapped[str] = mapped_column(Text, default="")
+    entry_date: Mapped[str] = mapped_column(String(10), index=True)  # YYYY-MM-DD
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
+
+
+class NotebookPaper(Base):
+    """A paper an entry links to (``/papers/<id>`` in its Markdown), kept in
+    step with the body on every save; drives backlinks on the paper page."""
+
+    __tablename__ = "notebook_papers"
+    __table_args__ = (UniqueConstraint("entry_id", "paper_id"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    entry_id: Mapped[int] = mapped_column(ForeignKey("notebook_entries.id"), index=True)
+    paper_id: Mapped[int] = mapped_column(ForeignKey("papers.id"), index=True)

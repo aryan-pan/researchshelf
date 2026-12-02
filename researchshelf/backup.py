@@ -25,6 +25,7 @@ from pathlib import Path
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
+from . import notebook
 from .bibtex import library_to_bibtex
 from .exports import library_to_csl_json, notes_markdown
 from .latex import MANUSCRIPTS_DIR, files_dir
@@ -35,6 +36,7 @@ from .models import (
     LibraryMember,
     Manuscript,
     ManuscriptFormat,
+    NotebookEntry,
     Paper,
     Project,
     ProjectMember,
@@ -128,6 +130,7 @@ Exported {when} for {name} <{email}>.
 - `libraries/<name>/pdfs/` — the PDFs, if you asked for them.
 - `projects/<name>/brief.md` — each project's brief, papers and claims.
 - `manuscripts/<name>/` — each manuscript you own: its source and files.
+- `notebook.md` — every notebook entry you wrote, newest first.
 """
 
 
@@ -206,6 +209,14 @@ def export_user_data(db: Session, user: User, data_dir: Path, include_pdfs: bool
                     if path.is_file():
                         zf.write(path, f"{folder}/files/{path.relative_to(extra).as_posix()}")
             counts["manuscripts"] += 1
+        entries = db.scalars(
+            select(NotebookEntry)
+            .where(NotebookEntry.user_id == user.id)
+            .order_by(NotebookEntry.entry_date.desc(), NotebookEntry.id.desc())
+        ).all()
+        if entries:
+            zf.writestr("notebook.md", notebook.entries_markdown(db, user, list(entries)))
+        counts["notebook_entries"] = len(entries)
     tmp.replace(dest)
     return {**counts, "bytes": dest.stat().st_size}
 
