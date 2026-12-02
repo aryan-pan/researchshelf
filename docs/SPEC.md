@@ -547,7 +547,38 @@ and `{Protected}` words; arXiv ids come only from fields that hold one
 (`eprint`, `arxivid`) or name arXiv explicitly, so a DOI is never misread.
 Keywords become tags; `annote`/`N1` notes become the importer's private
 note. Entries already in the library by DOI, arXiv id or normalized title
-are skipped, so importing the same file twice adds nothing.
+are skipped, so importing the same file twice adds nothing. Entry types
+(`@book`, `@incollection`, `@phdthesis`, RIS `TY`, CSL `type`) and their
+fields come along — see Item types.
+
+## Item types
+
+Not everything researchers cite is a journal article. An entry can be a
+journal article, conference paper, preprint, book, book chapter, thesis,
+report, dataset, software, web page, talk, or other. `itemtypes.py` is the
+one table: each type's label, the label of its venue field (Journal, Book
+title, University, Repository, Website…), the extra fields it has
+(publisher, place, edition, ISBN, editors, degree, report number, version,
+URL, accessed date, volume/issue/pages), and how it maps to and from
+BibTeX, CSL-JSON, RIS, Zotero and Crossref types.
+
+The type and extra fields live in `paper_details` (one row per paper,
+created only when a paper gets a non-article type or an extra field), so
+existing libraries are untouched and export byte-for-byte as before; an
+entry without a row is a journal article. Citekeys never depend on the
+type. Types arrive from every way in: Crossref's `type` when adding by DOI
+(a book DOI becomes a Book with its publisher and ISBN), arXiv adds are
+preprints, reference files and Zotero keep theirs, and Zotero items
+without a PDF (books, web pages, datasets) import as metadata-only
+entries by default. Exports follow the type: `@book`/`@incollection`/
+`@phdthesis`/`@mastersthesis`/`@techreport`/`@misc` with the venue in the
+field that type uses (`booktitle`, `school`, `institution`,
+`howpublished`), CSL types `book`/`chapter`/`thesis`/`dataset`/
+`software`/`webpage`/`speech`, RIS `BOOK`/`CHAP`/`THES`/`DATA`/`COMP`/
+`ELEC`/`SLIDE`. In the UI, entries without a DOI can be added by hand
+(Fetch paper → "No DOI? Enter the details by hand"), the paper page edits
+the type with its fields, list rows carry a type badge, and the library
+filters by type.
 
 ## Getting data out
 
@@ -578,6 +609,7 @@ are skipped, so importing the same file twice adds nothing.
 | `library_members` | (library, user, role) |
 | `papers` | title, authors (JSON), year, venue, DOI, arXiv id, abstract, relative file path, file sha256, metadata source |
 | `paper_files` | supplementary attachments per paper (filename, relative path, sha256) |
+| `paper_details` | item type (book, thesis, dataset, …) and type-specific fields as JSON; no row = journal article |
 | `collections` / `collection_papers` | virtual folders within a library (DB-level, never moves files) |
 | `reading_states` | (user, paper) → status unread/reading/read, page |
 | `notes` | (user, paper) → private Markdown note |
@@ -793,7 +825,8 @@ GET  /api/libraries/{id}/tags                tags with counts
 GET  /api/libraries/{id}/stats               insights: years, venues, authors, reading
 POST /api/libraries/{id}/upload              editor: upload PDFs as new papers
 POST /api/libraries/{id}/resolve             editor: add by DOI/arXiv id (OA PDF fetch)
-POST /api/libraries/{id}/papers              editor: metadata-only entry (no PDF yet)
+POST /api/libraries/{id}/papers              editor: metadata-only entry (no PDF yet; item_type + details)
+GET  /api/item-types                         the item types with their venue label and fields
 GET  /api/libraries/{id}/graph               citation graph across the library
 POST /api/libraries/{id}/citations/refresh   editor: fetch references from S2 (job)
 POST /api/libraries/{id}/import/zotero       editor + server admin: import a Zotero data dir path
@@ -901,15 +934,7 @@ server settings, integrations, theming), MCP server for agents
 (Kokoro local / OpenAI / ElevenLabs) with click-in-text resume,
 CSL-JSON/RIS export, native collections, duplicate merge, the
 in-browser LaTeX manuscript editor with compile/preview and
-CSL-JSON/RIS export, native collections, duplicate merge, the
-in-browser LaTeX manuscript editor with compile/preview and
-cite-from-shelf, Zotero auto-sync (a library follows a Zotero folder on
-an interval), project-bound manuscripts, a guided setup checklist and
-first-run onboarding for non-technical admins, one search box over the
-whole shelf (papers, full text, notes, highlights, projects, drafts)
-alongside external search (arXiv + OpenAlex; its own admin switch) with
-one-click add-to-library, shared projects with viewer/editor/owner roles spanning
-Zotero auto-sync (a library follows a Zotero folder on an interval),
+cite-from-shelf, Zotero auto-sync (a library follows a Zotero folder on an interval),
 project-bound manuscripts, a guided setup checklist and first-run
 onboarding for non-technical admins, one search box over the whole shelf
 (papers, full text, notes, highlights, projects, drafts) alongside
@@ -979,6 +1004,10 @@ many cite them and added by identifier in one click).
   entry number; author–year markers resolve only on a unique
   surname + year match, and superscript markers are not linked
   (`GET /api/papers/{id}/bibliography/lookup`).
+
+- Item types: books, chapters, theses, reports, datasets, software, web
+  pages and talks, with their own fields, exported as the right BibTeX,
+  CSL-JSON and RIS types, and added by hand when there's no DOI.
 
 - Imports and exports: pick the Zotero folder in the browser (no zip),
   BibTeX/RIS/CSL-JSON import (Mendeley, EndNote, Paperpile, JabRef),

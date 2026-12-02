@@ -41,6 +41,9 @@ primitive — not an add-on.
   filterable in the library view
 - **Full-text search inside the PDFs** (SQLite FTS5) with match snippets —
   "which paper mentioned X?" is one search box away, alongside metadata search
+- **More than papers**: books, chapters, theses, reports, datasets,
+  software, web pages and talks, each with its own fields and exported as
+  the right BibTeX/CSL/RIS type
 - **Import BibTeX, RIS or CSL-JSON** from Mendeley, EndNote, Paperpile,
   JabRef or a hand-kept `.bib`; keywords become tags, notes come along
 - **Your data is yours**: download everything you've put in as one zip,

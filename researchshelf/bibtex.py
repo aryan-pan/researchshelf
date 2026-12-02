@@ -6,6 +6,7 @@ from collections.abc import Iterable
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from . import itemtypes
 from .models import Paper
 
 _ESCAPES = {"&": r"\&", "%": r"\%", "$": r"\$", "#": r"\#", "_": r"\_"}
@@ -33,24 +34,34 @@ def _citekey(paper: Paper, used: set[str]) -> str:
     return key
 
 
-def paper_to_bibtex(paper: Paper, used_keys: set[str]) -> str:
+def paper_to_bibtex(paper: Paper, used_keys: set[str], detail=None) -> str:
+    """One BibTeX entry. ``detail`` (the paper's ``PaperDetail`` row, if
+    any) decides the entry type and adds type-specific fields; without one
+    the entry is the plain @article every export has always produced."""
+    item_type, extra = itemtypes.type_and_fields(detail)
+    entry, typed = itemtypes.bibtex_entry(item_type, extra, paper.venue)
     fields = {
         "title": paper.title,
         "author": " and ".join(paper.authors),
         "year": str(paper.year) if paper.year else "",
-        "journal": paper.venue or "",
+        **typed,
         "doi": paper.doi or "",
         "eprint": paper.arxiv_id or "",
     }
+    if paper.arxiv_id and item_type == "preprint":
+        fields["archiveprefix"] = "arXiv"
     body = ",\n".join(
         f"  {name} = {{{_escape(value)}}}" for name, value in fields.items() if value
     )
-    return f"@article{{{_citekey(paper, used_keys)},\n{body}\n}}"
+    return f"@{entry}{{{_citekey(paper, used_keys)},\n{body}\n}}"
 
 
 def library_to_bibtex(papers: list[Paper]) -> str:
     used_keys: set[str] = set()
-    return "\n\n".join(paper_to_bibtex(p, used_keys) for p in papers) + "\n"
+    details = itemtypes.details_by_paper(papers)
+    return "\n\n".join(
+        paper_to_bibtex(p, used_keys, details.get(p.id)) for p in papers
+    ) + "\n"
 
 
 def subset_to_bibtex(papers: list[Paper], include_ids: set[int]) -> str:
@@ -59,9 +70,10 @@ def subset_to_bibtex(papers: list[Paper], include_ids: set[int]) -> str:
     collision suffixes depend on everything seen before, so the papers left
     out still consume their keys."""
     used_keys: set[str] = set()
+    details = itemtypes.details_by_paper([p for p in papers if p.id in include_ids])
     entries = []
     for paper in papers:
-        entry = paper_to_bibtex(paper, used_keys)
+        entry = paper_to_bibtex(paper, used_keys, details.get(paper.id))
         if paper.id in include_ids:
             entries.append(entry)
     return "\n\n".join(entries) + "\n"

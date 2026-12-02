@@ -6,6 +6,12 @@ portable — deleting ResearchShelf leaves a folder of PDFs.
 
 ## Getting papers in
 
+Entries don't have to be journal articles: books, chapters, theses,
+reports, datasets, software, web pages and talks each have their own
+fields (publisher, ISBN, edition, degree, version, URL…) and export as the
+right BibTeX/CSL/RIS type. Change an entry's type with **Edit details** on
+its page, and filter the library by type.
+
 - **Scan** — index every PDF in the library folder (sha256-deduplicated;
   title/author from PDF metadata; DOI/arXiv detection; optional Crossref
   enrichment). Runs as a background job.
@@ -24,6 +30,8 @@ portable — deleting ResearchShelf leaves a folder of PDFs.
   entries** ("Add without PDF") and get their file later — from the
   [browser connector](zotero.md#capture-from-the-browser) or one click on
   the paper page.
+- **By hand** — Fetch paper → "No DOI? Enter the details by hand" for a
+  book, web page, dataset or anything without an identifier.
 - **Zotero** — [import, sync, or capture](zotero.md).
 - **Reference files** — Library → Import → "From a reference file" takes a
   BibTeX, RIS or CSL-JSON export from Mendeley, EndNote, Paperpile, JabRef

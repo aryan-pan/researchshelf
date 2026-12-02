@@ -1,4 +1,8 @@
 <script setup>
+import { onMounted } from 'vue'
+import { loadItemTypes, typeLabel } from '../itemTypes.js'
+
+onMounted(loadItemTypes)
 defineProps({
   papers: { type: Array, required: true },
   // Declared emits never reach $attrs, so the parent opts in explicitly.
@@ -30,8 +34,9 @@ function authorsLine(paper) {
             <template v-if="paper.venue"> · {{ paper.venue }}</template>
             <template v-if="paper.year"> · {{ paper.year }}</template>
           </span>
-          <span v-if="paper.tags?.length" class="paper-tags">
-            <span v-for="t in paper.tags.slice(0, 4)" class="badge" :key="t">{{ t }}</span>
+          <span v-if="(paper.item_type && paper.item_type !== 'article') || paper.tags?.length" class="paper-tags">
+            <span v-if="paper.item_type && paper.item_type !== 'article'" class="badge type-badge">{{ typeLabel(paper.item_type) }}</span>
+            <span v-for="t in (paper.tags || []).slice(0, 4)" class="badge" :key="t">{{ t }}</span>
           </span>
           <span v-if="paper.snippet" class="snippet small">…{{ paper.snippet }}…</span>
         </span>
@@ -91,6 +96,7 @@ function authorsLine(paper) {
 }
 
 .paper-main { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
+.type-badge { color: var(--accent); background: var(--accent-soft); }
 .paper-tags { display: flex; gap: 5px; flex-wrap: wrap; margin-top: 2px; }
 .snippet {
   color: var(--text-2);
