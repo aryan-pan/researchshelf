@@ -1847,6 +1847,42 @@ class CitationContextIn(BaseModel):
     classify: bool = True
 
 
+class MetaAnalysisIn(BaseModel):
+    name: str = Field(min_length=1, max_length=200)
+    outcome: str = Field(default="", max_length=300)
+    measure: Literal["md", "smd", "or", "rr", "generic"] = "smd"
+    model: Literal["random", "fixed"] = "random"
+    group1: str = Field(default="", max_length=80)
+    group2: str = Field(default="", max_length=80)
+
+
+class MetaAnalysisPatch(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=200)
+    outcome: str | None = Field(default=None, max_length=300)
+    measure: Literal["md", "smd", "or", "rr", "generic"] | None = None
+    model: Literal["random", "fixed"] | None = None
+    group1: str | None = Field(default=None, max_length=80)
+    group2: str | None = Field(default=None, max_length=80)
+
+
+class MetaStudyIn(BaseModel):
+    label: str = Field(default="", max_length=120)
+    inputs: dict[str, str | float | int | None] = Field(default={}, max_length=20)
+
+
+class RobAssessmentIn(BaseModel):
+    tool: str = "rob2"
+    judgments: dict[str, str] = {}
+    notes: dict[str, str] = {}
+    overall: str | None = None
+
+
+class RobConsensusIn(BaseModel):
+    tool: str = "rob2"
+    judgments: dict[str, str] = {}
+    overall: str | None = None
+
+
 class ExplainIn(BaseModel):
     text: str = Field(min_length=1, max_length=4000)
     mode: Literal["explain", "define", "simplify", "translate"] = "explain"

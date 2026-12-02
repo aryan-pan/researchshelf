@@ -59,6 +59,7 @@ HTTP clients of that same API and run on other machines.
 | `citecontext.py` | How a paper is cited: candidate citing papers in its library, citing sentences via each one's bibliography and in-text markers, optional supports/contrasts/mentions labelling by the caller's model |
 | `clipping.py` | Web clips: the `webpage` item, a Markdown text snapshot attachment (full-text indexed), the selection as a note; duplicate-address lookup |
 | `readerview.py` | Reader extras: per-page paragraphs for the text view (cached under `data_dir/text/` by file hash), area-snapshot transcription to LaTeX or CSV via `llm.complete(..., image=)` |
+| `synthesis.py` | Evidence synthesis: effect sizes (MD, Hedges' g, log OR/RR, reported estimates), inverse-variance pooling (fixed, DerSimonian–Laird), χ² tail, the forest-plot payload; RoB 2 / ROBINS-I definitions, worst-domain overall, final judgments (consensus or agreement); lifecycle hooks |
 | `explain.py` | “Explain this” in the reader: page-context gathering and the explain/define/simplify/translate prompts |
 | `semantic.py` | Passages (`paper_chunks`, page-tagged, rebuilt on file change), embeddings and paper vectors, cosine search/similar, retrieval for questions (semantic or BM25 fallback), grounded answers with `[n]` citation checking, background indexer |
 | `drafting.py` | Grounded related-work drafts: paper selection via `papers_with_citekeys`, the caller's own notes/highlights as context, post-generation citation grounding |
@@ -79,7 +80,7 @@ HTTP clients of that same API and run on other machines.
 | `connector.py` | Zotero browser-connector relay CLI (port 23119 protocol → REST API) |
 | `mcp_server.py` | MCP server CLI (FastMCP tools → REST API) |
 | `bibliography.py` | A paper's own reference section → cached entries (`PaperBibliography`, job-built, keyed to the PDF hash); in-text marker → entry mapping (numbered; unique surname+year); entry → work via `match_keys`, scoped to the caller's libraries |
-| `routers/` | `auth`, `libraries` (+`collections_router`), `papers` (+`attachments_router`), `annotations`, `projects`, `manuscripts`, `me`, `notifications`, `notebook`, `review` (domain, protocol, screening, PRISMA, matrix), `semantic` (search, similar, index, ask), `manuscript_history` (styles, versions, comments, submissions), `alerts` (feed, follows, citation watches), `study` (summaries, flashcards), `ai` (members' AI connections, explain), `team` (tasks, milestones, reading group, wiki), `reader` (text view, area transcription, citation contexts), `sso` (sign-on start, callback, exchange), `data` (exports, backups), `admin` |
+| `routers/` | `auth`, `libraries` (+`collections_router`), `papers` (+`attachments_router`), `annotations`, `projects`, `manuscripts`, `me`, `notifications`, `notebook`, `review` (domain, protocol, screening, PRISMA, matrix), `semantic` (search, similar, index, ask), `manuscript_history` (styles, versions, comments, submissions), `alerts` (feed, follows, citation watches), `study` (summaries, flashcards), `ai` (members' AI connections, explain), `team` (tasks, milestones, reading group, wiki), `reader` (text view, area transcription, citation contexts), `synthesis` (meta-analyses, risk of bias), `sso` (sign-on start, callback, exchange), `data` (exports, backups), `admin` |
 
 ## Frontend map (`web/src/`)
 

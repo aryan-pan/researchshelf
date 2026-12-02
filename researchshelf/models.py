@@ -1307,3 +1307,71 @@ class WikiRevision(Base):
     body_md: Mapped[str] = mapped_column(Text, default="")
     edited_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     edited_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class MetaAnalysis(Base):
+    """A meta-analysis in a project: one outcome, one effect measure, one
+    pooling model; its studies are `meta_studies`."""
+
+    __tablename__ = "meta_analyses"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id"), index=True)
+    name: Mapped[str] = mapped_column(String(200))
+    outcome: Mapped[str] = mapped_column(String(300), default="")
+    measure: Mapped[str] = mapped_column(String(20), default="smd")
+    model: Mapped[str] = mapped_column(String(10), default="random")
+    group1: Mapped[str] = mapped_column(String(80), default="")
+    group2: Mapped[str] = mapped_column(String(80), default="")
+    created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class MetaStudy(Base):
+    """One paper's data in a meta-analysis: raw group numbers or a reported
+    estimate with its 95% CI (`inputs_json`)."""
+
+    __tablename__ = "meta_studies"
+    __table_args__ = (UniqueConstraint("analysis_id", "paper_id"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    analysis_id: Mapped[int] = mapped_column(ForeignKey("meta_analyses.id"), index=True)
+    paper_id: Mapped[int] = mapped_column(ForeignKey("papers.id"), index=True)
+    label: Mapped[str] = mapped_column(String(120), default="")
+    inputs_json: Mapped[str] = mapped_column(Text, default="{}")
+    position: Mapped[int] = mapped_column(default=0)
+    updated_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
+
+
+class RobAssessment(Base):
+    """One reviewer's risk-of-bias judgments for a paper with one tool."""
+
+    __tablename__ = "rob_assessments"
+    __table_args__ = (UniqueConstraint("project_id", "paper_id", "tool", "user_id"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id"), index=True)
+    paper_id: Mapped[int] = mapped_column(ForeignKey("papers.id"), index=True)
+    tool: Mapped[str] = mapped_column(String(20))
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    judgments_json: Mapped[str] = mapped_column(Text, default="{}")
+    notes_json: Mapped[str] = mapped_column(Text, default="{}")
+    overall: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
+
+
+class RobConsensus(Base):
+    """The agreed risk-of-bias judgments for a paper after reviewers differ."""
+
+    __tablename__ = "rob_consensus"
+    __table_args__ = (UniqueConstraint("project_id", "paper_id", "tool"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id"), index=True)
+    paper_id: Mapped[int] = mapped_column(ForeignKey("papers.id"), index=True)
+    tool: Mapped[str] = mapped_column(String(20))
+    judgments_json: Mapped[str] = mapped_column(Text, default="{}")
+    overall: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    decided_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    decided_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)

@@ -18,6 +18,8 @@ import Milestones from '../components/team/Milestones.vue'
 import ProjectWiki from '../components/team/ProjectWiki.vue'
 import ReadingGroup from '../components/team/ReadingGroup.vue'
 import TaskBoard from '../components/team/TaskBoard.vue'
+import MetaAnalysis from '../components/synthesis/MetaAnalysis.vue'
+import RiskOfBias from '../components/synthesis/RiskOfBias.vue'
 
 const props = defineProps({ id: String })
 
@@ -32,12 +34,14 @@ const route = useRoute()
 const initialTab = route.query.tab
 const tab = ref(['inbox', 'graph', 'write'].includes(initialTab) ? initialTab : 'papers')
 if (['claims', 'notebook', 'review', 'matrix'].includes(initialTab)) tab.value = initialTab
-// Team tools stay out of the tab bar until the project uses them.
+// Team and synthesis tools stay out of the tab bar until the project uses them.
 const TEAM_TOOLS = [
   { id: 'tasks', label: '☐ Tasks', hint: 'A task board: who does what, by when' },
   { id: 'milestones', label: '◆ Milestones', hint: 'Thesis or project milestones with supervisor sign-off' },
   { id: 'sessions', label: '☕ Reading group', hint: 'Journal-club sessions on a paper, with RSVPs' },
   { id: 'wiki', label: '📄 Wiki', hint: 'Pages for onboarding, conventions and how-tos' },
+  { id: 'meta', label: '∑ Meta-analysis', hint: 'Pool effect sizes across studies, with a forest plot' },
+  { id: 'rob', label: '⚖ Risk of bias', hint: 'RoB 2 or ROBINS-I judgments by independent reviewers, with consensus' },
 ]
 const TEAM_IDS = TEAM_TOOLS.map((t) => t.id)
 if (TEAM_IDS.includes(initialTab)) tab.value = initialTab
@@ -489,7 +493,7 @@ async function removeMember(member) {
         {{ t.label }} <span v-if="team.counts[t.id]" class="count">{{ team.counts[t.id] }}</span>
       </button>
       <span v-if="canEdit && hiddenTools.length" class="tools-wrap">
-        <button class="chip" :aria-expanded="toolsMenu" aria-label="Add a team tool" title="More tools for the team"
+        <button class="chip" :aria-expanded="toolsMenu" aria-label="Add a tool" title="More tools: team, meta-analysis, risk of bias"
           @click="toolsMenu = !toolsMenu">＋</button>
         <div v-if="toolsMenu" class="tools-menu card" role="menu">
           <button v-for="t in hiddenTools" :key="t.id" role="menuitem" class="tools-item" @click="addTool(t.id)">
@@ -605,6 +609,14 @@ async function removeMember(member) {
 
     <section v-else-if="tab === 'wiki'">
       <ProjectWiki :project-id="id" :can-edit="canEdit" @count="setCount('wiki', $event)" />
+    </section>
+
+    <section v-else-if="tab === 'meta'">
+      <MetaAnalysis :project-id="id" :can-edit="canEdit" @count="setCount('meta', $event)" />
+    </section>
+
+    <section v-else-if="tab === 'rob'">
+      <RiskOfBias :project-id="id" :can-edit="canEdit" @count="setCount('rob', $event)" />
     </section>
 
     <section v-else-if="tab === 'claims'">
