@@ -61,6 +61,9 @@ primitive — not an add-on.
 - **Run the lab in a project**, when you need it: a task board, thesis
   milestones with supervisor sign-off, a journal club with RSVPs, and a
   wiki for onboarding reading lists and how-tos
+- **Read comfortably**: a reflowable text view with dyslexia-friendly
+  options, a cited paper side by side, and equations or tables copied out
+  of the PDF as LaTeX or CSV
 - **Explain this**: select a passage in the reader to have it explained,
   a term defined, the wording simplified or translated — with a local
   model, the lab's Claude or OpenAI key, or your own key or ChatGPT plan
