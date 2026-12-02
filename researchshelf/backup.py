@@ -131,10 +131,13 @@ Exported {when} for {name} <{email}>.
 - `projects/<name>/brief.md` — each project's brief, papers and claims.
 - `manuscripts/<name>/` — each manuscript you own: its source and files.
 - `notebook.md` — every notebook entry you wrote, newest first.
+- `vault/` — if you asked for it: the same notes as a vault for Obsidian or
+  Logseq, one linked note per paper (see `vault/README.md`).
 """
 
 
-def export_user_data(db: Session, user: User, data_dir: Path, include_pdfs: bool) -> dict:
+def export_user_data(db: Session, user: User, data_dir: Path, include_pdfs: bool,
+                     vault_base_url: str | None = None) -> dict:
     """Write the member's export zip (replacing any earlier one) and report
     what went in."""
     dest = export_path(data_dir, user.id)
@@ -217,6 +220,10 @@ def export_user_data(db: Session, user: User, data_dir: Path, include_pdfs: bool
         if entries:
             zf.writestr("notebook.md", notebook.entries_markdown(db, user, list(entries)))
         counts["notebook_entries"] = len(entries)
+        if vault_base_url is not None:
+            from .vault import write_vault
+
+            counts["vault_notes"] = write_vault(zf, db, user, vault_base_url)
     tmp.replace(dest)
     return {**counts, "bytes": dest.stat().st_size}
 

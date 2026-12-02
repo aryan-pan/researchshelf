@@ -13,7 +13,7 @@ export const ACCOUNT_PAGES = [
   { id: 'sessions', title: 'Sessions', description: "Every browser and device you're signed in on.", keywords: 'sessions devices browsers sign out everywhere logout revoke' },
   { id: 'api-keys', title: 'API keys', description: 'Long-lived keys for agents, scripts and the browser connector.', keywords: 'api keys tokens integrations scripts revoke' },
   { id: 'agents', title: 'Connect an agent', description: 'MCP, the Zotero browser connector, and plain REST.', keywords: 'mcp claude agent connector zotero browser capture curl rest brief' },
-  { id: 'data', title: 'Your data', description: 'Download everything you have put into ResearchShelf.', keywords: 'export download takeout backup my data zip bibtex notes highlights leave' },
+  { id: 'data', title: 'Your data', description: 'Download everything you have put into ResearchShelf.', keywords: 'export download takeout backup my data zip bibtex notes highlights leave obsidian logseq vault markdown' },
   { id: 'workspaces', title: 'Libraries & projects', description: 'Where each library and project keeps its own settings.', keywords: 'library project settings members watch folder zotero sync share folder' },
 ]
 
@@ -63,6 +63,8 @@ export const PREF_PAGES = [
         choices: [{ value: 'normal', label: 'Normal' }, { value: 'wide', label: 'Wide' }] },
       { key: 'reader_text_tint', type: 'enum', label: 'Text view: background tint', help: 'A tinted background can reduce glare and visual stress.',
         choices: [{ value: 'none', label: 'None' }, { value: 'sepia', label: 'Sepia' }, { value: 'blue', label: 'Blue' }, { value: 'green', label: 'Green' }] },
+      { key: 'reading_goal_per_week', type: 'number', label: 'Weekly reading goal', help: 'Papers you mean to finish each week, counted when you mark one read. Your progress shows on Home; 0 turns the goal off.',
+        min: 0, max: 50, step: 1, unit: 'papers', integer: true },
     ],
   },
   {

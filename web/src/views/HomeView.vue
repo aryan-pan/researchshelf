@@ -5,6 +5,7 @@ import { useRouter } from 'vue-router'
 import { api, currentUser } from '../api.js'
 import { prefs } from '../prefs.js'
 import Modal from '../components/Modal.vue'
+import ReadingGoal from '../components/ReadingGoal.vue'
 import TemplatePicker from '../components/TemplatePicker.vue'
 
 const router = useRouter()
@@ -226,6 +227,8 @@ async function createProject() {
         </li>
       </ol>
     </section>
+
+    <ReadingGoal />
 
     <section v-if="reading.length">
       <h2 class="section-title">Continue reading</h2>
