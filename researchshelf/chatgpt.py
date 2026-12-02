@@ -308,7 +308,9 @@ def models(token: str, timeout: float) -> list[dict]:
 # ------------------------------------------------------------------ inference
 
 
-def respond(token: str, model: str, system: str, prompt: str, timeout: float) -> str:
+def respond(
+    token: str, model: str, system: str, prompt: str, timeout: float, image: bytes | None = None
+) -> str:
     """One answer from the member's plan. Raises LLMError with a message fit
     to show."""
     if not token:
@@ -316,10 +318,17 @@ def respond(token: str, model: str, system: str, prompt: str, timeout: float) ->
             "Your ChatGPT connection has expired. Connect it again under "
             "Settings → AI connection."
         )
+    content: str | list = prompt
+    if image is not None:
+        data = base64.b64encode(image).decode()
+        content = [
+            {"type": "input_text", "text": prompt},
+            {"type": "input_image", "image_url": f"data:image/png;base64,{data}"},
+        ]
     events = _stream(token, {
         "model": model,
         "instructions": system,
-        "input": [{"role": "user", "content": prompt}],
+        "input": [{"role": "user", "content": content}],
         "store": False,
         "stream": True,
     }, timeout)
