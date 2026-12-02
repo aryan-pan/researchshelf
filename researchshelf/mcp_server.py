@@ -416,6 +416,26 @@ def build_server(
             "title": title, "notes": notes, "due": due, "paper_id": paper_id,
         })
 
+    @mcp.tool()
+    async def list_meta_analyses(project_id: int) -> dict:
+        """The project's meta-analyses: measure, groups, each study's inputs
+        and effect (or what is missing), the pooled result, and the papers
+        that can be added as studies."""
+        return await get(f"/api/projects/{project_id}/meta-analyses")
+
+    @mcp.tool()
+    async def set_meta_study(
+        analysis_id: int, paper_id: int, inputs: dict, label: str = "",
+    ) -> dict:
+        """Enter one study's data in a meta-analysis (needs editor rights).
+        inputs, by the analysis's measure: continuous (md, smd) mean1, sd1,
+        n1, mean2, sd2, n2; binary (or, rr) events1, n1, events2, n2; or a
+        reported effect with its 95% CI: mode="estimate", estimate, lower,
+        upper (ratios as ratios). Group 1 is the analysis's group1."""
+        return await send("PUT", f"/api/meta-analyses/{analysis_id}/studies/{paper_id}", {
+            "label": label, "inputs": inputs,
+        })
+
     # ------------------------------------------------------------ writing
 
     @mcp.tool()
