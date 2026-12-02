@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 
 from . import itemtypes
 from .bibtex import _citekey
-from .models import Annotation, AnnotationComment, Library, Note, Paper, User
+from .models import Annotation, AnnotationArea, AnnotationComment, Library, Note, Paper, User
 
 
 def _split_name(name: str) -> dict:
@@ -92,6 +92,11 @@ def notes_markdown(db: Session, user: User, library: Library) -> str:
     ):
         highlights.setdefault(annotation.paper_id, []).append(annotation)
 
+    marked = [a.id for marks in highlights.values() for a in marks]
+    areas = set(db.scalars(
+        select(AnnotationArea.annotation_id).where(AnnotationArea.annotation_id.in_(marked))
+    )) if marked else set()
+
     papers = db.scalars(
         select(Paper)
         .where(Paper.library_id == library.id)
@@ -112,6 +117,8 @@ def notes_markdown(db: Session, user: User, library: Library) -> str:
         for mark in marks:
             if mark.quote.strip():
                 sections.append(f"> {mark.quote.strip()} (p.{mark.page})\n")
+            elif mark.id in areas:
+                sections.append(f"> *Area highlight* (p.{mark.page})\n")
             for comment in db.scalars(
                 select(AnnotationComment)
                 .where(AnnotationComment.annotation_id == mark.id)

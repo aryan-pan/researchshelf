@@ -63,8 +63,17 @@ const domainChoices = ref([])
 const formError = ref('')
 const busy = ref(false)
 const loadError = ref('')
+const feedNew = ref(0)
 
 onMounted(load)
+onMounted(async () => {
+  try {
+    const feed = await api('/api/me/alerts/status')
+    if (feed.enabled) feedNew.value = Object.values(feed.new).reduce((a, b) => a + b, 0)
+  } catch {
+    // The nudge is optional; Home works without it.
+  }
+})
 
 async function load() {
   loadError.value = ''
@@ -172,6 +181,11 @@ async function createProject() {
 <template>
   <div v-if="loaded" class="home">
     <p v-if="loadError" class="error-text">{{ loadError }}</p>
+    <div v-if="feedNew" class="home-nudges">
+      <router-link v-if="feedNew" to="/alerts" class="card nudge">
+        ✦ <strong>{{ feedNew }}</strong> new for you — followed authors, citations, recommendations
+      </router-link>
+    </div>
     <section v-if="showOnboard" class="card onboard">
       <div class="onboard-head">
         <div>
@@ -460,4 +474,7 @@ section > .section-title { margin-bottom: 12px; }
 
 .modal-form { display: flex; flex-direction: column; gap: 14px; }
 .hint { margin-top: 4px; }
+.home-nudges { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 14px; }
+.nudge { padding: 10px 14px; color: inherit; text-decoration: none; flex: 1 1 260px; }
+.nudge:hover { border-color: var(--accent); }
 </style>

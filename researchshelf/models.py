@@ -1089,3 +1089,31 @@ class AlertCheck(Base):
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
     checked_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     report_json: Mapped[str] = mapped_column(Text, default="{}")
+
+
+class AnnotationArea(Base):
+    """Marks a highlight as an area (a box around a figure, table or
+    equation) rather than text. ``image_path`` is the snapshot the reader
+    captured, relative to the data directory (derived data)."""
+
+    __tablename__ = "annotation_areas"
+    __table_args__ = (UniqueConstraint("annotation_id"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    annotation_id: Mapped[int] = mapped_column(ForeignKey("annotations.id"), index=True)
+    image_path: Mapped[str] = mapped_column(String(500), default="")
+
+
+class PaperSummary(Base):
+    """A model-written summary of a paper, shared with everyone who can read
+    it; regenerated on request."""
+
+    __tablename__ = "paper_summaries"
+    __table_args__ = (UniqueConstraint("paper_id"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    paper_id: Mapped[int] = mapped_column(ForeignKey("papers.id"), index=True)
+    content: Mapped[str] = mapped_column(Text)
+    model: Mapped[str] = mapped_column(String(200), default="")
+    created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)

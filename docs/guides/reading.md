@@ -31,6 +31,11 @@ passage. Threads update live while the reader is open. Highlights flow
 into your notes export, and **⇓ Highlighted PDF** ships them inside the
 file as standard PDF annotations.
 
+To mark a figure, table or equation, switch on **▭** in the reader bar
+and drag a box around it. The area keeps a snapshot image in the thread
+panel, travels into the highlighted PDF as a box, and appears in your
+notes export.
+
 Notes, by contrast, are **private**: per paper, per user, Markdown, and
 they assemble into a per-library literature-review document.
 
@@ -50,3 +55,10 @@ An admin picks the voice under **Settings → Server → Listening**:
   in the server's environment) plus the `espeak-ng` system package.
 - **OpenAI** or **ElevenLabs** — API keys; paper text is sent to the
   provider and billed per character.
+
+## Summaries
+
+With the writing assistant set up, a paper's page has **✦ Summarize this
+paper**: a short summary with TL;DR, contributions, methods, results and
+limitations, each claim with its page. Everyone who can read the paper
+sees it; check it against the paper.
