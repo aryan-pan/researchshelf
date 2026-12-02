@@ -219,6 +219,8 @@ const JOB_LABELS = {
   scan: 'Scan',
   'watch-scan': 'Watch scan',
   'zotero-sync': 'Zotero sync',
+  'zotero-import': 'Zotero import',
+  'reference-import': 'Reference import',
   'ocr-library': 'OCR',
 }
 
@@ -245,6 +247,13 @@ function applyJobState(job) {
       (r.errors?.length ? `, ${r.errors.length} failed.` : '.')
   } else if (job.report?.error) {
     jobBanner.value = `${label} failed: ${job.report.error}`
+    importError.value = job.report.error
+  } else if (job.kind === 'reference-import') {
+    const r = job.report
+    refReport.value = r
+    jobBanner.value = `Reference import complete — ${r.added} added` +
+      (r.duplicates ? `, ${r.duplicates} already in the library` : '') +
+      (r.skipped ? `, ${r.skipped} without a title skipped` : '') + '.'
   } else {
     importReport.value = job.report
     const r = job.report
@@ -587,6 +596,103 @@ async function ocrLibrary() {
   }
 }
 
+const ZOTERO_PDF = /^storage\/[A-Za-z0-9]{8}\/[^/]+\.pdf$/i
+const BATCH_BYTES = 40 * 1024 * 1024
+const BATCH_FILES = 50
+const folderProgress = ref('')
+const refFile = ref(null)
+const refReport = ref(null)
+
+function relativeToPicked(file) {
+  return file.webkitRelativePath.split('/').slice(1).join('/')
+}
+
+function batchesOf(files) {
+  const batches = []
+  let batch = []
+  let bytes = 0
+  for (const file of files) {
+    if (batch.length && (bytes + file.size > BATCH_BYTES || batch.length >= BATCH_FILES)) {
+      batches.push(batch)
+      batch = []
+      bytes = 0
+    }
+    batch.push(file)
+    bytes += file.size
+  }
+  if (batch.length) batches.push(batch)
+  return batches
+}
+
+function formatBytes(n) {
+  if (n >= 1024 ** 3) return `${(n / 1024 ** 3).toFixed(1)} GB`
+  if (n >= 1024 ** 2) return `${Math.round(n / 1024 ** 2)} MB`
+  return `${Math.max(1, Math.round(n / 1024))} KB`
+}
+
+async function importZoteroFolder(event) {
+  const picked = [...(event.target.files || [])]
+  event.target.value = ''
+  if (!picked.length) return
+  importError.value = ''
+  importReport.value = null
+  const sqlite = picked.find((f) => relativeToPicked(f) === 'zotero.sqlite')
+  if (!sqlite) {
+    importError.value = 'That folder has no zotero.sqlite. Choose the Zotero data folder itself — ' +
+      'in Zotero, Settings → Advanced → Files and Folders → Show Data Directory.'
+    return
+  }
+  const pdfs = picked.filter((f) => ZOTERO_PDF.test(relativeToPicked(f)))
+  const total = sqlite.size + pdfs.reduce((sum, f) => sum + f.size, 0)
+  importBusy.value = true
+  const base = `/api/libraries/${props.id}/import/zotero-folder`
+  let uploadId = null
+  try {
+    uploadId = (await api(base, { method: 'POST' })).upload_id
+    let sent = 0
+    let sentBytes = 0
+    for (const batch of [[sqlite], ...batchesOf(pdfs)]) {
+      folderProgress.value = `Uploading ${sent} of ${pdfs.length + 1} files ` +
+        `(${formatBytes(sentBytes)} of ${formatBytes(total)})…`
+      const form = new FormData()
+      for (const file of batch) {
+        form.append('files', file, file.name)
+        form.append('paths', relativeToPicked(file))
+      }
+      await apiForm(`${base}/${uploadId}/files`, form)
+      sent += batch.length
+      sentBytes += batch.reduce((sum, f) => sum + f.size, 0)
+    }
+    folderProgress.value = ''
+    trackJob(await api(`${base}/${uploadId}/finish`, { method: 'POST' }))
+  } catch (e) {
+    folderProgress.value = ''
+    importError.value = e.message
+    importBusy.value = false
+    if (uploadId) api(`${base}/${uploadId}`, { method: 'DELETE' }).catch(() => {})
+  }
+}
+
+async function importReferenceFile() {
+  const file = refFile.value?.files?.[0]
+  if (!file) {
+    importError.value = 'Choose a .bib, .ris or .json file first.'
+    return
+  }
+  importError.value = ''
+  refReport.value = null
+  importBusy.value = true
+  try {
+    const form = new FormData()
+    form.append('file', file)
+    trackJob(await apiForm(`/api/libraries/${props.id}/import/references`, form))
+    refFile.value.value = ''
+  } catch (e) {
+    importError.value = e.message
+    importBusy.value = false
+  }
+}
+
 async function importZotero() {
   importBusy.value = true
   importError.value = ''
@@ -803,7 +909,7 @@ function timeAgo(iso) {
           {{ watchInfo?.enabled ? '👁 Watching' : '👁 Watch folder' }}
         </button>
         <button v-if="canEdit" class="btn" @click="openFetch">＋ Fetch paper</button>
-        <button v-if="canEdit" class="btn" @click="openImport">Import Zotero</button>
+        <button v-if="canEdit" class="btn" @click="openImport">Import</button>
         <button class="btn" @click="showExport = true">↓ Export</button>
         <button v-if="canEdit" class="btn" @click="openDuplicates">⧉ Duplicates</button>
         <button v-if="canEdit" class="btn" :disabled="ocrBusy" @click="ocrLibrary">
@@ -995,32 +1101,76 @@ function timeAgo(iso) {
       </form>
     </Modal>
 
-    <Modal v-if="showImport" title="Import from Zotero" @close="showImport = false">
-      <form class="import-form" @submit.prevent="importZotero">
-        <p class="muted small">
-          Imports straight from Zotero's data folder — no export needed. Items
-          with PDF attachments become papers with their metadata, your Zotero
-          notes come along, and collections are preserved.
-        </p>
-        <div>
-          <label for="zotero-zip">Upload a zip of your Zotero folder</label>
-          <input id="zotero-zip" ref="importZip" type="file" accept=".zip,application/zip" />
-          <p class="muted small hint">
-            Zip the whole Zotero data folder — the one containing
-            <span class="mono">zotero.sqlite</span> and <span class="mono">storage/</span>,
-            usually <span class="mono">~/Zotero</span> on Linux/macOS or
-            <span class="mono">C:\Users\you\Zotero</span> on Windows.
+    <Modal v-if="showImport" title="Import" @close="showImport = false">
+      <div class="import-form">
+        <section class="import-option">
+          <h3 class="import-heading">From Zotero</h3>
+          <p class="muted small">
+            Choose your Zotero data folder — the one holding
+            <span class="mono">zotero.sqlite</span> and <span class="mono">storage/</span>
+            (in Zotero: Settings → Advanced → Files and Folders → Show Data Directory;
+            usually <span class="mono">~/Zotero</span>). Only the database and your PDFs
+            are sent. Papers, notes, tags and collections come along.
           </p>
-        </div>
-        <div v-if="currentUser?.is_admin">
-          <label for="zotero-dir">…or a directory path on the server</label>
-          <input id="zotero-dir" v-model="importDir" class="mono"
-            placeholder="/home/you/Zotero" />
-          <p class="muted small hint">
-            For when the Zotero folder is on the same machine. If ResearchShelf
-            runs in Docker, mount it into the container first.
+          <label class="btn btn-primary file-btn" :class="{ disabled: importBusy }">
+            📁 Choose Zotero folder…
+            <input type="file" webkitdirectory directory multiple class="visually-hidden"
+              :disabled="importBusy" @change="importZoteroFolder" />
+          </label>
+          <p v-if="folderProgress" class="small" role="status">
+            <span class="job-spinner"></span>{{ folderProgress }}
           </p>
-        </div>
+          <p v-if="importReport" class="small import-result">
+            Imported {{ importReport.imported }} papers
+            ({{ importReport.notes_imported }} with notes,
+            {{ importReport.collections_created }} collections)<template
+              v-if="importReport.duplicates">, {{ importReport.duplicates }} already in the library</template><template
+              v-if="importReport.no_pdf">, {{ importReport.no_pdf }} items had no PDF</template><template
+              v-if="importReport.missing_files">, {{ importReport.missing_files }} files missing on disk</template>.
+          </p>
+        </section>
+
+        <section class="import-option">
+          <h3 class="import-heading">From a reference file</h3>
+          <p class="muted small">
+            A BibTeX (.bib), RIS (.ris) or CSL-JSON (.json) export from Mendeley,
+            EndNote, Paperpile, JabRef or anywhere else. Entries arrive without PDFs —
+            attach them later — and anything already here is skipped.
+          </p>
+          <form class="ref-row" @submit.prevent="importReferenceFile()">
+            <label for="ref-file" class="visually-hidden">Reference file</label>
+            <input id="ref-file" ref="refFile" type="file"
+              accept=".bib,.bibtex,.ris,.json,.txt,application/x-bibtex,application/json" />
+            <button class="btn" :disabled="importBusy">Import file</button>
+          </form>
+          <p v-if="refReport" class="small import-result">
+            Added {{ refReport.added }} entries<template
+              v-if="refReport.duplicates">, {{ refReport.duplicates }} already in the library</template><template
+              v-if="refReport.skipped">, {{ refReport.skipped }} without a title skipped</template>.
+          </p>
+        </section>
+
+        <p v-if="importError" class="error-text" role="alert">{{ importError }}</p>
+
+        <details class="import-more">
+          <summary class="small">Other ways to import from Zotero</summary>
+          <form class="import-form" @submit.prevent="importZotero()">
+            <div>
+              <label for="zotero-zip">A zip of the Zotero folder</label>
+              <input id="zotero-zip" ref="importZip" type="file" accept=".zip,application/zip" />
+            </div>
+            <div v-if="currentUser?.is_admin">
+              <label for="zotero-dir">A folder on the server</label>
+              <input id="zotero-dir" v-model="importDir" class="mono"
+                placeholder="/home/you/Zotero" />
+              <p class="muted small hint">
+                For when the Zotero folder is on the same machine. If ResearchShelf
+                runs in Docker, mount it into the container first.
+              </p>
+            </div>
+            <button class="btn" :disabled="importBusy">
+              {{ importBusy ? 'Importing…' : 'Import' }}
+            </button>
         <div v-if="syncInfo || currentUser?.is_admin" class="sync-box">
           <template v-if="syncInfo">
             <p class="small">
@@ -1046,19 +1196,9 @@ function timeAgo(iso) {
           </template>
           <p v-if="syncNote" class="error-text small">{{ syncNote }}</p>
         </div>
-        <p v-if="importError" class="error-text">{{ importError }}</p>
-        <p v-if="importReport" class="small import-result">
-          Imported {{ importReport.imported }} papers
-          ({{ importReport.notes_imported }} with notes,
-          {{ importReport.collections_created }} collections)<template
-            v-if="importReport.duplicates">, {{ importReport.duplicates }} already in the library</template><template
-            v-if="importReport.no_pdf">, {{ importReport.no_pdf }} items had no PDF</template><template
-            v-if="importReport.missing_files">, {{ importReport.missing_files }} files missing on disk</template>.
-        </p>
-        <button class="btn btn-primary" :disabled="importBusy">
-          {{ importBusy ? 'Importing…' : 'Import' }}
-        </button>
-      </form>
+          </form>
+        </details>
+      </div>
     </Modal>
 
     <Modal v-if="showWatch" title="Watch folder" @close="showWatch = false">
@@ -1323,6 +1463,20 @@ function timeAgo(iso) {
 .import-form { display: flex; flex-direction: column; gap: 14px; }
 .fetch-actions { display: flex; gap: 8px; flex-wrap: wrap; }
 .import-form .hint { margin-top: 4px; }
+.import-option { display: flex; flex-direction: column; gap: 8px; }
+.import-option + .import-option { border-top: 1px solid var(--border); padding-top: 14px; }
+.import-heading { font-size: 15px; margin: 0; }
+.file-btn { align-self: flex-start; cursor: pointer; }
+.file-btn.disabled { opacity: 0.6; pointer-events: none; }
+.ref-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.ref-row input { flex: 1; min-width: 180px; }
+.import-more { border-top: 1px solid var(--border); padding-top: 12px; }
+.import-more summary { cursor: pointer; color: var(--text-2); }
+.import-more > .import-form { margin-top: 12px; }
+.visually-hidden {
+  position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden;
+  clip: rect(0 0 0 0); white-space: nowrap; border: 0;
+}
 .sync-box { border-top: 1px solid var(--border); padding-top: 12px; display: flex; flex-direction: column; gap: 8px; }
 .sync-actions { display: flex; gap: 8px; }
 .import-result { color: var(--read); }

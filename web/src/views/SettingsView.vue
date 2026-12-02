@@ -4,6 +4,7 @@ import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from 'vu
 import { api, currentUser } from '../api.js'
 import AdvancedPage from './settings/AdvancedPage.vue'
 import AgentsPage from './settings/AgentsPage.vue'
+import DataPage from './settings/DataPage.vue'
 import ApiKeysPage from './settings/ApiKeysPage.vue'
 import NotificationsPage from './settings/NotificationsPage.vue'
 import OverviewPage from './settings/OverviewPage.vue'
@@ -31,6 +32,7 @@ const ACCOUNT_COMPONENTS = {
   'api-keys': ApiKeysPage,
   agents: AgentsPage,
   workspaces: WorkspacesPage,
+  data: DataPage,
 }
 
 const version = ref('')
