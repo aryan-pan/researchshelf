@@ -149,6 +149,23 @@ class ManuscriptCreate(BaseModel):
     # Rich text (Markdown) or LaTeX; the mode lives in its own table, so
     # manuscripts written before rich text existed stay LaTeX.
     mode: Literal["rich", "latex"] = "latex"
+    # A starter document for LaTeX manuscripts (see templates.TEMPLATES).
+    template: str = Field(default="article", max_length=40)
+
+
+class BundleFile(BaseModel):
+    name: str
+    size: int
+
+
+class BundleWarning(BaseModel):
+    level: Literal["error", "warn"]
+    message: str
+
+
+class BundleCheck(BaseModel):
+    files: list[BundleFile]
+    warnings: list[BundleWarning]
 
 
 class ManuscriptPatch(BaseModel):
