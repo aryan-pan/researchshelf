@@ -383,6 +383,36 @@ GET  /api/annotations/{id}/image             the snapshot (anyone who can see th
   the reader with `?pane=1`, which hides the way back), entered from a
   resolved citation's popover.
 
+## Citation context
+
+`POST /api/papers/{id}/citation-contexts {classify}` is a job over the
+other papers with a file in the paper's library (those whose stored
+references match it first; at most 500). For each it uses the parsed
+bibliography (`bibliography.build` when missing, cached by file hash),
+resolves entries to this paper with `resolve_entries` scoped to the
+library, and keeps the sentences of the body text (before the references
+heading) whose numeric or author–year markers map to those entries — up
+to six per paper. With `classify` and a model available, one request
+labels every sentence supports, contrasts or mentions; an unusable answer
+leaves them unlabelled. Report: `{items: [{paper, sentences: [{text,
+stance}]}], classified}`. The paper page shows it in a collapsed “How
+it's cited in this library” section.
+
+## Web clipping
+
+The browser button is a bookmarklet built by the SPA for its own origin
+(Library → Fetch paper). On the visited page it reads citation / Open
+Graph / Dublin Core metadata, the selection and the readable text
+(`article`, `main`, or the body), opens `/clip` on the server, and
+`postMessage`s them to that window once it announces it is ready; `/clip`
+only accepts the message from its opener. A page with a DOI (metadata,
+or in the URL) or an arXiv address is added through `/resolve`; any
+other page goes to `POST /api/libraries/{id}/clips`: a `webpage` item
+(URL, access date, site as venue), the text as a Markdown snapshot
+attachment that is also full-text indexed, the selection as the caller's
+note, optional tags; 409 when the address is already saved in that
+library. The server never fetches the page.
+
 ## AI models and “Explain this”
 
 Every AI feature (explanations, summaries, flashcards, questions, drafts)
@@ -434,6 +464,8 @@ POST   /api/me/ai/chatgpt/finish         {url}: the address the sign-in ended on
 GET    /api/me/ai/chatgpt/models         models my plan may use
 POST   /api/papers/{id}/explain          202 job: {text, mode, page, language} → {answer}
 GET    /api/papers/{id}/text             reflowable text: {pages: [{page, paragraphs}]}
+POST   /api/papers/{id}/citation-contexts  202 job: {classify} → {items, classified}
+POST   /api/libraries/{id}/clips         editor: save a web page {url, title, text, selection, …}
 POST   /api/papers/{id}/transcribe       202 job: multipart {file: PNG, target: latex|csv} → {text}
 ```
 
@@ -1523,6 +1555,11 @@ many cite them and added by identifier in one click).
   with supervisor sign-off, a reading group (journal club) with RSVPs,
   and a wiki with page history.
 
+- How a paper is cited: the sentences in which other papers of its
+  library cite it, labelled supports / contrasts / mentions by the
+  member's model; and saving any web page (or the paper it describes)
+  with a browser button that sends what the browser shows.
+
 - Reader extras: a reflowable text view with reading-comfort options
   (typeface incl. an easier-to-read one, size, spacing, tint), equations
   to LaTeX and tables to CSV from an area box, and reading a cited paper
@@ -1585,11 +1622,11 @@ many cite them and added by identifier in one click).
   and remote endpoints are disclosed before anything is sent.
 
 **Then — research intelligence**
-More discovery sources (Crossref).
+More discovery sources (Crossref); EPUB books in the text view; an
+email-in address for forwarding PDFs and alerts into a library.
 
 **Later — collaboration**
-Reading groups with shared annotation threads; SAML for institutions
-without OpenID Connect.
+SAML for institutions without OpenID Connect.
 
 ## Stack
 
