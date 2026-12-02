@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from .. import synthesis, teamwork
+from .. import career, synthesis, teamwork
 from ..deps import get_current_user, get_db, get_project_with_role, project_role
 from ..models import (
     Project,
@@ -66,7 +66,8 @@ def team_overview(project_id: int, db: Session = Depends(get_db),
         {"id": u.id, "name": u.name}
         for u in (db.get(User, uid) for uid in project_member_ids(db, project)) if u
     ]
-    counts = {**teamwork.counts(db, project.id), **synthesis.counts(db, project.id)}
+    counts = {**teamwork.counts(db, project.id), **synthesis.counts(db, project.id),
+              **career.counts(db, project.id)}
     return {"counts": counts, "members": members}
 
 

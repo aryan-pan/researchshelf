@@ -140,3 +140,20 @@ For a systematic review, two more tools sit behind the **＋**:
   after making your own. Where you differ, **Reconcile** records the
   agreed judgment. The agreed overall judgment also appears beside each
   study in the forest plot.
+
+## Grants
+
+**💰 Grants** (behind the **＋**) keeps a project's funding applications in
+one place: the funder and call, the amount, the deadline, who leads it
+and where it stands. Move an application along with one click (start
+drafting, mark submitted, awarded or declined); totals at the top show
+what is under review and what has been won.
+
+Fold open **Who funds work like this?** to search funded awards in NIH
+RePORTER and the NSF award database — the programmes, amounts and
+investigators behind work like yours — and start tracking an application
+to the same funder from any result.
+
+Deadlines, milestones, reading-group sessions and your own tasks can
+follow you into Google Calendar, Outlook or Apple Calendar: in Settings ›
+Notifications choose **Get a calendar address** and subscribe to it.
