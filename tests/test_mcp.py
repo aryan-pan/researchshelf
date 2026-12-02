@@ -223,6 +223,15 @@ async def test_research_tools(mcp_setup, monkeypatch):
     }))
     [task] = unwrap(await mcp.call_tool("list_project_tasks", {"project_id": project["id"]}))
     assert task["title"] == "Benchmark LSH" and task["paper"]["id"] == pid
+    analysis = server.post(f"/api/projects/{project['id']}/meta-analyses",
+                           json={"name": "Speed", "measure": "md"}, headers=headers).json()
+    unwrap(await mcp.call_tool("set_meta_study", {
+        "analysis_id": analysis["id"], "paper_id": pid,
+        "inputs": {"mean1": 2, "sd1": 1, "n1": 20, "mean2": 1, "sd2": 1, "n2": 20},
+    }))
+    [meta] = unwrap(await mcp.call_tool("list_meta_analyses",
+                                        {"project_id": project["id"]}))["analyses"]
+    assert meta["studies"][0]["estimate"] == 1 and meta["pooled"]["k"] == 1
     assert ledger["text"] == "LSH attention is sub-quadratic." and len(ledger["evidence"]) == 1
 
     column = server.post(f"/api/projects/{project['id']}/matrix/columns",

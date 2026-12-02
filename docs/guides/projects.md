@@ -121,3 +121,22 @@ something in it.
 - **Wiki** — pages for newcomers and conventions, with links to papers
   (`/papers/123`). Pin the page to start from; earlier versions can be
   restored.
+
+## Meta-analysis and risk of bias
+
+For a systematic review, two more tools sit behind the **＋**:
+
+- **∑ Meta-analysis** — create an analysis for one outcome, choose the
+  effect measure (mean difference, standardised mean difference, odds or
+  risk ratio) and the model (random effects by default), then add the
+  included studies and type in each group's numbers. If a paper reports
+  only an effect with its confidence interval, tick **reported estimate**
+  and enter that instead. The forest plot, pooled effect and
+  heterogeneity (I², τ²) update as you type; download the plot as SVG or
+  the data as CSV. Agents connected over MCP can fill in study data too.
+- **⚖ Risk of bias** — pick RoB 2 (randomised trials) or ROBINS-I
+  (non-randomised studies) and **Assess** each study domain by domain.
+  Two reviewers judge independently: you see a colleague's judgments only
+  after making your own. Where you differ, **Reconcile** records the
+  agreed judgment. The agreed overall judgment also appears beside each
+  study in the forest plot.

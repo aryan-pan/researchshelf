@@ -88,6 +88,8 @@ Prefer containers or a checkout? See [Install](#install).
   or as a digest.
 - **Systematic reviews**: protocol, blind two-reviewer screening, a PRISMA
   diagram and a literature matrix.
+- **Evidence synthesis**: meta-analyses with forest plots, and
+  dual-reviewer risk of bias (RoB 2, ROBINS-I).
 - **A research notebook** and a claim ledger that link back to the papers
   and highlights behind them.
 - **Run the lab in a project**: a task board, thesis milestones with
