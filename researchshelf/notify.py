@@ -19,6 +19,7 @@ import httpx
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
+from . import webpush
 from .models import (
     LibraryMember,
     Notification,
@@ -140,6 +141,28 @@ def push_allowed(db: Session, user: User) -> bool:
     return user.is_admin or get_bool(db, "notify_push_members")
 
 
+def browser_allowed(db: Session) -> bool:
+    return get_bool(db, "notify_browser_enabled")
+
+
+def push_subject(db: Session) -> str:
+    contact = get_str(db, "push_contact").strip()
+    if contact.startswith(("mailto:", "https://")):
+        return contact
+    base = get_str(db, "public_url").strip().rstrip("/")
+    if base.startswith("https://"):
+        return base
+    return "mailto:researchshelf@example.invalid"
+
+
+def browser_keys(channel: NotificationChannel) -> dict:
+    try:
+        keys = json.loads(channel.secret or "{}")
+    except ValueError:
+        return {}
+    return keys if isinstance(keys, dict) else {}
+
+
 def _absolute(db: Session, link: str) -> str:
     base = get_str(db, "public_url").strip().rstrip("/")
     if not base or not link:
@@ -247,6 +270,23 @@ def send_to_channel(db: Session, channel: NotificationChannel, items: list[Notif
             ],
         }
         _post_webhook(channel.target, payload, timeout)
+    elif channel.kind == "browser":
+        if not browser_allowed(db):
+            raise RuntimeError("Browser notifications are turned off on this server")
+        keys = browser_keys(channel)
+        title = items[0].title if len(items) == 1 else subject
+        body = items[0].body if len(items) == 1 else "\n".join(f"• {n.title}" for n in items[:5])
+        link = items[0].link if len(items) == 1 else "/"
+        try:
+            webpush.send(
+                db, channel.target, keys.get("p256dh", ""), keys.get("auth", ""),
+                webpush.message(title, body, link), push_subject(db), timeout,
+            )
+        except webpush.SubscriptionGone:
+            channel.enabled = False
+            raise RuntimeError(
+                "This browser stopped accepting notifications; turn them on again there"
+            ) from None
     else:
         raise RuntimeError(f"Unknown channel kind {channel.kind}")
 

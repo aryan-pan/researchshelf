@@ -1203,10 +1203,13 @@ class NotificationsRead(BaseModel):
 
 
 class ChannelIn(BaseModel):
-    kind: Literal["email", "ntfy", "webhook"]
+    kind: Literal["email", "ntfy", "webhook", "browser"]
     target: str = Field(default="", max_length=500)
     secret: str = Field(default="", max_length=500)
     cadence: Literal["instant", "daily", "weekly"] = "instant"
+    # Browser channels: the PushSubscription's keys (base64url).
+    p256dh: str = Field(default="", max_length=200)
+    auth: str = Field(default="", max_length=100)
 
 
 class ChannelPatch(BaseModel):
@@ -1226,6 +1229,7 @@ class ChannelOut(BaseModel):
     created_at: datetime
     last_sent_at: datetime | None
     last_error: str
+    label: str = ""
 
 
 class NotificationKind(BaseModel):
@@ -1242,6 +1246,8 @@ class ChannelsOverview(BaseModel):
     email_address: str
     push_allowed: bool
     links_included: bool
+    browser_allowed: bool = False
+    browser_key: str = ""
 
 
 class ZoteroUploadOut(BaseModel):

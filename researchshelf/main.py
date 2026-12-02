@@ -138,8 +138,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 raise HTTPException(status.HTTP_404_NOT_FOUND, "No such endpoint")
             file = STATIC_DIR / path
             if path and file.is_file() and file.resolve().is_relative_to(STATIC_DIR):
+                if path == "sw.js":
+                    # Browsers must see a new service worker on the next visit.
+                    return FileResponse(file, headers={"Cache-Control": "no-cache"})
+                if path.endswith(".webmanifest"):
+                    return FileResponse(file, media_type="application/manifest+json")
                 return FileResponse(file)
-            return FileResponse(STATIC_DIR / "index.html")
+            return FileResponse(STATIC_DIR / "index.html", headers={"Cache-Control": "no-cache"})
 
     else:
 
