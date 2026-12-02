@@ -5,6 +5,7 @@ import { formatSize } from '../format.js'
 import { prefs } from '../prefs.js'
 import ItemFields from '../components/ItemFields.vue'
 import NotebookCards from '../components/NotebookCards.vue'
+import AskPanel from '../components/AskPanel.vue'
 import { loadItemTypes, typeInfo, typeLabel } from '../itemTypes.js'
 
 const props = defineProps({ id: String })
@@ -418,8 +419,12 @@ const detailRows = computed(() => {
 onMounted(loadItemTypes)
 
 const backlinks = ref([])
+const similar = ref([])
 onMounted(async () => {
   backlinks.value = await api(`/api/papers/${props.id}/notebook`).catch(() => [])
+})
+onMounted(async () => {
+  similar.value = await api(`/api/papers/${props.id}/similar`).catch(() => [])
 })
 
 function startEdit() {
@@ -735,6 +740,32 @@ async function saveEdit() {
 
     <section class="card block">
       <div class="block-head">
+        <h2 class="block-title">Ask this paper</h2>
+      </div>
+      <AskPanel
+        :url="`/api/papers/${paper.id}/ask`" scope-label="this paper"
+        placeholder="What sample size did they use? What are the limitations?"
+      />
+    </section>
+
+    <section v-if="similar.length" class="card block">
+      <div class="block-head">
+        <h2 class="block-title">Similar papers</h2>
+        <span class="muted small">by meaning, across your shelves</span>
+      </div>
+      <ul class="similar-list">
+        <li v-for="s in similar" :key="s.paper_id">
+          <router-link :to="`/papers/${s.paper_id}`">{{ s.title }}</router-link>
+          <span class="muted small">
+            {{ s.authors.slice(0, 2).join(', ') }}<template v-if="s.authors.length > 2"> et al.</template>
+            <template v-if="s.year"> · {{ s.year }}</template>
+          </span>
+        </li>
+      </ul>
+    </section>
+
+    <section class="card block">
+      <div class="block-head">
         <h2 class="block-title">In the notebook</h2>
         <router-link class="btn small-btn" :to="`/notebook?new=1&paper=${paper.id}`">+ Write about this</router-link>
       </div>
@@ -939,4 +970,6 @@ async function saveEdit() {
 }
 .details dd { margin: 0; overflow-wrap: anywhere; }
 .year-input { max-width: 8rem; }
+.similar-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.similar-list li { display: flex; flex-direction: column; }
 </style>

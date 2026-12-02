@@ -7,6 +7,7 @@ import CitationGaps from '../components/CitationGaps.vue'
 import CitationGraph from '../components/CitationGraph.vue'
 import NotebookCards from '../components/NotebookCards.vue'
 import ReviewPanel from '../components/ReviewPanel.vue'
+import AskPanel from '../components/AskPanel.vue'
 import LiteratureMatrix from '../components/LiteratureMatrix.vue'
 import ClaimLedger from '../components/ClaimLedger.vue'
 import Modal from '../components/Modal.vue'
@@ -28,6 +29,7 @@ const initialTab = route.query.tab
 const tab = ref(['inbox', 'graph', 'write'].includes(initialTab) ? initialTab : 'papers')
 if (['claims', 'notebook', 'review', 'matrix'].includes(initialTab)) tab.value = initialTab
 const domainInfo = ref(null)
+const showAsk = ref(false)
 const domainChoices = ref([])
 const reviewKey = ref(0)
 const notebookEntries = ref(null)
@@ -425,6 +427,8 @@ async function removeMember(member) {
         <button v-if="canEdit" class="btn" @click="openSettings">Brief & keywords</button>
         <button v-if="canOwn" class="btn" @click="openCollaborators">👥 Collaborators</button>
         <button v-if="canOwn" class="btn" @click="showShare = true">🔗 Share</button>
+        <button class="btn" title="Ask a question answered from this project's papers"
+          @click="showAsk = true">✦ Ask</button>
         <button class="btn" title="What an LLM agent sees when it works this project"
           @click="openBrief">Agent brief</button>
       </div>
@@ -667,6 +671,14 @@ async function removeMember(member) {
         <button class="btn" @click="copyBrief">{{ briefCopied ? 'Copied ✓' : 'Copy Markdown' }}</button>
       </div>
       <pre class="brief-preview mono">{{ briefText || 'Loading…' }}</pre>
+    </Modal>
+
+    <Modal v-if="showAsk" title="Ask this project" @close="showAsk = false">
+      <p class="muted small">Answered from the passages of this project's papers most relevant to your question, with citations.</p>
+      <AskPanel
+        :url="`/api/projects/${id}/ask`" scope-label="this project's papers"
+        placeholder="Which studies report effects in older adults?"
+      />
     </Modal>
 
     <Modal v-if="showSettings" title="Brief & keywords" @close="showSettings = false">

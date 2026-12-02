@@ -4,6 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { api, apiForm, currentUser, downloadText, pollJob, reportError } from '../api.js'
 import { prefs } from '../prefs.js'
 import { itemTypes, loadItemTypes, typeInfo } from '../itemTypes.js'
+import { loadSemanticStatus, semanticStatus } from '../semantic.js'
 import ItemFields from '../components/ItemFields.vue'
 import CitationGraph from '../components/CitationGraph.vue'
 import LibraryInsights from '../components/LibraryInsights.vue'
@@ -142,6 +143,7 @@ const filters = [
 
 onMounted(load)
 onMounted(loadItemTypes)
+onMounted(() => loadSemanticStatus())
 watch([query, statusFilter, collectionFilter, tagFilter, typeFilter], () =>
   loadPapers().catch((e) => reportError(e, "Couldn't load papers"))
 )
@@ -226,18 +228,20 @@ const JOB_LABELS = {
   'zotero-import': 'Zotero import',
   'reference-import': 'Reference import',
   'ocr-library': 'OCR',
+  'semantic-index': 'Semantic index',
 }
 
 function applyJobState(job) {
   const label = JOB_LABELS[job.kind] || 'Zotero import'
   if (job.kind === 'scan' || job.kind === 'watch-scan') scanning.value = job.status === 'running'
   else if (job.kind === 'ocr-library') ocrBusy.value = job.status === 'running'
+  else if (job.kind === 'semantic-index') indexBusy.value = job.status === 'running'
   else importBusy.value = job.status === 'running'
   if (job.status === 'running') {
     jobBanner.value = `${label} running — you can leave this page, it continues in the background.`
   } else if (job.status === 'failed') {
     jobBanner.value = `${label} failed: ${job.error}`
-    if (job.kind !== 'scan' && job.kind !== 'watch-scan' && job.kind !== 'ocr-library') {
+    if (!['scan', 'watch-scan', 'ocr-library', 'semantic-index'].includes(job.kind)) {
       importError.value = job.error
     }
   } else if (job.kind === 'scan' || job.kind === 'watch-scan') {
@@ -249,6 +253,13 @@ function applyJobState(job) {
     const r = job.report
     jobBanner.value = `OCR complete — ${r.processed} recognized, ${r.skipped} already had text` +
       (r.errors?.length ? `, ${r.errors.length} failed.` : '.')
+  } else if (job.kind === 'semantic-index') {
+    const r = job.report
+    jobBanner.value = r.total === 0
+      ? 'Semantic index is up to date.'
+      : `Semantic index — ${r.indexed} of ${r.total} papers indexed` +
+        (r.error ? `. Stopped: ${r.error}` : '.')
+    loadSemanticStatus(true)
   } else if (job.report?.error) {
     jobBanner.value = `${label} failed: ${job.report.error}`
     importError.value = job.report.error
@@ -623,6 +634,18 @@ async function disableWatch() {
   }
 }
 
+const indexBusy = ref(false)
+
+async function indexLibrary() {
+  indexBusy.value = true
+  try {
+    trackJob(await api(`/api/libraries/${props.id}/semantic-index`, { method: 'POST' }))
+  } catch (e) {
+    jobBanner.value = `Semantic index failed: ${e.message}`
+    indexBusy.value = false
+  }
+}
+
 async function ocrLibrary() {
   ocrBusy.value = true
   ocrNote.value = ''
@@ -953,6 +976,11 @@ function timeAgo(iso) {
         <button v-if="canEdit" class="btn" :disabled="ocrBusy" @click="ocrLibrary">
           {{ ocrBusy ? 'Running OCR…' : '🔎 OCR scanned PDFs' }}
         </button>
+        <button
+          v-if="canEdit && semanticStatus?.search_ready" class="btn" :disabled="indexBusy"
+          title="Embed this library's papers for semantic search and similar papers"
+          @click="indexLibrary"
+        >{{ indexBusy ? 'Indexing…' : '✦ Semantic index' }}</button>
         <button v-if="canEdit" class="btn" @click="showIntegrity = true">⚑ Integrity</button>
         <button v-if="canOwn" class="btn" @click="showShare = true">🔗 Share</button>
         <button v-if="canOwn" class="btn" @click="showMembers = true">Members</button>
