@@ -167,7 +167,7 @@ async function add(r) {
           <button class="mine-row" @click="open(hit)">
             <span class="mine-glyph" aria-hidden="true">{{ KIND_GLYPH[hit.kind] || '•' }}</span>
             <span class="mine-body">
-              <span class="mine-title">{{ hit.title }}</span>
+              <span class="mine-title">{{ hit.title }} <span v-if="hit.retracted" class="badge retracted" title="Marked as retracted: verify before citing">Retracted</span></span>
               <span v-if="hit.subtitle" class="muted small">{{ hit.subtitle }}</span>
               <span v-if="hit.snippet" class="muted small mine-snippet">{{ hit.snippet }}</span>
             </span>
@@ -198,7 +198,7 @@ async function add(r) {
       <ul class="find-list">
         <li v-for="r in results" :key="keyOf(r)" class="find-item">
           <div class="find-body">
-            <span class="find-title">{{ r.title }}</span>
+            <span class="find-title">{{ r.title }} <span v-if="r.retracted" class="badge retracted" title="Marked as retracted: verify before citing">Retracted</span></span>
             <span class="muted small">
               {{ r.authors.slice(0, 4).join(', ') }}<template v-if="r.authors.length > 4"> et al.</template>
               <template v-if="r.venue"> · {{ r.venue }}</template>

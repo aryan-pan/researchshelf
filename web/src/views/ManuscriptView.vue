@@ -349,6 +349,7 @@ function openCite() {
 }
 
 async function insertCite(paper) {
+  if (paper.retracted && !window.confirm(`“${paper.title}” is marked as retracted. Cite it anyway?`)) return
   let key = citekeys.value[paper.id]
   if (!key) {
     // Papers added since the editor opened have no key in the cached map yet.
@@ -710,7 +711,7 @@ async function rename() {
       <ul class="cite-list">
         <li v-for="p in citeResults" :key="p.id">
           <button class="cite-row" @click="insertCite(p)">
-            <span class="cite-title">{{ p.title }}</span>
+            <span class="cite-title">{{ p.title }} <span v-if="p.retracted" class="badge retracted" title="Marked as retracted: verify before citing">Retracted</span></span>
             <span class="muted small">{{ p.authors.slice(0, 2).join(', ') }}
               <template v-if="p.year"> · {{ p.year }}</template>
               · <span class="mono">{{ citekeys[p.id] }}</span></span>

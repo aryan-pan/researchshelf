@@ -651,7 +651,7 @@ async function removeMember(member) {
       <ul v-if="visibleSuggestions.length" class="suggestion-list">
         <li v-for="s in visibleSuggestions" :key="s.id" class="card suggestion">
           <div class="suggestion-body">
-            <span class="display suggestion-title">{{ s.title }}</span>
+            <span class="display suggestion-title">{{ s.title }} <span v-if="s.retracted" class="badge retracted" title="Marked as retracted: verify before citing">Retracted</span></span>
             <span class="muted small">
               {{ s.authors.slice(0, 4).join(', ') }}<template v-if="s.authors.length > 4"> et al.</template>
               <template v-if="s.venue"> · {{ s.venue }}</template>

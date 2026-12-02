@@ -13,6 +13,7 @@ from . import (
     fts,
     inbox,
     notify,
+    retractionwatch,
     semantic,
     server_settings,
     sync,
@@ -45,6 +46,7 @@ from .routers import alerts as alerts_router
 from .routers import career as career_router
 from .routers import manuscript_history as manuscript_history_router
 from .routers import reader as reader_router
+from .routers import scholarly as scholarly_router
 from .routers import semantic as semantic_router
 from .routers import sso as sso_router
 from .routers import study as study_router
@@ -85,6 +87,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app = FastAPI(title="ResearchShelf", version=__version__)
     app.state.settings = settings
     app.state.sessionmaker = sessionmaker(bind=engine, expire_on_commit=False)
+    server_settings.bind(app.state.sessionmaker)
     app.state.jobs = JobManager(
         app.state.sessionmaker,
         history_size=server_settings.reader(app.state.sessionmaker, "job_history_size"),
@@ -96,6 +99,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     backup.start_scheduler(app.state.sessionmaker, settings.data_dir)
     semantic.start_scheduler(app.state.sessionmaker, settings.data_dir)
     alerts.start_scheduler(app.state.sessionmaker)
+    retractionwatch.start_scheduler(app.state.sessionmaker, settings.data_dir)
 
     app.include_router(auth.router)
     app.include_router(libraries.router)
@@ -131,6 +135,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(reader_router.router)
     app.include_router(synthesis_router.router)
     app.include_router(career_router.router)
+    app.include_router(scholarly_router.router)
     app.include_router(sso_router.router)
 
     @app.get("/api/health", tags=["meta"])

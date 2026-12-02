@@ -240,6 +240,30 @@ SETTINGS: tuple[Setting, ...] = (
         placeholder="librarian@your-lab.edu", external=True,
     ),
     Setting(
+        "openalex_api_key", "secret", "", "privacy", "OpenAlex API key",
+        "OpenAlex needs a free key for regular use and meters calls per key: a key "
+        "gets $1 of usage a day, without one only a tenth of that. Discovery, Find "
+        "papers, alerts, cited-by counts and paper metrics all use it. Sent to "
+        "api.openalex.org with every OpenAlex call.",
+        external=True, link="https://help.openalex.org/api-reference/authentication",
+        link_text="Get a free key",
+    ),
+    Setting(
+        "openalex_daily_budget_cents", "int", "100", "privacy", "OpenAlex daily budget",
+        "The most this server spends on OpenAlex each day (UTC). Searches cost a "
+        "tenth of a cent and list calls a hundredth; looking up one paper is free. "
+        "Once it's spent, paid calls wait for midnight UTC.",
+        min=1, max=100000, unit="cents", advanced=True,
+    ),
+    Setting(
+        "semantic_scholar_api_key", "secret", "", "privacy", "Semantic Scholar API key",
+        "Optional. Without a key, calls share Semantic Scholar's public pool, which "
+        "is throttled when busy; a key gives this server its own allowance of one "
+        "call a second. Sent to api.semanticscholar.org.",
+        external=True, link="https://www.semanticscholar.org/product/api",
+        link_text="Request a key",
+    ),
+    Setting(
         "discovery_enabled", "bool", "1", "privacy", "Project inbox discovery",
         "Projects look for new papers matching their keywords and subscribed "
         "feeds. Sends project keywords to the sources switched on below and "
@@ -364,9 +388,35 @@ SETTINGS: tuple[Setting, ...] = (
     ),
     Setting(
         "integrity_cited_by_enabled", "bool", "1", "privacy", "Cited-by counts",
-        "Reads how often each paper is cited from OpenAlex. Sends DOIs or arXiv "
-        "ids and the contact email to api.openalex.org.",
+        "Reads how often each paper is cited from OpenAlex, with its "
+        "field-weighted citation impact (citations relative to similar papers of "
+        "the same field, type and year). Sends DOIs or arXiv ids and the contact "
+        "email to api.openalex.org.",
         external=True, depends_on="research_integrity_enabled",
+    ),
+    Setting(
+        "retraction_mirror_enabled", "bool", "0", "privacy", "Retraction Watch copy",
+        "Keeps a local copy of the Retraction Watch database (about 70 MB, updated "
+        "every working day by Crossref) and checks every paper against it on the "
+        "server. Catches corrections and expressions of concern as well as "
+        "retractions, shows the reasons, and sends no DOIs anywhere: the download "
+        "is the only request, to gitlab.com.",
+        external=True, depends_on="research_integrity_enabled",
+    ),
+    Setting(
+        "retraction_mirror_hours", "int", "24", "privacy", "Refresh the copy every",
+        "How often to check for a newer Retraction Watch file. Unchanged files are "
+        "not downloaded again.",
+        min=6, max=720, unit="hours", depends_on="retraction_mirror_enabled",
+        advanced=True,
+    ),
+    Setting(
+        "semantic_scholar_summaries_enabled", "bool", "1", "privacy",
+        "One-line summaries",
+        "Shows Semantic Scholar's one-sentence summary (TL;DR) and influential-"
+        "citation count on paper pages and citation popovers. Sends the paper's "
+        "DOI or arXiv id to api.semanticscholar.org when a page is opened.",
+        external=True, depends_on="semantic_scholar_enabled",
     ),
     Setting(
         "alerts_enabled", "bool", "1", "privacy", "Author and citation alerts",
@@ -1115,7 +1165,8 @@ SERVICES: tuple[ExternalService, ...] = (
         "Filling project inboxes with new papers matching their keywords.",
         "Project keywords and the contact email.",
         ("discovery_enabled", "discovery_openalex_enabled", "discovery_scheduled",
-         "contact_email"),
+         "contact_email",
+         "openalex_api_key", "openalex_daily_budget_cents"),
         switches=("discovery_enabled", "discovery_openalex_enabled"),
     ),
     ExternalService(
@@ -1155,7 +1206,8 @@ SERVICES: tuple[ExternalService, ...] = (
     ExternalService(
         "search_openalex", "OpenAlex (Find papers)", ("api.openalex.org",),
         "The Find papers search box.", "What members type into it, and the contact email.",
-        ("external_search_enabled", "discovery_openalex_enabled", "contact_email"),
+        ("external_search_enabled", "discovery_openalex_enabled", "contact_email",
+         "openalex_api_key", "openalex_daily_budget_cents"),
         switches=("external_search_enabled", "discovery_openalex_enabled"),
     ),
     ExternalService(
@@ -1175,7 +1227,8 @@ SERVICES: tuple[ExternalService, ...] = (
     ExternalService(
         "semantic_scholar", "Semantic Scholar", ("api.semanticscholar.org",),
         "Reading papers' reference lists for the citation graph and gaps.",
-        "DOIs and arXiv ids.", ("semantic_scholar_enabled",),
+        "DOIs and arXiv ids.", ("semantic_scholar_enabled", "semantic_scholar_api_key",
+                                "semantic_scholar_pause"),
         switches=("semantic_scholar_enabled",),
     ),
     ExternalService(
@@ -1206,6 +1259,23 @@ SERVICES: tuple[ExternalService, ...] = (
         switches=("research_integrity_enabled", "integrity_retractions_enabled"),
     ),
     ExternalService(
+        "retraction_mirror", "Retraction Watch database copy", ("gitlab.com",),
+        "A local copy of the Retraction Watch data, checked against every paper on "
+        "the server.",
+        "Nothing: a plain download of the public file.",
+        ("research_integrity_enabled", "retraction_mirror_enabled", "retraction_mirror_hours"),
+        switches=("research_integrity_enabled", "retraction_mirror_enabled"),
+    ),
+    ExternalService(
+        "semantic_scholar_summaries", "Semantic Scholar summaries",
+        ("api.semanticscholar.org",),
+        "One-sentence summaries and influential-citation counts on paper pages.",
+        "DOIs and arXiv ids of papers opened.",
+        ("semantic_scholar_enabled", "semantic_scholar_summaries_enabled",
+         "semantic_scholar_api_key"),
+        switches=("semantic_scholar_enabled", "semantic_scholar_summaries_enabled"),
+    ),
+    ExternalService(
         "preprint_detection", "Crossref title search", ("api.crossref.org",),
         "Finding the peer-reviewed version of an arXiv preprint.", "Paper titles.",
         ("research_integrity_enabled", "integrity_preprints_enabled"),
@@ -1217,13 +1287,15 @@ SERVICES: tuple[ExternalService, ...] = (
         "Followed author ids, DOIs or arXiv ids of watched and recently read papers, "
         "author names searched for, and the contact email.",
         ("alerts_enabled", "alerts_recommendations_enabled", "alerts_interval_hours",
-         "contact_email"),
+         "contact_email",
+         "openalex_api_key", "openalex_daily_budget_cents"),
         switches=("alerts_enabled",),
     ),
     ExternalService(
         "cited_by", "OpenAlex cited-by counts", ("api.openalex.org",),
         "How often each paper is cited.", "DOIs, arXiv ids and the contact email.",
-        ("research_integrity_enabled", "integrity_cited_by_enabled", "contact_email"),
+        ("research_integrity_enabled", "integrity_cited_by_enabled", "contact_email",
+         "openalex_api_key", "openalex_daily_budget_cents"),
         switches=("research_integrity_enabled", "integrity_cited_by_enabled"),
     ),
     ExternalService(

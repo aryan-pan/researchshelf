@@ -8,10 +8,11 @@ import xml.etree.ElementTree as ET
 
 import httpx
 
+from . import openalex
+
 logger = logging.getLogger(__name__)
 
 ARXIV_API = "https://export.arxiv.org/api/query"
-OPENALEX_API = "https://api.openalex.org/works"
 PUBMED_SEARCH = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi"
 PUBMED_SUMMARY = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esummary.fcgi"
 ATOM = "{http://www.w3.org/2005/Atom}"
@@ -109,15 +110,8 @@ def fetch_openalex(
         "sort": "publication_date:desc",
         "per-page": max_results,
     }
-    if email:
-        params["mailto"] = email
-    try:
-        resp = httpx.get(OPENALEX_API, params=params, timeout=timeout)
-        resp.raise_for_status()
-        return parse_openalex(resp.json())
-    except Exception as exc:
-        logger.warning("openalex search failed: %s", exc)
-        return []
+    payload = openalex.get("/works", params, timeout)
+    return parse_openalex(payload) if payload else []
 
 
 def parse_openalex(payload: dict) -> list[dict]:

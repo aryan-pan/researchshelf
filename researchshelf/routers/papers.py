@@ -5,7 +5,7 @@ from fastapi.responses import FileResponse, PlainTextResponse
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
-from .. import fts, integrity, itemtypes, ocr, tts
+from .. import fts, integrity, itemtypes, ocr, retractionwatch, tts
 from ..annotated_pdf import annotated_pdf
 from ..bibtex import paper_to_bibtex
 from ..citations import replace_references
@@ -46,6 +46,7 @@ from ..schemas import (
     JobOut,
     NoteIn,
     NoteOut,
+    NoticeOut,
     OcrStatusOut,
     PaperAudioOut,
     PaperFileOut,
@@ -82,6 +83,10 @@ def _paper_out(db: Session, paper: Paper) -> PaperOut:
         out.retracted = retraction.status == RetractionStatus.retracted
         out.retraction_source_url = retraction.source_url
         out.retraction_checked_at = retraction.checked_at
+        out.retraction_source = retraction.source
+    if paper.doi:
+        out.notices = [NoticeOut(**n) for n in retractionwatch.notices_for(
+            db, [paper.doi]).get(paper.doi.lower(), [])]
     metric = integrity.citation_metrics_for(db, [paper.id]).get(paper.id)
     if metric is not None:
         out.cited_by_count = metric.cited_by_count
