@@ -5,6 +5,7 @@ from sqlalchemy.orm import Session, selectinload
 from ..claims import delete_annotation_evidence
 from ..deps import get_current_user, get_db, get_paper_with_role
 from ..models import Annotation, AnnotationComment, Paper, Role, User
+from ..notify import library_member_ids, notify
 from ..schemas import (
     AnnotationCommentIn,
     AnnotationCommentOut,
@@ -138,13 +139,35 @@ def add_comment(
     user: User = Depends(get_current_user),
 ):
     annotation = _get_annotation(db, user, annotation_id)
-    db.add(
-        AnnotationComment(
-            annotation_id=annotation.id, user_id=user.id, content=req.content.strip()
-        )
-    )
+    content = req.content.strip()
+    db.add(AnnotationComment(annotation_id=annotation.id, user_id=user.id, content=content))
+    _announce_reply(db, user, annotation, content)
     db.commit()
     return _annotation_out(db, annotation)
+
+
+def _announce_reply(db: Session, user: User, annotation: Annotation, content: str) -> None:
+    """Tell the highlight's author and everyone already in the thread, as
+    long as they can still open the paper."""
+    paper = db.get(Paper, annotation.paper_id)
+    participants = {annotation.user_id} | set(
+        db.scalars(
+            select(AnnotationComment.user_id).where(
+                AnnotationComment.annotation_id == annotation.id
+            )
+        )
+    )
+    members = set(library_member_ids(db, paper.library_id))
+    admins = set(db.scalars(select(User.id).where(User.is_admin.is_(True))))
+    recipients = participants & (members | admins)
+    excerpt = content if len(content) <= 280 else content[:277] + "…"
+    notify(
+        db, recipients, "reply",
+        f"{user.name} commented on “{paper.title}”",
+        excerpt,
+        f"/papers/{paper.id}/read?page={annotation.page}&hl={annotation.id}",
+        actor_id=user.id,
+    )
 
 
 @router.delete("/{annotation_id}/comments/{comment_id}", status_code=204)

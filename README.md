@@ -61,6 +61,10 @@ primitive — not an add-on.
   and sized by in-library citations
 - Team activity feed: papers added, who started or finished what, and new
   highlights and comments
+- **Notifications** under a bell: new inbox papers, replies to your
+  highlights, being added to a library or project, retractions — delivered
+  also to email, an [ntfy](https://ntfy.sh) topic, or a Slack/Discord/Matrix
+  webhook, instantly or as a daily or weekly digest
 
 ![Library with insights, tags, and full-text search](https://raw.githubusercontent.com/aryan-pan/researchshelf/main/docs/screenshots/library-insights.png)
 

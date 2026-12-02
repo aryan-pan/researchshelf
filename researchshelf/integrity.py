@@ -27,6 +27,7 @@ from .models import (
     SuggestionStatus,
     utcnow,
 )
+from .notify import library_member_ids, notify
 from .settings_registry import default_value
 
 logger = logging.getLogger(__name__)
@@ -163,7 +164,9 @@ def fetch_cited_by_count(
     return count if isinstance(count, int) else None
 
 
-def sweep_retractions(db: Session, papers: list[Paper], timeout: float = 15) -> dict:
+def sweep_retractions(
+    db: Session, papers: list[Paper], timeout: float = 15, actor_id: int | None = None
+) -> dict:
     """Check every paper with a DOI against Crossref's retraction data.
     Individual lookup failures are counted, not fatal."""
     checked = retracted = failed = 0
@@ -181,10 +184,19 @@ def sweep_retractions(db: Session, papers: list[Paper], timeout: float = 15) -> 
             row = PaperRetraction(paper_id=paper.id)
             db.add(row)
             existing[paper.id] = row
+        newly_retracted = result["retracted"] and row.status != RetractionStatus.retracted
         row.status = RetractionStatus.retracted if result["retracted"] else RetractionStatus.clear
         row.source = "crossref"
         row.source_url = result["source_url"]
         row.checked_at = utcnow()
+        if newly_retracted:
+            notify(
+                db, library_member_ids(db, paper.library_id), "integrity",
+                f"Marked as retracted: {paper.title}",
+                "Crossref lists a retraction notice. Verify before citing it.",
+                f"/papers/{paper.id}",
+                key=f"retraction:{paper.id}", actor_id=actor_id,
+            )
         if result["retracted"]:
             retracted += 1
     db.commit()
@@ -196,6 +208,7 @@ def sweep_published_updates(
     papers: list[Paper],
     timeout: float = 15,
     threshold: float = TITLE_MATCH_THRESHOLD,
+    actor_id: int | None = None,
 ) -> dict:
     """Look for a peer-reviewed version of every DOI-less arXiv paper.
     Papers whose suggestion was already accepted or dismissed are left
@@ -221,6 +234,7 @@ def sweep_published_updates(
             no_match += 1
             continue
         found += 1
+        is_new = prior is None or prior.doi != match["doi"]
         row = prior or PaperPublishedUpdate(paper_id=paper.id)
         row.doi = match["doi"]
         row.venue = match["venue"]
@@ -230,6 +244,15 @@ def sweep_published_updates(
         row.checked_at = utcnow()
         db.add(row)
         existing[paper.id] = row
+        if is_new:
+            venue = f" in {match['venue']}" if match.get("venue") else ""
+            notify(
+                db, library_member_ids(db, paper.library_id), "integrity",
+                f"Published version found: {paper.title}",
+                f"A peer-reviewed version appeared{venue}. Review it on the paper page.",
+                f"/papers/{paper.id}",
+                key=f"published:{paper.id}", actor_id=actor_id,
+            )
     db.commit()
     return {"checked": checked, "found": found, "no_match": no_match}
 

@@ -14,6 +14,7 @@ from researchshelf import (
     integrity,
     llm,
     metadata,
+    notify,
     publishers,
     resolver,
     tts,
@@ -61,6 +62,9 @@ NETWORK_ENTRY_POINTS = [
     (tts, "_openai_chunk", _blocked),
     (tts, "_elevenlabs_chunk", _blocked),
     (llm, "_post_json", _blocked),
+    (notify, "_send_email", _blocked),
+    (notify, "_post_ntfy", _blocked),
+    (notify, "_post_webhook", _blocked),
 ]
 _REAL = {(module, name): getattr(module, name) for module, name, _ in NETWORK_ENTRY_POINTS}
 

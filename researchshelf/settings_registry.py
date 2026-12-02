@@ -147,6 +147,12 @@ SECTIONS: tuple[Section, ...] = (
     Section("latex", "LaTeX", "How manuscripts compile to PDF on this server."),
     Section("sharing", "Sharing", "Public read-only links to libraries, collections and projects."),
     Section(
+        "delivery",
+        "Notification delivery",
+        "How members hear about new papers, replies and integrity findings outside "
+        "the app: email through your mail server, ntfy, or webhooks.",
+    ),
+    Section(
         "jobs",
         "Jobs & automation",
         "Background work: watched folders and Zotero sync run on their own on a timer.",
@@ -175,6 +181,13 @@ SETTINGS: tuple[Setting, ...] = (
         "environment variable (30 days if unset). API keys never expire.",
         min=0, max=3650, unit="days",
         env="RESEARCHSHELF_TOKEN_TTL_DAYS", env_attr="token_ttl_days",
+    ),
+    Setting(
+        "public_url", "url", "", "general", "Server address",
+        "The address members open ResearchShelf at, such as "
+        "https://shelf.your-lab.edu. Used for links inside notification emails "
+        "and pushes; empty sends them without links.",
+        placeholder="https://shelf.your-lab.edu",
     ),
     Setting(
         "upload_max_mb", "int", "0", "general", "Maximum upload size",
@@ -730,6 +743,75 @@ SETTINGS: tuple[Setting, ...] = (
         min=0, max=3650, unit="days", depends_on="shares_enabled",
     ),
     # ---------------- jobs ----------------
+    # ---------------- notifications ----------------
+    Setting(
+        "smtp_host", "string", "", "delivery", "Mail server",
+        "The SMTP server notification emails are sent through, such as "
+        "smtp.gmail.com or your institution's relay. Empty turns email off. "
+        "Emails go only to members' own account addresses and carry paper "
+        "titles, project names and comment text.",
+        placeholder="smtp.your-lab.edu", external=True, max_length=255,
+    ),
+    Setting(
+        "smtp_port", "int", "587", "delivery", "Mail server port",
+        "587 for STARTTLS, 465 for SSL, 25 for an unencrypted local relay.",
+        min=1, max=65535, depends_on="smtp_host",
+    ),
+    Setting(
+        "smtp_security", "enum", "starttls", "delivery", "Encryption",
+        "How the connection to the mail server is secured.",
+        choices=(
+            Choice("starttls", "STARTTLS"),
+            Choice("ssl", "SSL/TLS"),
+            Choice("none", "None (local relay only)"),
+        ),
+        depends_on="smtp_host",
+    ),
+    Setting(
+        "smtp_username", "string", "", "delivery", "Mail username",
+        "The account to sign in to the mail server with. Empty sends without "
+        "signing in (a local relay).",
+        depends_on="smtp_host", max_length=255,
+    ),
+    Setting(
+        "smtp_password", "secret", "", "delivery", "Mail password",
+        "The mail account's password. For Gmail, Fastmail or Outlook use an app "
+        "password, not your normal one.",
+        depends_on="smtp_host", external=True,
+    ),
+    Setting(
+        "smtp_from", "email", "", "delivery", "From address",
+        "The sender notification emails show. Empty uses the mail username.",
+        depends_on="smtp_host", placeholder="shelf@your-lab.edu",
+    ),
+    Setting(
+        "notify_push_enabled", "bool", "1", "delivery", "ntfy and webhook channels",
+        "Members can have notifications pushed to an ntfy topic or a webhook "
+        "(Slack, Discord, Matrix, Home Assistant…). Each channel sends paper "
+        "titles, project names and comment text to the URL its owner enters, "
+        "which may be any host, including ones on your local network. "
+        + _ON_OFF_HELP,
+        external=True,
+    ),
+    Setting(
+        "notify_push_members", "bool", "0", "delivery", "Everyone may add push channels",
+        "Off lets only admins add ntfy and webhook channels, so members cannot "
+        "make this server send requests to addresses of their choosing. Turn on "
+        "when you trust every member.",
+        depends_on="notify_push_enabled",
+    ),
+    Setting(
+        "notify_retention_days", "int", "90", "delivery", "Keep notifications for",
+        "Notifications older than this are deleted, read or not.",
+        min=7, max=3650, unit="days", advanced=True,
+    ),
+    Setting(
+        "notify_poll_seconds", "int", "60", "jobs", "Notification delivery check",
+        "How often the server looks for notifications to deliver to email, ntfy "
+        "and webhook channels. Digests still send at most once per period. "
+        "Takes effect after the current wait.",
+        min=15, max=3600, unit="seconds", advanced=True,
+    ),
     Setting(
         "watch_poll_seconds", "int", "60", "jobs", "Watched folders check",
         "How often the server looks for watched folders that are due a rescan. "
@@ -754,6 +836,22 @@ SETTINGS: tuple[Setting, ...] = (
 )
 
 SERVICES: tuple[ExternalService, ...] = (
+    ExternalService(
+        "notify_email", "Email (SMTP)", (),
+        "Delivering members' notification emails and digests.",
+        "Members' email addresses, paper titles, project names and comment text.",
+        ("smtp_host", "smtp_port", "smtp_security", "smtp_username", "smtp_password",
+         "smtp_from"),
+        requires=("smtp_host",),
+    ),
+    ExternalService(
+        "notify_push", "ntfy and webhooks", (),
+        "Pushing members' notifications to the ntfy topics and webhooks they add.",
+        "Paper titles, project names and comment text; hosts are whatever URLs "
+        "members enter.",
+        ("notify_push_enabled", "notify_push_members"),
+        switches=("notify_push_enabled",),
+    ),
     ExternalService(
         "crossref_metadata", "Crossref metadata", ("api.crossref.org",),
         "Completing metadata when papers are scanned, uploaded or added by DOI.",

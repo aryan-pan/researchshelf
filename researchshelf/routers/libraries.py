@@ -48,6 +48,7 @@ from ..models import (
     Tag,
     User,
 )
+from ..notify import notify
 from ..resolver import ResolveError, resolve_and_add
 from ..scanner import scan_library
 from ..schemas import (
@@ -299,6 +300,13 @@ def upsert_member(
         membership.role = req.role
     else:
         db.add(LibraryMember(library_id=library.id, user_id=member_user.id, role=req.role))
+        notify(
+            db, [member_user.id], "membership",
+            f"{user.name} added you to the library {library.name}",
+            f"Your role: {req.role.value}.",
+            f"/libraries/{library.id}",
+            actor_id=user.id,
+        )
     db.commit()
 
 
@@ -919,12 +927,12 @@ def check_retractions(
     have been retracted. Background job; poll GET /api/jobs/{id}."""
     library = get_library_with_role(db, user, library_id, Role.editor)
     _require_integrity_enabled(db, "integrity_retractions_enabled")
-    library_id = library.id
+    library_id, user_id = library.id, user.id
 
     def work(job_db: Session) -> dict:
         papers = job_db.scalars(select(Paper).where(Paper.library_id == library_id)).all()
         return integrity.sweep_retractions(
-            job_db, papers, timeout=get_float(job_db, "external_timeout")
+            job_db, papers, timeout=get_float(job_db, "external_timeout"), actor_id=user_id
         )
 
     return request.app.state.jobs.start("retraction-check", library_id, work)
@@ -944,7 +952,7 @@ def check_preprints(
     job; poll GET /api/jobs/{id}."""
     library = get_library_with_role(db, user, library_id, Role.editor)
     _require_integrity_enabled(db, "integrity_preprints_enabled")
-    library_id = library.id
+    library_id, user_id = library.id, user.id
 
     def work(job_db: Session) -> dict:
         papers = job_db.scalars(select(Paper).where(Paper.library_id == library_id)).all()
@@ -953,6 +961,7 @@ def check_preprints(
             papers,
             timeout=get_float(job_db, "external_timeout"),
             threshold=get_float(job_db, "integrity_title_threshold"),
+            actor_id=user_id,
         )
 
     return request.app.state.jobs.start("preprint-check", library_id, work)

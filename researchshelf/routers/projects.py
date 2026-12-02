@@ -35,6 +35,7 @@ from ..models import (
     SuggestionStatus,
     User,
 )
+from ..notify import notify
 from ..reading_order import reading_order
 from ..schemas import (
     CitationGapOut,
@@ -268,6 +269,13 @@ def upsert_member(
     if member is None:
         member = ProjectMember(project_id=project.id, user_id=target.id, role=req.role)
         db.add(member)
+        notify(
+            db, [target.id], "membership",
+            f"{user.name} added you to the project {project.name}",
+            f"You can {'edit' if req.role != Role.viewer else 'view'} its papers, inbox and drafts.",
+            f"/projects/{project.id}",
+            actor_id=user.id,
+        )
     else:
         member.role = req.role
     db.commit()
@@ -468,10 +476,10 @@ def refresh_project(
     SuggestionBatchResult. Adds nothing when the admin has disabled
     discovery."""
     project = _get_project(db, user, project_id, Role.editor)
-    project_id = project.id
+    project_id, user_id = project.id, user.id
 
     def work(job_db: Session) -> dict:
-        return refresh_project_inbox(job_db, project_id).model_dump()
+        return refresh_project_inbox(job_db, project_id, actor_id=user_id).model_dump()
 
     return request.app.state.jobs.start("discovery-refresh", 0, work, user_id=user.id)
 

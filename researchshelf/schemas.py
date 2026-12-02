@@ -415,6 +415,8 @@ class Prefs(BaseModel):
         "added_desc", "added_asc", "title", "author", "year_desc", "year_asc"
     ] = "added_desc"
     library_default_filter: Literal["all", "unread", "reading", "read"] = "all"
+    # Notifications: kinds this member never wants, in-app or delivered
+    muted_notifications: list[Literal["inbox", "reply", "membership", "integrity"]] = []
 
 
 # Generated from the settings registry, so the API can't drift from it:
@@ -1087,3 +1089,74 @@ class AutomationOut(BaseModel):
     sync_poll_seconds: int
     watches: list[AutomationRun]
     syncs: list[AutomationRun]
+
+
+class NotificationOut(BaseModel):
+    id: int
+    kind: str
+    title: str
+    body: str
+    link: str
+    count: int
+    created_at: datetime
+    read_at: datetime | None
+
+    model_config = {"from_attributes": True}
+
+
+class NotificationList(BaseModel):
+    unread: int
+    items: list[NotificationOut]
+
+
+class UnreadCount(BaseModel):
+    unread: int
+
+
+class NotificationsRead(BaseModel):
+    """Mark the given notifications read, or every one with ``all``."""
+
+    ids: list[int] = []
+    all: bool = False
+
+
+class ChannelIn(BaseModel):
+    kind: Literal["email", "ntfy", "webhook"]
+    target: str = Field(default="", max_length=500)
+    secret: str = Field(default="", max_length=500)
+    cadence: Literal["instant", "daily", "weekly"] = "instant"
+
+
+class ChannelPatch(BaseModel):
+    target: str | None = Field(default=None, max_length=500)
+    secret: str | None = Field(default=None, max_length=500)
+    cadence: Literal["instant", "daily", "weekly"] | None = None
+    enabled: bool | None = None
+
+
+class ChannelOut(BaseModel):
+    id: int
+    kind: str
+    target: str
+    has_secret: bool
+    cadence: str
+    enabled: bool
+    created_at: datetime
+    last_sent_at: datetime | None
+    last_error: str
+
+
+class NotificationKind(BaseModel):
+    id: str
+    label: str
+
+
+class ChannelsOverview(BaseModel):
+    """A member's channels and what this server lets them add."""
+
+    channels: list[ChannelOut]
+    kinds: list[NotificationKind]
+    email_available: bool
+    email_address: str
+    push_allowed: bool
+    links_included: bool
