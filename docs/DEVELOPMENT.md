@@ -53,6 +53,9 @@ HTTP clients of that same API and run on other machines.
 | `annotated_pdf.py` | Embeds shared highlights as standard PDF annotations (pypdf; top-left fractions → bottom-up points) |
 | `tts.py` | Narration: text cleanup, sentence chunking, providers (kokoro/openai/elevenlabs), transcript sidecar |
 | `latex.py` | Manuscript compile: engine detection (tectonic+bwrap/latexmk/pdflatex), generated `references.bib`, confined scratch-dir compile (TeX Live paranoid env, tectonic in a bwrap sandbox) |
+| `career.py` | Grants (serializer, totals, counts, project-delete hook), the member's calendar events and ICS rendering (escaping, line folding), the ORCID publication list (Markdown in a citation style, BibTeX) |
+| `funding.py` | Funded-award search: NIH RePORTER (`_post_nih`) and NSF Award Search (`_get_nsf`) — parsers and an interleaved, fail-soft search |
+| `orcid.py` | ORCID iD validation (checksum), public-record works → `RefEntry`s, person name; `_get_json` is the network call |
 | `templates.py` | Starter LaTeX documents (article, thesis, IEEE, ACM, Elsevier, REVTeX, AMS, Beamer, tikzposter), with availability by installed class |
 | `bundle.py` | Submission bundle: comment stripping, the flat file set (main.tex, bibliography, compiled `ms-{id}.bbl`, manuscript files), preflight warnings, zip |
 | `overlap.py` | Overlap check: manuscript prose → 8-word shingles compared with the FTS text of the caller's libraries (FTS5 phrase probes pick candidates) |
@@ -84,7 +87,7 @@ HTTP clients of that same API and run on other machines.
 | `connector.py` | Zotero browser-connector relay CLI (port 23119 protocol → REST API) |
 | `mcp_server.py` | MCP server CLI (FastMCP tools → REST API) |
 | `bibliography.py` | A paper's own reference section → cached entries (`PaperBibliography`, job-built, keyed to the PDF hash); in-text marker → entry mapping (numbered; unique surname+year); entry → work via `match_keys`, scoped to the caller's libraries |
-| `routers/` | `auth`, `libraries` (+`collections_router`), `papers` (+`attachments_router`), `annotations`, `projects`, `manuscripts`, `me`, `notifications`, `notebook`, `review` (domain, protocol, screening, PRISMA, matrix), `semantic` (search, similar, index, ask), `manuscript_history` (styles, versions, comments, submissions), `alerts` (feed, follows, citation watches), `study` (summaries, flashcards), `ai` (members' AI connections, explain), `team` (tasks, milestones, reading group, wiki), `reader` (text view, area transcription, citation contexts), `synthesis` (meta-analyses, risk of bias), `sso` (sign-on start, callback, exchange), `data` (exports, backups), `admin` |
+| `routers/` | `auth`, `libraries` (+`collections_router`), `papers` (+`attachments_router`), `annotations`, `projects`, `manuscripts`, `me`, `notifications`, `notebook`, `review` (domain, protocol, screening, PRISMA, matrix), `semantic` (search, similar, index, ask), `manuscript_history` (styles, versions, comments, submissions), `alerts` (feed, follows, citation watches), `study` (summaries, flashcards), `ai` (members' AI connections, explain), `team` (tasks, milestones, reading group, wiki), `reader` (text view, area transcription, citation contexts), `synthesis` (meta-analyses, risk of bias), `career` (grants, funding search, calendar feed, ORCID and CV), `sso` (sign-on start, callback, exchange), `data` (exports, backups), `admin` |
 
 ## Frontend map (`web/src/`)
 

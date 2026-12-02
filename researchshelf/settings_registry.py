@@ -391,6 +391,20 @@ SETTINGS: tuple[Setting, ...] = (
         external=True, depends_on="alerts_enabled",
     ),
     Setting(
+        "funding_search_enabled", "bool", "1", "privacy", "Funding search",
+        "Lets project members look up funded awards like their work in NIH "
+        "RePORTER and the NSF award database, from a project's Grants tool. "
+        "Sends what they search for to api.reporter.nih.gov and api.nsf.gov.",
+        external=True,
+    ),
+    Setting(
+        "orcid_enabled", "bool", "1", "privacy", "ORCID publication import",
+        "Lets members file their own publications from their public ORCID "
+        "record into a library and build a publication list from them. Sends "
+        "the ORCID iD they enter to pub.orcid.org.",
+        external=True,
+    ),
+    Setting(
         "alerts_interval_hours", "int", "24", "privacy", "Alerts check interval",
         "How often each member's feed is refreshed in the background.",
         min=1, max=720, unit="hours", depends_on="alerts_enabled", advanced=True,
@@ -1118,6 +1132,18 @@ SERVICES: tuple[ExternalService, ...] = (
         ("discovery_enabled", "discovery_pubmed_enabled", "discovery_scheduled",
          "contact_email"),
         switches=("discovery_enabled", "discovery_pubmed_enabled"),
+    ),
+    ExternalService(
+        "funding", "NIH RePORTER and NSF awards", ("api.reporter.nih.gov", "api.nsf.gov"),
+        "Finding funded awards like a project's work, from its Grants tool.",
+        "What members search for.",
+        ("funding_search_enabled", "external_timeout"), switches=("funding_search_enabled",),
+    ),
+    ExternalService(
+        "orcid", "ORCID", ("pub.orcid.org",),
+        "Importing a member's own publications from their public ORCID record.",
+        "The ORCID iD the member enters.",
+        ("orcid_enabled", "external_timeout"), switches=("orcid_enabled",),
     ),
     ExternalService(
         "discovery_feeds", "RSS/Atom feeds", (),

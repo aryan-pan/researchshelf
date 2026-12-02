@@ -60,6 +60,9 @@ primitive — not an add-on.
   review with a generated response-to-reviewers letter
 - **Synthesise evidence**: meta-analyses with forest plots, and
   dual-reviewer risk of bias (RoB 2, ROBINS-I)
+- **Funding and your record**: a grant tracker with deadlines, a search
+  of funded NIH and NSF awards like your work, a calendar feed of every
+  deadline, and your publications from ORCID as a ready publication list
 - **Run the lab in a project**, when you need it: a task board, thesis
   milestones with supervisor sign-off, a journal club with RSVPs, and a
   wiki for onboarding reading lists and how-tos
