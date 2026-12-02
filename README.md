@@ -41,6 +41,9 @@ primitive — not an add-on.
   filterable in the library view
 - **Full-text search inside the PDFs** (SQLite FTS5) with match snippets —
   "which paper mentioned X?" is one search box away, alongside metadata search
+- **Research notebook**: a dated log of reading notes, experiments,
+  meetings and ideas, private or shared with a project, linking papers
+  (with backlinks on each paper)
 - **More than papers**: books, chapters, theses, reports, datasets,
   software, web pages and talks, each with its own fields and exported as
   the right BibTeX/CSL/RIS type

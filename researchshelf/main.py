@@ -21,6 +21,7 @@ from .routers import (
     libraries,
     manuscripts,
     me,
+    notebook,
     notifications,
     papers,
     projects,
@@ -92,6 +93,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(bibliography.router)
     app.include_router(notifications.router)
     app.include_router(data.router)
+    app.include_router(notebook.router)
+    app.include_router(notebook.paper_router)
 
     @app.get("/api/health", tags=["meta"])
     def health() -> dict:

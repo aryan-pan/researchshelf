@@ -59,3 +59,13 @@ downloads are off unless you allow them, expiry is optional, and revoking
 the link cuts access immediately. See
 [sharing outside ResearchShelf](library.md#sharing-outside-researchshelf)
 for exactly what a link does and does not expose.
+
+## Shared notebook
+
+The project's **Notebook** tab collects entries members have shared with
+it — reading notes, experiment logs, meeting notes, ideas — newest first.
+Write one with **+ New entry** (editors), or from the Notebook page by
+choosing the project under "Shared with". Members are notified of new
+entries; only the author can edit one, and the project owner can remove
+any. Link papers with **Link paper** and the entry shows up on each
+paper's page.

@@ -38,6 +38,7 @@ KINDS: dict[str, str] = {
     "reply": "Replies to my highlights and comments",
     "membership": "Being added to a library or project",
     "integrity": "Retractions and published versions",
+    "notebook": "New notebook entries in my projects",
 }
 CHANNEL_KINDS = ("email", "ntfy", "webhook")
 CADENCES = {"instant": None, "daily": timedelta(days=1), "weekly": timedelta(days=7)}
