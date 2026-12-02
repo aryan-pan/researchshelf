@@ -47,6 +47,7 @@ from .routers import reader as reader_router
 from .routers import semantic as semantic_router
 from .routers import sso as sso_router
 from .routers import study as study_router
+from .routers import synthesis as synthesis_router
 from .routers import team as team_router
 
 STATIC_DIR = (Path(__file__).parent / "static").resolve()
@@ -127,6 +128,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(ai_router.router)
     app.include_router(team_router.router)
     app.include_router(reader_router.router)
+    app.include_router(synthesis_router.router)
     app.include_router(sso_router.router)
 
     @app.get("/api/health", tags=["meta"])

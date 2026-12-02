@@ -58,6 +58,8 @@ primitive — not an add-on.
   Harvard, IEEE, Vancouver), version history with diffs and restore,
   review comments on passages, and submission tracking through peer
   review with a generated response-to-reviewers letter
+- **Synthesise evidence**: meta-analyses with forest plots, and
+  dual-reviewer risk of bias (RoB 2, ROBINS-I)
 - **Run the lab in a project**, when you need it: a task board, thesis
   milestones with supervisor sign-off, a journal club with RSVPs, and a
   wiki for onboarding reading lists and how-tos
