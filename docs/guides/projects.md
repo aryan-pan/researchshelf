@@ -69,3 +69,36 @@ choosing the project under "Shared with". Members are notified of new
 entries; only the author can edit one, and the project owner can remove
 any. Link papers with **Link paper** and the entry shows up on each
 paper's page.
+
+## Field
+
+Each project has a field (in **Brief & keywords**, or when creating it):
+general, computer science, biomedical, psychology, social sciences,
+physical sciences or humanities. It only sets defaults — biomedical and
+psychology projects search PubMed for their keywords, each field suggests
+its own matrix columns and exclusion reasons — and every feature works in
+every field.
+
+## Systematic review
+
+The **Review** tab runs a systematic review over the project's papers:
+
+1. **Protocol** — the question, PICO, inclusion and exclusion criteria,
+   and the reasons screeners pick when excluding. Turn on **two
+   independent reviewers** for dual screening.
+2. **Screening** — title & abstract first, then full text for what was
+   included. Choose Include, Exclude (then why) or Maybe on each paper. With
+   two reviewers you don't see the other's decision until you've made
+   yours; disagreements land under **Conflicts** for anyone to resolve.
+   Agreement (and Cohen's κ) shows above the list.
+3. **PRISMA** — the flow diagram's numbers as you go, downloadable as an
+   SVG, plus the full screening log as CSV.
+
+## Literature matrix
+
+The **Matrix** tab is a table with a row per paper and a column per thing
+you extract — method, sample size, findings, risk of bias. Start from
+**Suggested columns** for the project's field or add your own (text,
+number, choice, yes/no). Cells save as you type; **Only papers the review
+included** narrows it to the final set; export it as CSV.
+

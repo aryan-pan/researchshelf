@@ -178,6 +178,56 @@ POST /api/projects/{id}/claims/{claim_id}/evidence
 PATCH/DELETE /api/projects/{id}/claims/{claim_id}/evidence/{evidence_id}
 ```
 
+### Project domains
+
+A project picks its field (`domains.py`): general, computer science &
+engineering, biomedical & health, psychology & behavioural science, social
+sciences, physical sciences & mathematics, or humanities. The choice is a
+preset of defaults, never a gate — every tool works for every field. It
+decides which sources fill the inbox (arXiv for CS, physics and general;
+**PubMed** via NCBI E-utilities for biomedical and psychology, behind its
+own `discovery_pubmed_enabled` switch; OpenAlex for all), the literature
+matrix columns offered as "suggested", the default screening exclusion
+reasons, the suggested citation style, and whether a new project opens on
+the Review tab (biomedical, psychology). Stored in `project_domains`; no
+row is "general", so existing projects keep arXiv + OpenAlex.
+
+### Systematic review
+
+Any project can run a systematic review (Review tab;
+`/api/projects/{id}/review|screening|prisma`, `review.py`):
+
+- **Protocol**: question, PICO, inclusion and exclusion criteria, the
+  exclusion reasons screeners choose from, single or dual screening, and
+  the PRISMA counts that come from outside (duplicates removed before
+  screening, records from other sources).
+- **Screening** in two stages over the project's papers — title &
+  abstract, then full text for what the first stage included. Editors
+  record include / exclude (with a reason) / maybe. With single screening
+  a decision settles the paper (a "maybe" leaves it open); with **dual
+  screening** it takes two reviewers who agree, and anything else is a
+  conflict. Reviewers are blind: a reviewer sees others' decisions on a
+  paper only after recording their own, or once it is in conflict or
+  resolved. Any editor can resolve (or reopen) a paper; a resolution
+  overrides the votes. Agreement over double-screened papers is reported
+  as percent agreement and Cohen's κ.
+- **PRISMA 2020** flow counts (identified, duplicates removed, screened,
+  excluded, full texts assessed, excluded with reasons, included) as the
+  review stands, downloadable as an SVG diagram; the screening log (every
+  paper, stage, status, reason and vote) exports as CSV.
+
+### Literature matrix
+
+A per-project extraction table (Matrix tab, `matrix_columns` /
+`matrix_cells`): one row per project paper, columns of type text, number,
+choice or yes/no, added by hand or from the domain's suggestions
+(e.g. study design, sample size, risk of bias for biomedical; task,
+datasets, metrics, code available for CS). Editors fill cells inline,
+saved as they go; viewers read. Narrow to the papers the review included,
+reorder or rename columns, export CSV. Project delete removes the review
+and matrix; duplicate merges move votes, resolutions and cells to the kept
+paper.
+
 ## Shared highlights & comments
 
 The reader is built directly on pdf.js (the engine Firefox ships) rather
@@ -671,6 +721,9 @@ the personal data export as `notebook.md`.
 | `papers` | title, authors (JSON), year, venue, DOI, arXiv id, abstract, relative file path, file sha256, metadata source |
 | `paper_files` | supplementary attachments per paper (filename, relative path, sha256) |
 | `notebook_entries` / `notebook_papers` | research-notebook entries (author, optional project, kind, date, Markdown) and the papers they link |
+| `project_domains` | a project's field preset (no row = general) |
+| `review_protocols` / `screening_decisions` / `screening_resolutions` | systematic-review protocol, per-reviewer screening votes per stage, and settled conflicts |
+| `matrix_columns` / `matrix_cells` | literature-matrix columns (type, options, order) and values per paper |
 | `paper_details` | item type (book, thesis, dataset, …) and type-specific fields as JSON; no row = journal article |
 | `collections` / `collection_papers` | virtual folders within a library (DB-level, never moves files) |
 | `reading_states` | (user, paper) → status unread/reading/read, page |
@@ -865,6 +918,18 @@ POST /api/me/sessions/revoke-others   sign out everywhere else
 GET/PUT /api/me/prefs          per-user preferences (PUT is partial)
 GET  /api/me/people            accounts to pick when adding members (all, or only
                                co-members when `member_directory` is off; admins: all)
+GET  /api/project-domains                    domain presets (sources, matrix columns, reasons, style)
+PUT  /api/projects/{id}/domain               editor: set the project's domain
+GET/PUT /api/projects/{id}/review            review overview / protocol (editor; partial)
+GET  /api/projects/{id}/screening?stage=ta|ft  records with my vote, others' (blind under dual), status, agreement
+PUT  /api/projects/{id}/screening/{paper}    editor: my decision (null withdraws)
+PUT  /api/projects/{id}/screening/{paper}/resolve  editor: settle or reopen
+GET  /api/projects/{id}/prisma               PRISMA flow counts
+GET  /api/projects/{id}/screening/export.csv screening log
+GET  /api/projects/{id}/matrix[.csv]         literature matrix (?included_only)
+POST /api/projects/{id}/matrix/columns[/suggested]  editor: add a column / the domain's
+PATCH/DELETE /api/projects/{id}/matrix/columns/{c}  editor: rename, retype, move / delete
+PUT  /api/projects/{id}/matrix/cells         editor: set one cell (empty clears)
 GET/POST /api/notebook         notebook entries I can read (?scope=mine|private, ?project_id, ?q, ?kind) / new entry
 GET/PATCH/DELETE /api/notebook/{id}   one entry (author edits; author or project owner deletes)
 GET  /api/notebook/export.md   the listed entries as Markdown
@@ -1077,6 +1142,12 @@ many cite them and added by identifier in one click).
   entry number; author–year markers resolve only on a unique
   surname + year match, and superscript markers are not linked
   (`GET /api/papers/{id}/bibliography/lookup`).
+
+- Systematic review for any project: protocol (PICO, criteria, reasons),
+  two-stage screening with blind dual review, conflicts and Cohen's κ,
+  PRISMA 2020 counts and SVG, screening log; a literature matrix with
+  typed columns; per-project domain presets (PubMed for biomedical and
+  psychology, suggested columns and reasons).
 
 - Research notebook: dated Markdown entries (notes, reading logs,
   experiments, meetings, ideas), private or shared with a project, linking

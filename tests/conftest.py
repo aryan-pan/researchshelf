@@ -45,6 +45,7 @@ def _empty(*args, **kwargs):
 NETWORK_ENTRY_POINTS = [
     (discovery, "fetch_arxiv", _empty),
     (discovery, "fetch_openalex", _empty),
+    (discovery, "fetch_pubmed", _empty),
     (discovery, "fetch_feed", lambda *a, **kw: ("", [])),
     (citations, "fetch_references_s2", _none),
     (grobid, "extract_references", _none),

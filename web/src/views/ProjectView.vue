@@ -8,6 +8,8 @@ import CitationGraph from '../components/CitationGraph.vue'
 import PersonPicker from '../components/PersonPicker.vue'
 import BulkBar from '../components/BulkBar.vue'
 import NotebookCards from '../components/NotebookCards.vue'
+import ReviewPanel from '../components/ReviewPanel.vue'
+import LiteratureMatrix from '../components/LiteratureMatrix.vue'
 import ClaimLedger from '../components/ClaimLedger.vue'
 import Modal from '../components/Modal.vue'
 import PaperList from '../components/PaperList.vue'
@@ -26,7 +28,10 @@ const suggestions = ref([])
 const route = useRoute()
 const initialTab = route.query.tab
 const tab = ref(['inbox', 'graph', 'write'].includes(initialTab) ? initialTab : 'papers')
-if (initialTab === 'claims' || initialTab === 'notebook') tab.value = initialTab
+if (['claims', 'notebook', 'review', 'matrix'].includes(initialTab)) tab.value = initialTab
+const domainInfo = ref(null)
+const domainChoices = ref([])
+const reviewKey = ref(0)
 const notebookEntries = ref(null)
 const claimCount = ref(null)
 const manuscripts = ref([])
@@ -114,6 +119,7 @@ onMounted(async () => {
   else if (route.query.open === 'share' && canOwn.value) showShare.value = true
   if (tab.value === 'graph') await loadGraph().catch((e) => reportError(e, "Couldn't load the graph"))
   if (tab.value === 'notebook') loadNotebook()
+  loadDomain().catch(() => {})
   autoRefresh()
 })
 
@@ -526,11 +532,21 @@ async function removePaper(paper) {
   }
 }
 
+async function loadDomain() {
+  const [overview, choices] = await Promise.all([
+    api(`/api/projects/${props.id}/review`),
+    domainChoices.value.length ? domainChoices.value : api('/api/project-domains'),
+  ])
+  domainInfo.value = overview.domain
+  domainChoices.value = choices
+}
+
 function openSettings() {
   settingsForm.value = {
     name: project.value.name,
     keywords: project.value.keywords,
     description_md: project.value.description_md,
+    domain: domainInfo.value?.id || 'general',
   }
   settingsError.value = ''
   showSettings.value = true
@@ -538,7 +554,14 @@ function openSettings() {
 
 async function saveSettings() {
   try {
-    project.value = await api(`/api/projects/${props.id}`, { method: 'PATCH', body: settingsForm.value })
+    const { domain, ...fields } = settingsForm.value
+    project.value = await api(`/api/projects/${props.id}`, { method: 'PATCH', body: fields })
+    if (domain && domain !== domainInfo.value?.id) {
+      domainInfo.value = (await api(`/api/projects/${props.id}/domain`, {
+        method: 'PUT', body: { domain },
+      })).domain
+      reviewKey.value++
+    }
     showSettings.value = false
   } catch (e) {
     settingsError.value = e.message
@@ -686,6 +709,10 @@ async function removeMember(member) {
       <button class="chip" :class="{ active: tab === 'claims' }" @click="setTab('claims')">
         ⚖ Claims <span v-if="claimCount" class="count">{{ claimCount }}</span>
       </button>
+      <button class="chip" :class="{ active: tab === 'review' }" @click="setTab('review')"
+        title="Systematic review: protocol, screening, PRISMA">☑ Review</button>
+      <button class="chip" :class="{ active: tab === 'matrix' }" @click="setTab('matrix')"
+        title="Literature matrix: compare papers side by side">▦ Matrix</button>
       <button class="chip" :class="{ active: tab === 'notebook' }" @click="setTab('notebook')">
         📓 Notebook <span v-if="notebookEntries?.length" class="count">{{ notebookEntries.length }}</span>
       </button>
@@ -776,6 +803,14 @@ async function removeMember(member) {
         Write the paper where its sources live — drafts created here stay
         attached to this project.
       </div>
+    </section>
+
+    <section v-else-if="tab === 'review'">
+      <ReviewPanel :key="reviewKey" :project-id="id" />
+    </section>
+
+    <section v-else-if="tab === 'matrix'">
+      <LiteratureMatrix :project-id="id" :can-edit="canEdit" :domain-label="domainInfo?.label || ''" />
     </section>
 
     <section v-else-if="tab === 'notebook'">
@@ -1005,7 +1040,18 @@ async function removeMember(member) {
         <div>
           <label for="p-keywords">Keywords</label>
           <input id="p-keywords" v-model="settingsForm.keywords" placeholder="sparse attention, linear transformers" />
-          <p class="muted small hint">Comma-separated. The inbox checks arXiv for these when you open the project.</p>
+          <p class="muted small hint">Comma-separated. The inbox searches for these when you open the project.</p>
+        </div>
+        <div>
+          <label for="p-domain">Field</label>
+          <select id="p-domain" v-model="settingsForm.domain">
+            <option v-for="d in domainChoices" :key="d.id" :value="d.id">{{ d.label }}</option>
+          </select>
+          <p class="muted small hint">
+            Sets defaults only: which sources fill the inbox
+            ({{ domainChoices.find((d) => d.id === settingsForm.domain)?.sources.join(', ') }}),
+            suggested matrix columns and screening reasons.
+          </p>
         </div>
         <div>
           <label for="p-brief">Brief</label>

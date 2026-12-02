@@ -1327,3 +1327,187 @@ class NotebookEntryOut(BaseModel):
     papers: list[NotebookPaperRef] = []
     created_at: datetime
     updated_at: datetime
+
+
+ScreeningStage = Literal["ta", "ft"]
+ScreeningChoice = Literal["include", "exclude", "maybe"]
+
+
+class DomainColumnOut(BaseModel):
+    name: str
+    kind: str
+    options: list[str]
+
+
+class DomainOut(BaseModel):
+    id: str
+    label: str
+    sources: list[str]
+    columns: list[DomainColumnOut]
+    citation_style: str
+    review_first: bool
+    exclusion_reasons: list[str]
+
+
+class ProjectDomainIn(BaseModel):
+    domain: str
+
+
+class ProtocolIn(BaseModel):
+    enabled: bool | None = None
+    question: str | None = Field(default=None, max_length=5000)
+    population: str | None = Field(default=None, max_length=5000)
+    intervention: str | None = Field(default=None, max_length=5000)
+    comparison: str | None = Field(default=None, max_length=5000)
+    outcome: str | None = Field(default=None, max_length=5000)
+    inclusion_md: str | None = Field(default=None, max_length=50_000)
+    exclusion_md: str | None = Field(default=None, max_length=50_000)
+    exclusion_reasons: list[str] | None = Field(default=None, max_length=50)
+    dual_screening: bool | None = None
+    records_other_sources: int | None = Field(default=None, ge=0, le=10_000_000)
+    duplicates_removed: int | None = Field(default=None, ge=0, le=10_000_000)
+
+
+class ProtocolOut(BaseModel):
+    enabled: bool
+    question: str
+    population: str
+    intervention: str
+    comparison: str
+    outcome: str
+    inclusion_md: str
+    exclusion_md: str
+    exclusion_reasons: list[str]
+    dual_screening: bool
+    records_other_sources: int
+    duplicates_removed: int
+    exists: bool
+
+
+class ReviewOverview(BaseModel):
+    domain: DomainOut
+    protocol: ProtocolOut
+    my_role: str
+    can_screen: bool
+
+
+class ScreeningVoteIn(BaseModel):
+    stage: ScreeningStage
+    decision: ScreeningChoice | None  # None withdraws my decision
+    reason: str = Field(default="", max_length=200)
+    note: str = Field(default="", max_length=5000)
+
+
+class ScreeningResolveIn(BaseModel):
+    stage: ScreeningStage
+    decision: ScreeningChoice | None  # None reopens the paper
+    reason: str = Field(default="", max_length=200)
+
+
+class ScreeningVoteOut(BaseModel):
+    user_id: int
+    user_name: str
+    decision: str
+    reason: str
+    note: str
+
+
+class ScreeningMine(BaseModel):
+    decision: str
+    reason: str
+    note: str
+
+
+class ScreeningRecord(BaseModel):
+    paper_id: int
+    title: str
+    authors: list[str]
+    year: int | None
+    venue: str | None
+    doi: str | None
+    abstract: str | None
+    has_pdf: bool
+    status: str
+    final: str | None
+    final_reason: str
+    resolved: bool
+    vote_count: int
+    mine: ScreeningMine | None
+    votes: list[ScreeningVoteOut]
+
+
+class Agreement(BaseModel):
+    pairs: int
+    percent_agreement: float | None
+    kappa: float | None
+
+
+class ScreeningList(BaseModel):
+    stage: str
+    dual: bool
+    records: list[ScreeningRecord]
+    agreement: Agreement
+
+
+class ReasonCount(BaseModel):
+    reason: str
+    count: int
+
+
+class PrismaOut(BaseModel):
+    identified: int
+    from_other_sources: int
+    duplicates_removed: int
+    screened: int
+    screen_excluded: int
+    screen_pending: int
+    fulltext_assessed: int
+    fulltext_excluded: int
+    fulltext_pending: int
+    fulltext_exclusion_reasons: list[ReasonCount]
+    included: int
+    conflicts: dict[str, int]
+
+
+MatrixKind = Literal["text", "number", "choice", "yesno"]
+
+
+class MatrixColumnIn(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+    kind: MatrixKind = "text"
+    options: list[str] = Field(default=[], max_length=50)
+
+
+class MatrixColumnPatch(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=120)
+    kind: MatrixKind | None = None
+    options: list[str] | None = Field(default=None, max_length=50)
+    position: int | None = None
+
+
+class MatrixColumnOut(BaseModel):
+    id: int
+    name: str
+    kind: str
+    options: list[str]
+    position: int
+
+
+class MatrixCellIn(BaseModel):
+    paper_id: int
+    column_id: int
+    value: str = Field(default="", max_length=20_000)
+
+
+class MatrixRow(BaseModel):
+    paper_id: int
+    title: str
+    authors: list[str]
+    year: int | None
+    included: bool | None
+    cells: dict[str, str]
+
+
+class MatrixOut(BaseModel):
+    columns: list[MatrixColumnOut]
+    rows: list[MatrixRow]

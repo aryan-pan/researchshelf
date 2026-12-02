@@ -12,6 +12,8 @@ logger = logging.getLogger(__name__)
 
 ARXIV_API = "https://export.arxiv.org/api/query"
 OPENALEX_API = "https://api.openalex.org/works"
+PUBMED_SEARCH = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi"
+PUBMED_SUMMARY = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esummary.fcgi"
 ATOM = "{http://www.w3.org/2005/Atom}"
 ARXIV_NS = "{http://arxiv.org/schemas/atom}"
 
@@ -214,6 +216,75 @@ def parse_arxiv_atom(atom_xml: str) -> list[dict]:
                 "abstract": " ".join((entry.findtext(f"{ATOM}summary") or "").split()) or None,
                 "url": entry_id or None,
                 "source": "arxiv",
+                "reason": "",
+            }
+        )
+    return suggestions
+
+
+def fetch_pubmed(
+    keywords: list[str], email: str = "", max_results: int = 15, timeout: float = 15
+) -> list[dict]:
+    """Search PubMed (NCBI E-utilities) for recent articles matching any of
+    the keywords. Two requests: the search for ids, then their summaries.
+    Failures return an empty list rather than raising."""
+    if not keywords:
+        return []
+    common = {"db": "pubmed", "retmode": "json", "tool": "researchshelf"}
+    if email:
+        common["email"] = email
+    try:
+        found = httpx.get(
+            PUBMED_SEARCH,
+            params={
+                **common,
+                "term": " OR ".join(f'"{kw}"' for kw in keywords),
+                "sort": "pub_date",
+                "retmax": max_results,
+            },
+            timeout=timeout,
+        )
+        found.raise_for_status()
+        ids = (found.json().get("esearchresult") or {}).get("idlist") or []
+        if not ids:
+            return []
+        summary = httpx.get(
+            PUBMED_SUMMARY, params={**common, "id": ",".join(ids)}, timeout=timeout
+        )
+        summary.raise_for_status()
+        return parse_pubmed_summary(summary.json())
+    except Exception as exc:
+        logger.warning("PubMed search failed: %s", exc)
+        return []
+
+
+def parse_pubmed_summary(payload: dict) -> list[dict]:
+    result = payload.get("result") or {}
+    suggestions = []
+    for uid in result.get("uids") or []:
+        item = result.get(uid)
+        if not isinstance(item, dict) or not item.get("title"):
+            continue
+        ids = {
+            a.get("idtype"): a.get("value")
+            for a in item.get("articleids") or []
+            if isinstance(a, dict)
+        }
+        year = re.match(r"\d{4}", item.get("pubdate") or item.get("sortpubdate") or "")
+        suggestions.append(
+            {
+                "title": " ".join(str(item["title"]).split()).rstrip("."),
+                "authors": [
+                    a["name"] for a in item.get("authors") or []
+                    if isinstance(a, dict) and a.get("name")
+                ][:6],
+                "year": int(year.group()) if year else None,
+                "venue": item.get("fulljournalname") or item.get("source") or "PubMed",
+                "doi": ids.get("doi"),
+                "arxiv_id": None,
+                "abstract": None,
+                "url": f"https://pubmed.ncbi.nlm.nih.gov/{uid}/",
+                "source": "pubmed",
                 "reason": "",
             }
         )
