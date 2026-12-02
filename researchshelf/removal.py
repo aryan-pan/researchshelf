@@ -16,9 +16,10 @@ from pathlib import Path
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
-from . import fts, semantic
+from . import alerts, fts, semantic
 from .claims import delete_annotation_evidence, delete_paper_evidence
 from .models import (
+    AlertItem,
     Annotation,
     AnnotationComment,
     CollectionPaper,
@@ -124,6 +125,8 @@ def delete_paper(db: Session, paper: Paper, data_dir: Path) -> None:
         select(ProjectSuggestion).where(ProjectSuggestion.paper_id == paper.id)
     ):
         suggestion.paper_id = None
+    for item in db.scalars(select(AlertItem).where(AlertItem.added_paper_id == paper.id)):
+        item.added_paper_id = None
 
     # Server-generated files live under the data directory.
     for model in (PaperAudio, PaperOcr):
@@ -166,5 +169,6 @@ def delete_paper(db: Session, paper: Paper, data_dir: Path) -> None:
 
     fts.remove(db, paper.id)
     semantic.remove_paper(db, paper.id)
+    alerts.remove_paper(db, paper.id)
     db.flush()
     db.delete(paper)
