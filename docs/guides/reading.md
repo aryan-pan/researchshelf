@@ -36,6 +36,15 @@ other (one above the other on a phone), each with its own highlights,
 explanations and text view. **⇄ Swap** switches sides; **Second only**
 carries on with the cited paper.
 
+## How a paper is cited
+
+On a paper's page, open **How it's cited in this library** to see the
+sentences in which other papers in the same library cite it. With an AI
+model available, each sentence is labelled **Supports**, **Contrasts** or
+**Mentions**, and you can filter by label: a fast way to find who
+disagrees with a result. The labels come from a model and can be wrong;
+the sentence is always shown.
+
 ## Explain this
 
 Select a passage and choose **✨ Explain** to have it explained in plain
