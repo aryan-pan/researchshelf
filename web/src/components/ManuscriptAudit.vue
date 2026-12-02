@@ -2,9 +2,11 @@
 import { computed, onMounted, ref } from 'vue'
 import { api } from '../api.js'
 import Modal from './Modal.vue'
+import SubmissionTools from './SubmissionTools.vue'
 
 const props = defineProps({
   id: { type: [String, Number], required: true },
+  latex: Boolean,
 })
 const emit = defineEmits(['close'])
 
@@ -165,6 +167,7 @@ onMounted(run)
         <button class="btn btn-primary" @click="emit('close')">Done</button>
       </div>
     </template>
+    <SubmissionTools v-if="report" :id="id" :latex="latex" />
   </Modal>
 </template>
 

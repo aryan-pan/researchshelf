@@ -157,6 +157,11 @@ primitive — not an add-on.
   replaces the generated one); with tectonic as the engine, any LaTeX
   package is fetched automatically, and missing packages are reported by
   name with install guidance
+- **Start from a venue**: IEEE, ACM, Elsevier, APS, AMS and thesis
+  templates, plus Beamer slides and a conference poster
+- **Ready to submit**: an overlap check against the full text of your
+  libraries, and an arXiv-ready source zip (compiled `.bbl`, comments
+  stripped) with preflight warnings
 - Compiles run server-side on tectonic, latexmk, or pdflatex — whichever
   the server has (a friendly message tells the admin if none is installed),
   confined to the manuscript's own files (tectonic needs bubblewrap for this)

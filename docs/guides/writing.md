@@ -86,6 +86,29 @@ the compile next to `main.tex`: figures, custom `.sty`/`.cls`, extra
 In rich-text mode the rail is for figures, inserted as
 `![caption](figure.png)`.
 
+## Templates, slides and posters
+
+Choose **LaTeX** in the New manuscript dialog and a **Start from** menu
+appears: a plain article, a thesis with chapters, IEEE, ACM, Elsevier,
+APS/AIP physics and AMS journal classes, Beamer slides, or an A0 poster.
+Each one already cites from your shelf. A template the server can't
+compile is shown as not installed (ask your admin for TeX Live's extra
+packages, or use tectonic, which fetches them itself).
+
+## Before you submit
+
+**✓ Check draft** flags citations that resolve to nothing or to retracted
+work, then offers two more checks at the bottom:
+
+- **Check overlap** compares your text with the papers in your libraries
+  and lists every passage of eight or more words you share with one —
+  open a source to see the passage. It catches the sentence pasted in
+  while reading and never rewritten.
+- **Submission source** builds the zip arXiv and most journals ask for:
+  `main.tex`, the bibliography, the compiled `main.bbl` and your figures,
+  with comments removed. Compile once first so the `.bbl` is included; any
+  missing figure or awkward file name is listed before you download.
+
 ## Engines and packages
 
 PDF output — for both modes — runs server-side on whichever engine the
