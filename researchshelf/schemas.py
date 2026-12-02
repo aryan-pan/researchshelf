@@ -414,6 +414,11 @@ class Prefs(BaseModel):
     reader_citation_markers: bool = True
     reader_highlight_color: Literal["yellow", "green", "blue", "pink"] = "yellow"
     reader_show_others_highlights: bool = True
+    # The reflowable text view
+    reader_text_size: int = Field(default=18, ge=12, le=32)
+    reader_text_font: Literal["serif", "sans", "readable"] = "serif"
+    reader_text_spacing: Literal["normal", "wide"] = "normal"
+    reader_text_tint: Literal["none", "sepia", "blue", "green"] = "none"
     # Manuscript editor
     editor_default_mode: Literal["rich", "latex"] = "rich"
     editor_font_size: Literal["small", "default", "large", "x-large"] = "default"

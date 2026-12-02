@@ -39,7 +39,8 @@ Prefer containers or a checkout? See [Install](#install).
 
 ### Read
 
-- **A reader in the browser** that syncs your page across devices.
+- **A reader in the browser** that syncs your page across devices, with a
+  reflowable text view and a cited paper side by side.
 - **Shared highlights and comment threads** that update live for everyone
   in the library, plus boxed figures, tables and equations.
 - **Private notes** per paper, exported as one literature-review document.
@@ -48,6 +49,7 @@ Prefer containers or a checkout? See [Install](#install).
 - **Summaries** with page references, written by a model you choose.
 - **Explain this**: select a passage to have it explained, a term defined,
   or the wording simplified or translated.
+- **Copy out equations and tables** from the PDF as LaTeX or CSV.
 - **Install it like an app** on your phone or desktop, and save papers to
   read offline.
 

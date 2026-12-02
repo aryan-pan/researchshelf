@@ -4,16 +4,21 @@ import * as pdfjs from 'pdfjs-dist'
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 import 'pdfjs-dist/web/pdf_viewer.css'
 import { api, apiForm, authorizedUrl, currentUser, pollJob, reportError, token } from '../api.js'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import AddToClaim from '../components/AddToClaim.vue'
 import AreaImage from '../components/AreaImage.vue'
 import ExplainCard from '../components/ExplainCard.vue'
+import TextView from '../components/TextView.vue'
+import TranscribeCard from '../components/TranscribeCard.vue'
 import { prefs } from '../prefs.js'
 
 pdfjs.GlobalWorkerOptions.workerSrc = workerUrl
 
 const props = defineProps({ id: String })
 const route = useRoute()
+const router = useRouter()
+// Inside the side-by-side view each paper is a pane: no way back from it.
+const pane = route.query.pane === '1'
 
 const COLORS = ['yellow', 'green', 'blue', 'pink']
 const highlightColor = computed(() =>
@@ -55,6 +60,8 @@ const popover = ref(null) // {x, y, page, rects, quote, mode, text}
 // “Explain this”: offered only when an AI model is available to this reader.
 const aiReady = ref(false)
 const explaining = ref(null) // {quote, page, x, y}
+const transcribing = ref(null) // {image, target, x, y}
+const textMode = ref(false)
 
 // In-text citations: the paper's parsed bibliography and the open popover.
 const bib = ref(null) // {style, maxNumber, surnames}
@@ -738,6 +745,32 @@ function captureSelection() {
   }
 }
 
+function sideBySide(other) {
+  const url = `/compare/${props.id}/${other}`
+  if (pane) window.top.location.assign(url)
+  else router.push(url)
+}
+
+async function transcribeArea(target) {
+  const draft = popover.value
+  if (!draft?.rects?.length) return
+  const image = await cropArea(draft.page, draft.rects[0])
+  if (!image) return
+  transcribing.value = { image, target, x: draft.x, y: draft.y, key: Date.now() }
+  popover.value = null
+}
+
+async function toggleTextMode() {
+  textMode.value = !textMode.value
+  popover.value = null
+  if (!textMode.value) {
+    await nextTick()
+    document.getElementById(`page-${currentPage.value}`)?.scrollIntoView()
+  } else {
+    areaMode.value = false
+  }
+}
+
 function explainSelection() {
   const draft = popover.value
   if (!draft?.quote) return
@@ -937,25 +970,29 @@ async function setZoom(delta) {
 <template>
   <div class="reader">
     <header class="reader-bar">
-      <button class="btn btn-ghost btn-icon" @click="$router.push(`/papers/${id}`)" aria-label="Back">←</button>
+      <button v-if="!pane" class="btn btn-ghost btn-icon" @click="$router.push(`/papers/${id}`)" aria-label="Back">←</button>
       <span class="reader-title display">{{ paper?.title || '…' }}</span>
       <div class="reader-controls">
         <span class="muted small pages" v-if="pageCount">{{ currentPage }} / {{ pageCount }}</span>
-        <button class="btn btn-ghost btn-icon" @click="setZoom(-0.2)" aria-label="Zoom out">−</button>
-        <button class="btn btn-ghost btn-icon" @click="setZoom(0.2)" aria-label="Zoom in">+</button>
+        <button v-if="!textMode" class="btn btn-ghost btn-icon" @click="setZoom(-0.2)" aria-label="Zoom out">−</button>
+        <button v-if="!textMode" class="btn btn-ghost btn-icon" @click="setZoom(0.2)" aria-label="Zoom in">+</button>
         <button v-if="audioInfo" class="btn btn-ghost" :class="{ 'panel-toggle-active': listenOpen }"
           aria-label="Listen" @click="listenOpen = !listenOpen">
           🎧
         </button>
-        <button class="btn btn-ghost" :class="{ 'panel-toggle-active': areaMode }"
+        <button class="btn btn-ghost" :class="{ 'panel-toggle-active': textMode }" :aria-pressed="textMode"
+          aria-label="Text view" title="Text view: the paper's text reflowed to fit the screen, with reading-comfort options"
+          @click="toggleTextMode">Aa</button>
+        <button v-if="!textMode" class="btn btn-ghost" :class="{ 'panel-toggle-active': areaMode }"
           :aria-pressed="areaMode" title="Area highlight: drag a box around a figure, table or equation"
           @click="areaMode = !areaMode">▭</button>
         <button class="btn btn-ghost" :class="{ 'panel-toggle-active': panelOpen }"
           @click="panelOpen = !panelOpen">
           ✎ {{ visibleAnnotations.length }}
         </button>
-        <button class="btn" :class="{ 'btn-primary': status !== 'read' }" :disabled="status === 'read'" @click="markRead">
-          {{ status === 'read' ? 'Read ✓' : 'Mark read' }}
+        <button class="btn" :class="{ 'btn-primary': status !== 'read', 'pane-read': pane }" :disabled="status === 'read'"
+          :aria-label="status === 'read' ? 'Read' : 'Mark read'" @click="markRead">
+          <span class="read-icon">✓</span><span class="read-text">{{ status === 'read' ? ' Read' : ' Mark read' }}</span>
         </button>
       </div>
     </header>
@@ -980,7 +1017,8 @@ async function setZoom(delta) {
     </div>
 
     <div class="reader-body">
-      <div ref="scroller" class="scroller" :class="{ 'area-mode': areaMode }"
+      <TextView v-if="textMode" :paper-id="Number(id)" :page="currentPage" @page="currentPage = $event" />
+      <div v-show="!textMode" ref="scroller" class="scroller" :class="{ 'area-mode': areaMode }"
         @scroll.passive="onScroll" @pointerdown="onAreaDown" />
 
       <aside v-if="panelOpen" class="panel">
@@ -1062,8 +1100,12 @@ async function setZoom(delta) {
           <div v-if="t.status === 'library'" class="cite-actions">
             <span class="badge accent">In your library{{ t.library_name ? ` · ${t.library_name}` : '' }}</span>
             <router-link class="btn btn-ghost cite-btn" :to="`/papers/${t.paper_id}`">Details</router-link>
+            <button
+              v-if="t.has_file && String(t.paper_id) !== String(id)" class="btn btn-ghost cite-btn"
+              title="Read the cited paper next to this one" @click="sideBySide(t.paper_id)"
+            >◫ Side by side</button>
             <router-link
-              v-if="t.has_file" class="btn btn-primary cite-btn" :to="`/papers/${t.paper_id}/read`"
+              v-if="t.has_file && !pane" class="btn btn-primary cite-btn" :to="`/papers/${t.paper_id}/read`"
             >Open</router-link>
           </div>
           <div v-else-if="t.status === 'external'" class="cite-actions">
@@ -1112,6 +1154,12 @@ async function setZoom(delta) {
           v-if="audioInfo && popover.kind !== 'area'" class="btn btn-ghost popover-comment"
           @click="listenFromSelection"
         >🎧 From here</button>
+        <template v-if="aiReady && popover.kind === 'area'">
+          <button class="btn btn-ghost popover-comment" title="Transcribe the equation in this area into LaTeX"
+            @click="transcribeArea('latex')">∑ LaTeX</button>
+          <button class="btn btn-ghost popover-comment" title="Transcribe the table in this area into CSV"
+            @click="transcribeArea('csv')">▦ CSV</button>
+        </template>
         <button v-if="popover.kind === 'area'" class="btn btn-ghost btn-icon"
           aria-label="Discard this area" @click="popover = null">✕</button>
       </template>
@@ -1126,6 +1174,10 @@ async function setZoom(delta) {
         </div>
       </form>
     </div>
+    <TranscribeCard
+      v-if="transcribing" :key="transcribing.key" :paper-id="Number(id)" :image="transcribing.image"
+      :target="transcribing.target" :x="transcribing.x" :y="transcribing.y" @close="transcribing = null"
+    />
     <ExplainCard
       v-if="explaining" :key="explaining.quote" :paper-id="Number(id)" :quote="explaining.quote"
       :page="explaining.page" :x="explaining.x" :y="explaining.y" @close="explaining = null"
@@ -1162,9 +1214,13 @@ async function setZoom(delta) {
 .reader-controls { display: flex; align-items: center; gap: 6px; flex: none; }
 .pages { min-width: 52px; text-align: center; }
 .panel-toggle-active { color: var(--accent-text); background: var(--accent-soft); }
+.read-icon { display: none; }
 @media (max-width: 640px) {
   .reader-title { display: none; }
   .reader-bar { justify-content: space-between; }
+  .pane-read .read-icon { display: inline; }
+  .pane-read .read-text { display: none; }
+  .reader-controls:has(.pane-read) { gap: 0; }
 }
 
 .listen-bar {
