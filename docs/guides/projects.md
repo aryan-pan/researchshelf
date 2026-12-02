@@ -102,3 +102,22 @@ you extract — method, sample size, findings, risk of bias. Start from
 number, choice, yes/no). Cells save as you type; **Only papers the review
 included** narrows it to the final set; export it as CSV.
 
+
+## Team tools
+
+Projects can also run the team around the papers. Open the **＋** after
+the project's tabs and pick what you need; a tool's tab stays once it has
+something in it.
+
+- **Tasks** — who does what by when. Assign a task and its owner is
+  notified; they can move it along the board themselves.
+- **Milestones** — chapters, proposals, defences. The student submits a
+  milestone for sign-off; the named reviewer (or a project owner) signs
+  it off or sends it back with what to change.
+- **Reading group** — schedule a journal-club session on one of the
+  project's papers, with a place or video link, presenter and agenda.
+  Members answer Going / Maybe / Can't; afterwards, note the takeaways.
+  Discuss in the paper itself with group highlights and comments.
+- **Wiki** — pages for newcomers and conventions, with links to papers
+  (`/papers/123`). Pin the page to start from; earlier versions can be
+  restored.
