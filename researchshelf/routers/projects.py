@@ -4,6 +4,7 @@ from fastapi.responses import PlainTextResponse
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from .. import itemtypes
 from ..bibtex import scoped_bibtex
 from ..citations import build_graph, refresh_papers
 from ..claims import claims_markdown, delete_project_claims
@@ -333,10 +334,13 @@ def list_project_papers(
         .where(ProjectPaper.project_id == project.id)
         .order_by(ProjectPaper.added_at.desc())
     )
+    rows = rows.all()
     readable = accessible_library_ids(db, user)
+    details = itemtypes.details_for(db, [paper.id for paper, _, _ in rows])
     items = []
     for paper, state, note_id in rows:
         item = PaperListItem.model_validate(paper)
+        itemtypes.decorate(item, details.get(paper.id))
         if readable is not None and paper.library_id not in readable:
             # A collaborator sees what the project collected, but not where
             # it lives or anything only the library's members may open.

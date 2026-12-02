@@ -300,6 +300,8 @@ class LibraryStats(BaseModel):
 
 class ZoteroImportRequest(BaseModel):
     zotero_dir: str = Field(min_length=1)
+    # Also bring in items without a PDF (books, web pages…) as metadata-only.
+    include_fileless: bool = True
 
 
 class SyncIn(BaseModel):
@@ -343,6 +345,8 @@ class PaperOut(BaseModel):
     retraction_checked_at: datetime | None = None
     cited_by_count: int | None = None
     cited_by_checked_at: datetime | None = None
+    item_type: str = "article"
+    details: dict[str, str] = {}
 
     model_config = {"from_attributes": True}
 
@@ -460,6 +464,8 @@ class PaperCreate(BaseModel):
     arxiv_id: str | None = None
     abstract: str | None = None
     tags: list[str] = []
+    item_type: str = "article"
+    details: dict[str, str] = {}
 
 
 class SearchResult(BaseModel):
@@ -700,6 +706,9 @@ class PaperPatch(BaseModel):
     doi: str | None = None
     arxiv_id: str | None = None
     abstract: str | None = None
+    item_type: str | None = None
+    # Merged into the stored fields; an empty value removes that field.
+    details: dict[str, str | None] | None = None
 
 
 class PaperBulkIn(BaseModel):
@@ -1262,3 +1271,16 @@ class BackupList(BaseModel):
 
 class BackupRequest(BaseModel):
     include_files: bool | None = None
+
+
+class ItemFieldOut(BaseModel):
+    key: str
+    label: str
+    placeholder: str
+
+
+class ItemTypeOut(BaseModel):
+    id: str
+    label: str
+    venue_label: str
+    fields: list[ItemFieldOut]

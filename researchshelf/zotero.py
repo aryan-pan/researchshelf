@@ -17,8 +17,9 @@ from pathlib import Path
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from . import fts
-from .ingest import set_paper_tags
+from . import fts, itemtypes
+from .dedupe import normalized_title
+from .ingest import create_fileless, set_paper_tags
 from .models import Collection, CollectionPaper, Library, Note, Paper
 from .removal import removed_hashes
 
@@ -33,6 +34,7 @@ VENUE_FIELDS = ("publicationTitle", "proceedingsTitle", "conferenceName", "bookT
 class ZoteroItem:
     item_id: int
     key: str
+    type_name: str = ""
     fields: dict[str, str] = field(default_factory=dict)
     creators: list[str] = field(default_factory=list)
     pdf_path: Path | None = None
@@ -42,12 +44,19 @@ class ZoteroItem:
 
 
 def import_zotero(
-    db: Session, library: Library, zotero_dir: Path, user_id: int, confine: bool = False
+    db: Session,
+    library: Library,
+    zotero_dir: Path,
+    user_id: int,
+    confine: bool = False,
+    include_fileless: bool = False,
 ) -> dict:
     """Import from a Zotero data directory. ``confine`` keeps every copied
     PDF inside ``zotero_dir`` (uploaded archives): a crafted zotero.sqlite
     can otherwise name linked files or ``storage:../`` paths anywhere on the
-    server."""
+    server. ``include_fileless`` also brings in items without a PDF (books,
+    web pages, datasets…) as metadata-only entries, matched by DOI, arXiv id
+    or title so re-imports never duplicate them."""
     zotero_dir = zotero_dir.expanduser().resolve()
     sqlite_file = zotero_dir / "zotero.sqlite"
     if not sqlite_file.is_file():
@@ -61,12 +70,47 @@ def import_zotero(
         db.scalars(select(Paper.file_sha256).where(Paper.library_id == library.id)).all()
     )
 
-    imported = duplicates = no_pdf = missing_files = notes_imported = 0
+    imported = duplicates = no_pdf = missing_files = notes_imported = fileless = 0
     collection_map: dict[int, Collection] = {}
+    known_titles = {
+        normalized_title(t)
+        for t in db.scalars(select(Paper.title).where(Paper.library_id == library.id))
+    } if include_fileless else set()
+
+    def attach_extras(paper: Paper, item: "ZoteroItem") -> None:
+        nonlocal notes_imported
+        item_type, details = itemtypes.from_zotero(item.type_name, item.fields)
+        itemtypes.set_details(db, paper, item_type, details)
+        if item.tags:
+            set_paper_tags(db, paper, item.tags)
+        note_text = "\n\n---\n\n".join(_html_to_text(n) for n in item.notes if n.strip())
+        if note_text.strip():
+            db.add(Note(user_id=user_id, paper_id=paper.id, content_md=note_text))
+            notes_imported += 1
+        for zotero_cid in item.collection_ids:
+            collection = _ensure_collection(db, library, zotero_cid, collections, collection_map)
+            if collection:
+                db.add(CollectionPaper(collection_id=collection.id, paper_id=paper.id))
 
     for item in items:
         if item.pdf_path is None:
-            no_pdf += 1
+            if not include_fileless:
+                no_pdf += 1
+                continue
+            meta = _item_meta(item, None)
+            key = normalized_title(meta["title"])
+            if key and key in known_titles:
+                duplicates += 1
+                continue
+            paper = create_fileless(db, library, meta, source="zotero")
+            if paper is None:
+                duplicates += 1
+                continue
+            known_titles.add(key)
+            fileless += 1
+            attach_extras(paper, item)
+            if fileless % 20 == 0:
+                db.commit()
             continue
         if not item.pdf_path.is_file() or (
             confine and not item.pdf_path.resolve().is_relative_to(zotero_dir)
@@ -82,18 +126,15 @@ def import_zotero(
         dest = _unique_destination(dest_root, item.pdf_path.name)
         shutil.copy2(item.pdf_path, dest)
 
-        extra = item.fields.get("extra", "")
-        arxiv_match = ARXIV_RE.search(extra) or ARXIV_RE.search(item.fields.get("url", ""))
-        year_match = YEAR_RE.search(item.fields.get("date", ""))
-
+        meta = _item_meta(item, dest.stem)
         paper = Paper(
             library_id=library.id,
-            title=item.fields.get("title", "") or dest.stem,
-            year=int(year_match.group()) if year_match else None,
-            venue=next((item.fields[f] for f in VENUE_FIELDS if item.fields.get(f)), None),
-            doi=item.fields.get("DOI") or None,
-            arxiv_id=arxiv_match.group(1) if arxiv_match else None,
-            abstract=item.fields.get("abstractNote") or None,
+            title=meta["title"],
+            year=meta["year"],
+            venue=meta["venue"],
+            doi=meta["doi"],
+            arxiv_id=meta["arxiv_id"],
+            abstract=meta["abstract"],
             file_path=dest.relative_to(library_root).as_posix(),
             file_sha256=file_hash,
             file_size=dest.stat().st_size,
@@ -105,21 +146,9 @@ def import_zotero(
         known_hashes.add(file_hash)
         imported += 1
 
+        known_titles.add(normalized_title(paper.title))
         fts.index_pdf(db, paper.id, dest)
-        if item.tags:
-            set_paper_tags(db, paper, item.tags)
-
-        note_text = "\n\n---\n\n".join(_html_to_text(n) for n in item.notes if n.strip())
-        if note_text.strip():
-            db.add(Note(user_id=user_id, paper_id=paper.id, content_md=note_text))
-            notes_imported += 1
-
-        for zotero_cid in item.collection_ids:
-            collection = _ensure_collection(
-                db, library, zotero_cid, collections, collection_map
-            )
-            if collection:
-                db.add(CollectionPaper(collection_id=collection.id, paper_id=paper.id))
+        attach_extras(paper, item)
 
         # Commit in batches so progress survives interruption and write
         # locks stay short during large imports.
@@ -134,6 +163,36 @@ def import_zotero(
         "missing_files": missing_files,
         "notes_imported": notes_imported,
         "collections_created": len(collection_map),
+        "imported_without_pdf": fileless,
+    }
+
+
+# Where each kind of item names its venue (journal, book, university…).
+TYPE_VENUE_FIELDS = {
+    "thesis": ("university",),
+    "report": ("institution", "publisher"),
+    "webpage": ("websiteTitle", "publicationTitle"),
+    "blogPost": ("blogTitle",),
+    "presentation": ("meetingName",),
+    "dataset": ("repository", "publisher"),
+    "computerProgram": ("repository", "company"),
+    "book": ("series",),
+}
+
+
+def _item_meta(item: "ZoteroItem", fallback_title: str | None) -> dict:
+    extra = item.fields.get("extra", "")
+    arxiv_match = ARXIV_RE.search(extra) or ARXIV_RE.search(item.fields.get("url", ""))
+    year_match = YEAR_RE.search(item.fields.get("date", ""))
+    venue_fields = TYPE_VENUE_FIELDS.get(item.type_name, VENUE_FIELDS)
+    return {
+        "title": item.fields.get("title", "") or fallback_title or "Untitled",
+        "authors": item.creators,
+        "year": int(year_match.group()) if year_match else None,
+        "venue": next((item.fields[f] for f in venue_fields if item.fields.get(f)), None),
+        "doi": item.fields.get("DOI") or None,
+        "arxiv_id": arxiv_match.group(1) if arxiv_match else None,
+        "abstract": item.fields.get("abstractNote") or None,
     }
 
 
@@ -164,13 +223,13 @@ def _query_items(conn: sqlite3.Connection, storage_dir: Path) -> list[ZoteroItem
     deleted = {row[0] for row in conn.execute("SELECT itemID FROM deletedItems")}
 
     items: dict[int, ZoteroItem] = {}
-    for item_id, key in conn.execute(
-        """SELECT i.itemID, i.key FROM items i
+    for item_id, key, type_name in conn.execute(
+        """SELECT i.itemID, i.key, t.typeName FROM items i
            JOIN itemTypes t ON t.itemTypeID = i.itemTypeID
            WHERE t.typeName NOT IN ('attachment', 'note', 'annotation')"""
     ):
         if item_id not in deleted:
-            items[item_id] = ZoteroItem(item_id=item_id, key=key)
+            items[item_id] = ZoteroItem(item_id=item_id, key=key, type_name=type_name)
 
     for item_id, name, value in conn.execute(
         """SELECT d.itemID, f.fieldName, v.value FROM itemData d

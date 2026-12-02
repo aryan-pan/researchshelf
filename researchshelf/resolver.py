@@ -14,7 +14,7 @@ import re
 import httpx
 from sqlalchemy.orm import Session
 
-from . import publishers
+from . import itemtypes, publishers
 from .config import Settings
 from .discovery import ARXIV_API, parse_arxiv_atom
 from .ingest import create_fileless, find_by_identifier, ingest_pdf
@@ -77,7 +77,23 @@ def _crossref_metadata(doi: str, timeout: float, enabled: bool = True) -> dict |
         "doi": doi,
         "arxiv_id": None,
         "abstract": re.sub(r"<[^>]+>", "", abstract).strip() or None,
+        "item_type": itemtypes.CROSSREF_TYPES.get(work.get("type") or "", "other"),
+        "details": {
+            "volume": work.get("volume"),
+            "issue": work.get("issue"),
+            "pages": work.get("page"),
+            "publisher": work.get("publisher"),
+            "isbn": (work.get("ISBN") or [None])[0],
+            "edition": work.get("edition-number"),
+        },
     }
+
+
+def _apply_type(db: Session, paper, meta: dict, arxiv_id: str | None) -> None:
+    item_type = meta.get("item_type") or ("preprint" if arxiv_id else None)
+    if item_type or meta.get("details"):
+        details = itemtypes.clean_fields(item_type or "article", meta.get("details") or {})
+        itemtypes.set_details(db, paper, item_type, details)
 
 
 def _unpaywall_pdf_url(doi: str, email: str, timeout: float) -> str | None:
@@ -193,6 +209,7 @@ def resolve_and_add(
         paper = create_fileless(db, library, meta, source="resolver")
         if paper is None:
             raise ResolveError("This paper is already in the library.", 409)
+        _apply_type(db, paper, meta, paper.arxiv_id)
         db.commit()
         db.refresh(paper)
         return paper
@@ -210,6 +227,7 @@ def resolve_and_add(
     paper.arxiv_id = arxiv_id or meta.get("arxiv_id") or paper.arxiv_id
     paper.abstract = meta.get("abstract") or paper.abstract
     paper.metadata_source = "resolver"
+    _apply_type(db, paper, meta, paper.arxiv_id)
     db.commit()
     db.refresh(paper)
     return paper
