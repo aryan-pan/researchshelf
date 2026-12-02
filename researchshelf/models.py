@@ -1003,3 +1003,74 @@ class ReviewerPoint(Base):
     response: Mapped[str] = mapped_column(Text, default="")
     status: Mapped[str] = mapped_column(String(16), default="open")
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class AuthorFollow(Base):
+    """An author a member follows (an OpenAlex author id); their new works
+    arrive in the member's alerts feed."""
+
+    __tablename__ = "author_follows"
+    __table_args__ = (UniqueConstraint("user_id", "openalex_id"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    openalex_id: Mapped[str] = mapped_column(String(40))
+    name: Mapped[str] = mapped_column(String(300))
+    orcid: Mapped[str] = mapped_column(String(40), default="")
+    institution: Mapped[str] = mapped_column(String(300), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    checked_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+
+class CitationWatch(Base):
+    """A paper a member wants to hear about when new work cites it."""
+
+    __tablename__ = "citation_watches"
+    __table_args__ = (UniqueConstraint("user_id", "paper_id"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    paper_id: Mapped[int] = mapped_column(ForeignKey("papers.id"), index=True)
+    openalex_id: Mapped[str] = mapped_column(String(40), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    checked_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+
+class AlertItem(Base):
+    """A work in a member's alerts feed: by a followed author, citing a
+    watched paper, or recommended from what they read. ``key`` is the
+    work's strongest identity key (see ``citations.match_keys``)."""
+
+    __tablename__ = "alert_items"
+    __table_args__ = (UniqueConstraint("user_id", "kind", "key"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    kind: Mapped[str] = mapped_column(String(16))
+    key: Mapped[str] = mapped_column(String(500))
+    source_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    title: Mapped[str] = mapped_column(Text)
+    authors_json: Mapped[str] = mapped_column(Text, default="[]")
+    year: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    venue: Mapped[str] = mapped_column(String(500), default="")
+    doi: Mapped[str] = mapped_column(String(255), default="")
+    arxiv_id: Mapped[str] = mapped_column(String(64), default="")
+    url: Mapped[str] = mapped_column(String(1000), default="")
+    abstract: Mapped[str] = mapped_column(Text, default="")
+    reason: Mapped[str] = mapped_column(Text, default="")
+    published: Mapped[str] = mapped_column(String(10), default="")
+    state: Mapped[str] = mapped_column(String(16), default="new")
+    added_paper_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    found_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class AlertCheck(Base):
+    """When a member's alerts were last refreshed."""
+
+    __tablename__ = "alert_checks"
+    __table_args__ = (UniqueConstraint("user_id"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    checked_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    report_json: Mapped[str] = mapped_column(Text, default="{}")

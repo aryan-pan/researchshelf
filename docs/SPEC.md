@@ -585,9 +585,36 @@ admin kill switch, on by default) and the `contact_email` polite-pool
 convention already used for OpenAlex; a lookup failure is logged and
 counted in the job report, never raised into the request.
 
+## For you: followed authors, citation alerts, recommendations
+
+Each member has a personal feed (`/alerts`, `alert_items`) filled from
+OpenAlex (`alerts.openalex_get` is the only network call):
+
+- **Followed authors** (`author_follows`): members search OpenAlex authors
+  by name (the paper page links each author to that search) and follow
+  one; new works by them arrive as *author* items.
+- **Citation watches** (`citation_watches`): "Watch for citations" on a
+  paper with a DOI or arXiv id; the work is resolved to its OpenAlex id
+  once, and new works citing it arrive as *citation* items.
+- **Recommendations**: OpenAlex's related-works links of the member's
+  most recently read, highlighted or annotated papers, ranked by how many
+  of them point to the same work (`alerts_recommendations_enabled`).
+
+A refresh looks back 120 days the first time and a week past the last
+check after that. Works already in any library the member can read never
+appear (matched by `citations.match_keys`); an item found again keeps its
+state, so dismissing is permanent. Items are filed into a library through
+the resolver (open-access PDF where legal), falling back to a
+metadata-only entry. Refreshes run on demand as a user-scoped job and in
+the background for every member with follows, watches or reading history
+(`alerts_interval_hours`, checked every `alerts_poll_seconds`); new
+author and citation items raise one `alerts` notification per member,
+updated in place. Off switch: `alerts_enabled` (privacy section; the
+outbound-services overview lists what is sent).
+
 ## Notifications
 
-Members hear about six kinds of events, each of which they can mute in
+Members hear about seven kinds of events, each of which they can mute in
 Settings › Notifications (`Prefs.muted_notifications`; a muted kind is
 never created, in the app or anywhere else):
 
@@ -605,6 +632,8 @@ never created, in the app or anywhere else):
   (one unread notification per project, updated in place).
 - **manuscript**: a review comment on a manuscript you wrote or are
   discussing (one unread notification per manuscript, updated in place).
+- **alerts**: new papers in your For you feed from followed authors or
+  citing watched papers (one unread notification, updated in place).
 
 Events call `notify.notify()` inside their own transaction. The bell in
 the top bar polls the unread count every minute (and when the tab becomes
@@ -789,6 +818,8 @@ the personal data export as `notebook.md`.
 | `notifications` | one row per notification per member: kind, title, body, SPA link, collapse key + count, read_at; pruned after `notify_retention_days` |
 | `notification_channels` | a member's delivery targets: kind (email/ntfy/webhook), URL, token, cadence, enabled, last sent, last error |
 | `paper_chunks` / `paper_vectors` | derived: page-tagged passages (with embeddings when on) and one normalized vector per paper and model; removed with the paper |
+| `author_follows` / `citation_watches` | a member's followed OpenAlex authors and the papers they watch for new citations, with last-checked times |
+| `alert_items` / `alert_checks` | a member's For you feed (kind, identity key, work metadata, reason, state new/seen/dismissed/added) and when it was last refreshed |
 | `session_infos` | one row per sign-in session (`auth_tokens` row): started, last used (refreshed at most once a minute), User-Agent; removed with its token |
 
 Papers are deduplicated within a library by file sha256; DOI/arXiv id are the
@@ -1085,6 +1116,16 @@ GET  /api/manuscripts/citekeys               paper id → citekey map
 GET  /api/manuscripts/citations              citekey → author-year label
 GET  /api/manuscripts/bibliography.bib       the generated references.bib
 GET  /api/citation-styles                    the citation styles a manuscript can use
+GET  /api/me/alerts/status                   For you: on/off, follows, watches, new counts, last check
+GET  /api/me/alerts                          feed (?kind=author|citation|recommended, ?state=inbox|added|dismissed)
+PATCH /api/me/alerts/{id}                    mark new / seen / dismissed
+POST /api/me/alerts/seen                     mark all (or one ?kind) seen
+POST /api/me/alerts/{id}/add                 file it in a library (resolver, else metadata-only)
+POST /api/me/alerts/refresh                  202 job: check authors, watches, recommendations now
+GET  /api/authors/search?q=                  OpenAlex author candidates to follow
+GET/POST /api/me/follows                     followed authors / follow one (DELETE .../{id})
+GET  /api/me/citation-watches                papers I watch for citations
+GET/PUT/DELETE /api/papers/{id}/citation-watch   my watch on this paper (needs a DOI or arXiv id)
 GET  /api/manuscripts/{id}/citations         in-text labels in the manuscript's style
 PUT  /api/manuscripts/{id}/style             editor: set the citation style
 GET/POST /api/manuscripts/{id}/versions      history (newest first) / name the current text
@@ -1200,6 +1241,10 @@ many cite them and added by identifier in one click).
   surname + year match, and superscript markers are not linked
   (`GET /api/papers/{id}/bibliography/lookup`).
 
+- For you: follow authors, get alerts when new work cites papers you
+  watch, and recommendations from what you read, in a personal feed with
+  one-click filing into a library.
+
 - Manuscripts: citation styles (APA, Chicago, Harvard, IEEE, Vancouver)
   for rich text, version history with diffs and restore, review comments
   on passages with resolve, and submission tracking with a status
@@ -1243,7 +1288,7 @@ many cite them and added by identifier in one click).
   and remote endpoints are disclosed before anything is sent.
 
 **Then — research intelligence**
-More discovery sources (OpenAlex author alerts, Crossref).
+More discovery sources (Crossref).
 
 **Later — collaboration**
 Reading groups with shared annotation threads; OIDC/SSO for
