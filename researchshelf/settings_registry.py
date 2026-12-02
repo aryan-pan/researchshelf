@@ -153,6 +153,12 @@ SECTIONS: tuple[Section, ...] = (
         "the app: email through your mail server, ntfy, or webhooks.",
     ),
     Section(
+        "backups",
+        "Backups",
+        "Automatic snapshots of the database and manuscript files, kept on this "
+        "server for restoring after a mistake or a corrupted disk.",
+    ),
+    Section(
         "jobs",
         "Jobs & automation",
         "Background work: watched folders and Zotero sync run on their own on a timer.",
@@ -811,6 +817,31 @@ SETTINGS: tuple[Setting, ...] = (
         "and webhook channels. Digests still send at most once per period. "
         "Takes effect after the current wait.",
         min=15, max=3600, unit="seconds", advanced=True,
+    ),
+    # ---------------- backups ----------------
+    Setting(
+        "backup_interval_hours", "int", "24", "backups", "Back up every",
+        "How often the server snapshots its database and manuscript files. 0 "
+        "turns automatic backups off; you can still take one by hand.",
+        min=0, max=720, unit="hours",
+    ),
+    Setting(
+        "backup_keep", "int", "7", "backups", "Backups to keep",
+        "Older backups beyond this many are deleted after each new one.",
+        min=1, max=365, unit="backups",
+    ),
+    Setting(
+        "backup_include_files", "bool", "0", "backups", "Include library PDFs",
+        "Also copy the PDFs of libraries whose folders the server manages. "
+        "Backups then grow with your libraries; libraries in folders you chose "
+        "yourself are never included.",
+    ),
+    Setting(
+        "backup_dir", "string", "", "backups", "Backup folder",
+        "Where backups are written, as a path on the server — a second disk or a "
+        "mounted NAS share protects against losing this one. Empty uses "
+        "backups/ inside the data directory.",
+        placeholder="/mnt/nas/researchshelf-backups", max_length=500, advanced=True,
     ),
     Setting(
         "watch_poll_seconds", "int", "60", "jobs", "Watched folders check",

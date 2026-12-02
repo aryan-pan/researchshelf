@@ -6,7 +6,7 @@ from fastapi.staticfiles import StaticFiles
 from sqlalchemy import create_engine, event
 from sqlalchemy.orm import sessionmaker
 
-from . import __version__, fts, inbox, notify, server_settings, sync, watch
+from . import __version__, backup, fts, inbox, notify, server_settings, sync, watch
 from .config import Settings, get_settings
 from .jobs import JobManager
 from .models import Base
@@ -16,6 +16,7 @@ from .routers import (
     auth,
     bibliography,
     claims,
+    data,
     evidence,
     libraries,
     manuscripts,
@@ -69,6 +70,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     watch.start_scheduler(app.state.sessionmaker, settings)
     inbox.start_scheduler(app.state.sessionmaker)
     notify.start_scheduler(app.state.sessionmaker)
+    backup.start_scheduler(app.state.sessionmaker, settings.data_dir)
 
     app.include_router(auth.router)
     app.include_router(libraries.router)
@@ -88,6 +90,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(claims.router)
     app.include_router(bibliography.router)
     app.include_router(notifications.router)
+    app.include_router(data.router)
 
     @app.get("/api/health", tags=["meta"])
     def health() -> dict:

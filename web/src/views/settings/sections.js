@@ -12,6 +12,7 @@ export const ACCOUNT_PAGES = [
   { id: 'sessions', title: 'Sessions', description: "Every browser and device you're signed in on.", keywords: 'sessions devices browsers sign out everywhere logout revoke' },
   { id: 'api-keys', title: 'API keys', description: 'Long-lived keys for agents, scripts and the browser connector.', keywords: 'api keys tokens integrations scripts revoke' },
   { id: 'agents', title: 'Connect an agent', description: 'MCP, the Zotero browser connector, and plain REST.', keywords: 'mcp claude agent connector zotero browser capture curl rest brief' },
+  { id: 'data', title: 'Your data', description: 'Download everything you have put into ResearchShelf.', keywords: 'export download takeout backup my data zip bibtex notes highlights leave' },
   { id: 'workspaces', title: 'Libraries & projects', description: 'Where each library and project keeps its own settings.', keywords: 'library project settings members watch folder zotero sync share folder' },
 ]
 
@@ -117,6 +118,7 @@ export const SECTION_EXTRAS = {
   privacy: 'external services outbound hosts what is sent remote privacy offline table',
   sharing: 'share links public revoke views expiry',
   jobs: 'recent jobs automation watch folders zotero sync last run next run errors',
+  backups: 'backup now download restore snapshot database',
 }
 
 export function serverPages(schema) {

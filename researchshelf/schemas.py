@@ -1160,3 +1160,40 @@ class ChannelsOverview(BaseModel):
     email_address: str
     push_allowed: bool
     links_included: bool
+
+
+class ZoteroUploadOut(BaseModel):
+    upload_id: str
+
+
+class ZoteroUploadBatch(BaseModel):
+    received: int
+
+
+class ExportRequest(BaseModel):
+    include_pdfs: bool = False
+
+
+class ExportInfo(BaseModel):
+    """The member's latest personal export, if one is waiting."""
+
+    ready: bool
+    created_at: datetime | None = None
+    bytes: int = 0
+
+
+class BackupOut(BaseModel):
+    name: str
+    bytes: int
+    created_at: datetime
+
+
+class BackupList(BaseModel):
+    folder: str
+    interval_hours: int
+    keep: int
+    backups: list[BackupOut]
+
+
+class BackupRequest(BaseModel):
+    include_files: bool | None = None

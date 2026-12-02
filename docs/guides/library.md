@@ -25,6 +25,11 @@ portable — deleting ResearchShelf leaves a folder of PDFs.
   [browser connector](zotero.md#capture-from-the-browser) or one click on
   the paper page.
 - **Zotero** — [import, sync, or capture](zotero.md).
+- **Reference files** — Library → Import → "From a reference file" takes a
+  BibTeX, RIS or CSL-JSON export from Mendeley, EndNote, Paperpile, JabRef
+  or anywhere else. Entries arrive as metadata-only (attach PDFs later),
+  keywords become tags and notes in the file become your notes; anything
+  already in the library is skipped.
 
 ## Organizing
 
@@ -70,6 +75,11 @@ your notes+highlights as one Markdown review document. Each paper also
 has one-click `\cite{key}` / BibTeX copy, and **⇓ Highlighted PDF**
 downloads the PDF with everyone's highlights embedded as standard PDF
 annotations.
+
+**Settings › Your data** builds one zip of everything you've put in:
+every library's references (BibTeX, CSL-JSON), your notes and highlights,
+project briefs, your manuscripts and their files, and optionally the
+PDFs.
 
 ## OCR requirements
 
