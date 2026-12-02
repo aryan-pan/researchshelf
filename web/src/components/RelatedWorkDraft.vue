@@ -119,7 +119,7 @@ function byline(paper) {
         with a model running on this server through Ollama, so drafts never
         leave your lab's hardware.
         <router-link v-if="currentUser?.is_admin" to="/settings/writing" @click="close">
-          Open Writing assistant settings
+          Open AI & writing assistant settings
         </router-link>
         <template v-else>Ask your server admin to turn it on.</template>
       </p>

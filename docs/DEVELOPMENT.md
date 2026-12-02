@@ -53,7 +53,9 @@ HTTP clients of that same API and run on other machines.
 | `tts.py` | Narration: text cleanup, sentence chunking, providers (kokoro/openai/elevenlabs), transcript sidecar |
 | `latex.py` | Manuscript compile: engine detection (tectonic+bwrap/latexmk/pdflatex), generated `references.bib`, confined scratch-dir compile (TeX Live paranoid env, tectonic in a bwrap sandbox) |
 | `manuscript_audit.py` | Pre-submission audit: LaTeX cite-key parsing, unresolved keys, cited retractions/supersessions, uncited project papers |
-| `llm.py` | Writing-assistant client: providers (ollama / openai_compatible), `readiness`, `is_remote` (disclosure), key masking, `embed` (embedding model on the same endpoint); `_post_json` is the one network call |
+| `llm.py` | AI client: providers (ollama / openai_compatible / openai / anthropic, plus a member's chatgpt plan), `for_user` (lays a member's own connection over the server settings as `member_ai_*`), `chat_config`, `readiness`, `is_remote` (disclosure), key masking, `embed` (always the server's endpoint); `_post_json` and `_anthropic_message` (official SDK) are the network calls |
+| `chatgpt.py` | A member's ChatGPT plan: Sign in with ChatGPT (PKCE, agent registration, pasted loopback callback), token refresh and revocation, model list, Responses API streaming; `_post_form`, `_get_json`, `_stream` are the network calls |
+| `explain.py` | “Explain this” in the reader: page-context gathering and the explain/define/simplify/translate prompts |
 | `semantic.py` | Passages (`paper_chunks`, page-tagged, rebuilt on file change), embeddings and paper vectors, cosine search/similar, retrieval for questions (semantic or BM25 fallback), grounded answers with `[n]` citation checking, background indexer |
 | `drafting.py` | Grounded related-work drafts: paper selection via `papers_with_citekeys`, the caller's own notes/highlights as context, post-generation citation grounding |
 | `study.py` | Study tools: model-written summaries and cards from a paper's page-tagged passages, cloze cards from highlights, `parse_cards` (JSON or Q:/A:), SM-2 `review`, merge hook |
@@ -73,7 +75,7 @@ HTTP clients of that same API and run on other machines.
 | `connector.py` | Zotero browser-connector relay CLI (port 23119 protocol → REST API) |
 | `mcp_server.py` | MCP server CLI (FastMCP tools → REST API) |
 | `bibliography.py` | A paper's own reference section → cached entries (`PaperBibliography`, job-built, keyed to the PDF hash); in-text marker → entry mapping (numbered; unique surname+year); entry → work via `match_keys`, scoped to the caller's libraries |
-| `routers/` | `auth`, `libraries` (+`collections_router`), `papers` (+`attachments_router`), `annotations`, `projects`, `manuscripts`, `me`, `notifications`, `notebook`, `review` (domain, protocol, screening, PRISMA, matrix), `semantic` (search, similar, index, ask), `manuscript_history` (styles, versions, comments, submissions), `alerts` (feed, follows, citation watches), `study` (summaries, flashcards), `sso` (sign-on start, callback, exchange), `data` (exports, backups), `admin` |
+| `routers/` | `auth`, `libraries` (+`collections_router`), `papers` (+`attachments_router`), `annotations`, `projects`, `manuscripts`, `me`, `notifications`, `notebook`, `review` (domain, protocol, screening, PRISMA, matrix), `semantic` (search, similar, index, ask), `manuscript_history` (styles, versions, comments, submissions), `alerts` (feed, follows, citation watches), `study` (summaries, flashcards), `ai` (members' AI connections, explain), `sso` (sign-on start, callback, exchange), `data` (exports, backups), `admin` |
 
 ## Frontend map (`web/src/`)
 
@@ -234,6 +236,12 @@ parser against canned payloads.
 actor_id=…)` where the event happens (before its commit, after its rows
 are complete — `notify` queries and so autoflushes), and give it an icon
 in `NotificationBell.vue`.
+
+**New AI feature**: get settings with `llm.for_user(db, user.id)` in the
+request (it resolves the member's own connection and refreshes a ChatGPT
+token), check `llm.readiness(conf)` (422 with its reason), and call
+`llm.complete(conf, system, prompt)` inside a job. Hide the UI entry
+point unless `GET /api/me/ai` says `ready`.
 
 **New MCP tool**: add to `mcp_server.py` with a docstring (that's the
 tool description), route errors through `check()` so API messages reach
