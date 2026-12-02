@@ -1,4 +1,4 @@
-from conftest import auth
+from conftest import auth, refresh_inbox
 from fastapi.testclient import TestClient
 
 
@@ -171,9 +171,7 @@ def test_discovery_toggle_gates_refresh(client: TestClient, admin_token: str, mo
               "crossref_enabled": "", "discovery_enabled": "0"},
         headers=auth(admin_token),
     )
-    result = client.post(
-        f"/api/projects/{project['id']}/refresh", headers=auth(admin_token)
-    ).json()
+    result = refresh_inbox(client, admin_token, project)
     assert result == {"added": 0, "duplicates": 0}
 
     client.put(
@@ -182,9 +180,7 @@ def test_discovery_toggle_gates_refresh(client: TestClient, admin_token: str, mo
               "crossref_enabled": "", "discovery_enabled": "1"},
         headers=auth(admin_token),
     )
-    result = client.post(
-        f"/api/projects/{project['id']}/refresh", headers=auth(admin_token)
-    ).json()
+    result = refresh_inbox(client, admin_token, project)
     assert result["added"] == 1
 
 

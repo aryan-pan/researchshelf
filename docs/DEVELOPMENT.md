@@ -38,6 +38,7 @@ HTTP clients of that same API and run on other machines.
 | `resolver.py` | Add-by-identifier: parse DOI/arXiv → metadata (arXiv/Crossref/publishers) → OA PDF (arXiv/Unpaywall) or fileless |
 | `publishers.py` | Elsevier/Springer/IEEE metadata by API key (resolver fallback) |
 | `discovery.py` | Project-inbox sources: arXiv search, OpenAlex search, RSS/Atom feed parsing |
+| `inbox.py` | Project inbox: deduplicating suggestion insert, `refresh_project_inbox` (one discovery run, serialized per project), and the background scheduler for stale inboxes |
 | `citations.py` | Reference fetching (Semantic Scholar → GROBID fallback), graph building (edges resolved at query time by `match_keys`, the shared DOI/arXiv/normalized-title work matcher) |
 | `gaps.py` | Project citation gaps: groups stored references by `citations.match_keys`, drops what the caller's libraries already hold, ranks by how many project papers cite them |
 | `claims.py` | Project claim ledger: claims + evidence links serialized with per-caller redaction (`claims_for`, `claims_markdown` for the brief) and the lifecycle hooks called by project delete, highlight delete and duplicate merge |
@@ -206,7 +207,7 @@ pattern in LibraryView or the compile flow in ManuscriptView.
 
 **New discovery source**: fetcher + parser in `discovery.py` (fail-soft,
 returns suggestion dicts with `source` set), merge its results in
-`refresh_project`, stub it in the conftest autouse fixture, test the
+`inbox.refresh_project_inbox`, stub it in the conftest autouse fixture, test the
 parser against canned payloads.
 
 **New MCP tool**: add to `mcp_server.py` with a docstring (that's the

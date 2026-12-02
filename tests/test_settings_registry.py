@@ -7,7 +7,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
-from conftest import auth, make_pdf, scan, wait_job
+from conftest import auth, make_pdf, refresh_inbox, scan, wait_job
 from fastapi.testclient import TestClient
 from test_api import create_library, create_member
 from test_related_work import FakeModel, _configure, _keys, _manuscript
@@ -332,7 +332,7 @@ def test_discovery_sources_limits_and_staleness(client, admin_token, monkeypatch
         client, admin_token,
         discovery_openalex_enabled="0", discovery_max_results="3", discovery_stale_hours="24",
     )
-    client.post(f"/api/projects/{project['id']}/refresh", headers=auth(admin_token))
+    refresh_inbox(client, admin_token, project)
     assert [name for name, _ in calls] == ["arxiv"]
     assert calls[0][1]["max_results"] == 3
     fetched = client.get(f"/api/projects/{project['id']}", headers=auth(admin_token)).json()

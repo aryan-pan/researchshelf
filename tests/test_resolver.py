@@ -1,7 +1,7 @@
 from pathlib import Path
 
 import pytest
-from conftest import auth, use_real_fetcher
+from conftest import auth, refresh_inbox, use_real_fetcher
 from fastapi.testclient import TestClient
 from test_api import create_library
 from test_uploads import pdf_bytes
@@ -154,9 +154,7 @@ def test_refresh_merges_openalex_and_arxiv(
     project = client.post(
         "/api/projects", json={"name": "P", "keywords": "attention"}, headers=auth(admin_token)
     ).json()
-    result = client.post(
-        f"/api/projects/{project['id']}/refresh", headers=auth(admin_token)
-    ).json()
+    result = refresh_inbox(client, admin_token, project)
     assert result["added"] == 2
     sources = {
         s["source"]
