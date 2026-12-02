@@ -359,6 +359,56 @@ selected papers' abstracts and the writer's notes and highlights are sent
 to that host. An unreachable or misconfigured model is reported in plain
 language in the job report, not as a job failure.
 
+### Citation styles
+
+Rich-text manuscripts pick a citation style (`manuscript_styles`; no row
+means the original author–year format, so older drafts render
+unchanged): APA 7th, Chicago author–date, Harvard, IEEE or Vancouver. The
+style drives the preview's in-text labels, the Word export's labels and
+ordered reference list, and the natbib options and `.bst` a PDF compile
+uses (`ieeetr`/`unsrtnat` with `[numbers]` for numeric styles). Numeric
+styles number works by first citation; the editor renumbers live as the
+text changes. A manuscript started in a project whose domain prescribes a
+style (biomedical → Vancouver, CS → IEEE, …) starts in it. LaTeX
+manuscripts keep their own `\bibliographystyle`.
+
+### Version history
+
+Every save records the text (`manuscript_versions`). Saves by the same
+writer closer together than `manuscript_version_gap_minutes` fold into one
+version, so history follows writing sessions rather than keystrokes; a
+manuscript's first edit records the text it replaces. Automatic versions
+past `manuscript_versions_kept` are pruned; **named** versions, the
+version a submission sent, and the safety copy taken before a restore are
+kept. The History dialog shows a line diff between any version and the
+current text; restoring keeps the replaced text as a named version, so a
+restore can itself be undone.
+
+### Review comments
+
+Anyone who can read a manuscript (its author, and the members of the
+project it belongs to — viewers included) can comment, optionally on a
+quoted passage (select text, then open Comments); clicking the quote
+selects it in the editor. Threads have one level of replies; the
+commenter or anyone who can edit resolves them, and a new reply reopens a
+resolved thread. Commenters edit only their own words; the manuscript's
+author may delete any comment. Project viewers open the editor
+read-only. New comments notify the author and everyone already in the
+discussion (`manuscript` notification kind).
+
+### Submissions and peer review
+
+Each manuscript keeps a list of submissions (`manuscript_submissions`):
+venue, manuscript number, submission-system link, notes and a status
+(planned → submitted → under review → revisions requested → resubmitted →
+accepted/rejected/withdrawn/published). Every status change is logged with
+a date and note (`submission_events`); sending or resending keeps a named
+version of exactly what was sent, linked from the submission. Reviewer
+comments are pasted per reviewer and round and split into points
+(numbered or bulleted items, else paragraphs; `reviewer_points`), each
+with a status and the authors' response, and the **response-to-reviewers
+letter** is generated from them as Markdown (all rounds or one).
+
 ## Listening — text-to-speech narration
 
 Any paper with a PDF can be narrated and played like an audiobook from its
@@ -537,7 +587,7 @@ counted in the job report, never raised into the request.
 
 ## Notifications
 
-Members hear about four kinds of events, each of which they can mute in
+Members hear about six kinds of events, each of which they can mute in
 Settings › Notifications (`Prefs.muted_notifications`; a muted kind is
 never created, in the app or anywhere else):
 
@@ -551,6 +601,10 @@ never created, in the app or anywhere else):
 - **membership**: being added to a library or project.
 - **integrity**: a paper in your library newly marked retracted, or a
   published version found for a preprint (once per finding).
+- **notebook**: a new notebook entry shared with one of your projects
+  (one unread notification per project, updated in place).
+- **manuscript**: a review comment on a manuscript you wrote or are
+  discussing (one unread notification per manuscript, updated in place).
 
 Events call `notify.notify()` inside their own transaction. The bell in
 the top bar polls the unread count every minute (and when the tab becomes
@@ -722,6 +776,10 @@ the personal data export as `notebook.md`.
 | `paper_references` | outgoing references per paper as raw DOI/arXiv identifiers |
 | `paper_audio` | one TTS narration per paper: file path under the data dir, provider, voice |
 | `manuscripts` | LaTeX sources: owner, optional project, content, compile timestamp |
+| `manuscript_styles` | a rich-text manuscript's citation style (no row = author–year) |
+| `manuscript_versions` | saved texts: auto (session-folded, pruned) or named, author, timestamps |
+| `manuscript_comments` | review threads: author, optional quoted passage, replies (`parent_id`), resolved by/at |
+| `manuscript_submissions` / `submission_events` / `reviewer_points` | submissions (venue, status, dates, sent version), their status timeline, and reviewer points with responses |
 | `saved_searches` | per-user named library searches (query, status, tag, collection) |
 | `project_feeds` | RSS/Atom subscriptions feeding project inboxes |
 | `paper_retractions` | one row per checked paper: retracted/clear, source, source URL, checked_at |
@@ -1026,6 +1084,19 @@ GET  /api/manuscripts/{id}/docx              download the Word export
 GET  /api/manuscripts/citekeys               paper id → citekey map
 GET  /api/manuscripts/citations              citekey → author-year label
 GET  /api/manuscripts/bibliography.bib       the generated references.bib
+GET  /api/citation-styles                    the citation styles a manuscript can use
+GET  /api/manuscripts/{id}/citations         in-text labels in the manuscript's style
+PUT  /api/manuscripts/{id}/style             editor: set the citation style
+GET/POST /api/manuscripts/{id}/versions      history (newest first) / name the current text
+GET/PATCH/DELETE /api/manuscripts/{id}/versions/{v}  one version with its text / (re)name / delete (owner; not a sent version)
+POST /api/manuscripts/{id}/versions/{v}/restore      editor: make it the text (keeps the replaced text)
+GET/POST /api/manuscripts/{id}/comments      review threads / comment or reply (any reader)
+PATCH/DELETE /api/manuscripts/{id}/comments/{c}      edit own; resolve/reopen; delete
+GET/POST /api/manuscripts/{id}/submissions   submissions with timeline and points / add (editor)
+PATCH/DELETE /api/manuscripts/{id}/submissions/{s}   edit, change status (logged; sending keeps the version)
+POST /api/manuscripts/{id}/submissions/{s}/points     reviewer points (split=true parses a pasted review)
+PATCH/DELETE /api/manuscripts/{id}/submissions/{s}/points/{p}   response / status
+GET  /api/manuscripts/{id}/submissions/{s}/response.md   the response-to-reviewers letter (?round=)
 ```
 
 ## Web UI
@@ -1128,6 +1199,12 @@ many cite them and added by identifier in one click).
   entry number; author–year markers resolve only on a unique
   surname + year match, and superscript markers are not linked
   (`GET /api/papers/{id}/bibliography/lookup`).
+
+- Manuscripts: citation styles (APA, Chicago, Harvard, IEEE, Vancouver)
+  for rich text, version history with diffs and restore, review comments
+  on passages with resolve, and submission tracking with a status
+  timeline, the version sent, reviewer points and a generated
+  response-to-reviewers letter.
 
 - Semantic search, similar papers, and asking questions of a paper or a
   whole project, answered from retrieved passages with page-level

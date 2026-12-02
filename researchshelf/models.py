@@ -896,3 +896,110 @@ class PaperVector(Base):
     model: Mapped[str] = mapped_column(String(200))
     vector: Mapped[bytes] = mapped_column(LargeBinary)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class ManuscriptStyle(Base):
+    """The citation style a manuscript's preview, Word export and PDF use
+    (see ``citestyles.py``). No row means the original author–year format."""
+
+    __tablename__ = "manuscript_styles"
+    __table_args__ = (UniqueConstraint("manuscript_id"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    manuscript_id: Mapped[int] = mapped_column(ForeignKey("manuscripts.id"), index=True)
+    style: Mapped[str] = mapped_column(String(40))
+
+
+class ManuscriptVersion(Base):
+    """A saved state of a manuscript's text. ``auto`` versions follow
+    editing sessions (one per author per quiet gap) and are pruned past the
+    retention count; ``named`` versions (and ones made at submission) are
+    kept until deleted."""
+
+    __tablename__ = "manuscript_versions"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    manuscript_id: Mapped[int] = mapped_column(ForeignKey("manuscripts.id"), index=True)
+    author_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    kind: Mapped[str] = mapped_column(String(16), default="auto")
+    label: Mapped[str] = mapped_column(String(200), default="")
+    content: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class ManuscriptComment(Base):
+    """A review comment on a manuscript, optionally anchored to a quoted
+    passage, with one level of replies. Resolving closes the thread."""
+
+    __tablename__ = "manuscript_comments"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    manuscript_id: Mapped[int] = mapped_column(ForeignKey("manuscripts.id"), index=True)
+    author_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    parent_id: Mapped[int | None] = mapped_column(
+        ForeignKey("manuscript_comments.id"), nullable=True, index=True
+    )
+    quote: Mapped[str] = mapped_column(Text, default="")
+    body: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    resolved_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    resolved_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+
+
+class ManuscriptSubmission(Base):
+    """One submission of a manuscript to a venue, with its status and the
+    version of the text that was sent."""
+
+    __tablename__ = "manuscript_submissions"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    manuscript_id: Mapped[int] = mapped_column(ForeignKey("manuscripts.id"), index=True)
+    venue: Mapped[str] = mapped_column(String(300))
+    status: Mapped[str] = mapped_column(String(32), default="planned")
+    submitted_on: Mapped[str] = mapped_column(String(10), default="")
+    decision_on: Mapped[str] = mapped_column(String(10), default="")
+    reference: Mapped[str] = mapped_column(String(200), default="")
+    url: Mapped[str] = mapped_column(String(1000), default="")
+    notes: Mapped[str] = mapped_column(Text, default="")
+    version_id: Mapped[int | None] = mapped_column(
+        ForeignKey("manuscript_versions.id"), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class SubmissionEvent(Base):
+    """A status change in a submission's timeline."""
+
+    __tablename__ = "submission_events"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    submission_id: Mapped[int] = mapped_column(
+        ForeignKey("manuscript_submissions.id"), index=True
+    )
+    status: Mapped[str] = mapped_column(String(32))
+    on: Mapped[str] = mapped_column(String(10))
+    note: Mapped[str] = mapped_column(Text, default="")
+    user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class ReviewerPoint(Base):
+    """One point a peer reviewer raised on a submission, and the authors'
+    response to it (for the response-to-reviewers letter)."""
+
+    __tablename__ = "reviewer_points"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    submission_id: Mapped[int] = mapped_column(
+        ForeignKey("manuscript_submissions.id"), index=True
+    )
+    round: Mapped[int] = mapped_column(Integer, default=1)
+    reviewer: Mapped[str] = mapped_column(String(100), default="Reviewer 1")
+    position: Mapped[int] = mapped_column(Integer, default=0)
+    comment: Mapped[str] = mapped_column(Text)
+    response: Mapped[str] = mapped_column(Text, default="")
+    status: Mapped[str] = mapped_column(String(16), default="open")
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
