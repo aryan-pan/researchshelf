@@ -41,6 +41,9 @@ primitive — not an add-on.
   filterable in the library view
 - **Full-text search inside the PDFs** (SQLite FTS5) with match snippets —
   "which paper mentioned X?" is one search box away, alongside metadata search
+- **Systematic reviews in any project**: protocol, blind two-reviewer
+  screening with conflicts and agreement, PRISMA diagram, a literature
+  matrix, and field presets (PubMed for biomedical and psychology)
 - **Research notebook**: a dated log of reading notes, experiments,
   meetings and ideas, private or shared with a project, linking papers
   (with backlinks on each paper)

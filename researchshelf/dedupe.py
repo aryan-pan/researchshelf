@@ -14,7 +14,7 @@ from pathlib import Path
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from . import fts, notebook
+from . import fts, notebook, review
 from .claims import repoint_paper_evidence
 from .models import (
     Annotation,
@@ -174,6 +174,7 @@ def _merge_one(db: Session, keep: Paper, merged: Paper, data_dir: Path) -> None:
     _move_or_drop(db, PaperFile, "file_sha256", keep.id, merged.id)
     repoint_paper_evidence(db, keep.id, merged.id)
     notebook.repoint_paper(db, keep.id, merged.id)
+    review.repoint_paper(db, keep.id, merged.id)
 
     # References: keep the keeper's list if it has one.
     keep_has_refs = (

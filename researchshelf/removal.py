@@ -23,6 +23,7 @@ from .models import (
     AnnotationComment,
     CollectionPaper,
     Library,
+    MatrixCell,
     Note,
     NotebookPaper,
     Notification,
@@ -41,6 +42,8 @@ from .models import (
     ProjectSuggestion,
     ReadingState,
     RemovedFile,
+    ScreeningDecision,
+    ScreeningResolution,
 )
 
 _DESCRIBES_PAPER = (
@@ -56,6 +59,9 @@ _DESCRIBES_PAPER = (
     PaperBibliography,
     PaperDetail,
     NotebookPaper,
+    ScreeningDecision,
+    ScreeningResolution,
+    MatrixCell,
 )
 
 
