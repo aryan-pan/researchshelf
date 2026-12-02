@@ -18,7 +18,7 @@ const CADENCES = [
   { value: 'daily', label: 'Daily digest' },
   { value: 'weekly', label: 'Weekly digest' },
 ]
-const KIND_LABEL = { email: 'Email', ntfy: 'ntfy', webhook: 'Webhook' }
+const KIND_LABEL = { email: 'Email', ntfy: 'ntfy', webhook: 'Webhook', browser: 'Browser' }
 
 const muted = computed(() => new Set(prefs.value.muted_notifications || []))
 const hasEmail = computed(() => overview.value?.channels.some((c) => c.kind === 'email'))
@@ -51,8 +51,51 @@ async function setMuted(kind, on) {
   }
 }
 
+const pushSupported = 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window
+const browserBusy = ref(false)
+const isIos = /iPhone|iPad/.test(navigator.userAgent)
+const browserNote = ref('')
+
+function keyBytes(base64url) {
+  const raw = atob(base64url.replace(/-/g, '+').replace(/_/g, '/'))
+  return Uint8Array.from(raw, (c) => c.charCodeAt(0))
+}
+
+async function enableBrowser() {
+  browserBusy.value = true
+  browserNote.value = ''
+  error.value = ''
+  try {
+    const permission = await Notification.requestPermission()
+    if (permission !== 'granted') {
+      browserNote.value = 'Your browser blocked notifications for this site. Allow them in its site settings, then try again.'
+      return
+    }
+    const registration = await navigator.serviceWorker.ready
+    let subscription = await registration.pushManager.getSubscription()
+    if (!subscription) {
+      subscription = await registration.pushManager.subscribe({
+        userVisibleOnly: true, applicationServerKey: keyBytes(overview.value.browser_key),
+      })
+    }
+    const json = subscription.toJSON()
+    const channel = await api('/api/me/notification-channels', {
+      method: 'POST',
+      body: { kind: 'browser', target: json.endpoint, p256dh: json.keys.p256dh, auth: json.keys.auth },
+    })
+    overview.value.channels = [...overview.value.channels.filter((c) => c.id !== channel.id), channel]
+    message.value = 'Notifications are on in this browser. Send a test to check.'
+  } catch (e) {
+    error.value = `This browser couldn't turn on notifications (${e.message || 'no push service'}). Try again, or use another browser.`
+  } finally {
+    browserBusy.value = false
+  }
+}
+
 function describe(channel) {
   if (channel.kind === 'email') return overview.value.email_address
+  if (channel.kind === 'browser') return channel.label || 'A browser'
+
   return channel.target
 }
 
@@ -175,6 +218,23 @@ async function test(channel) {
     </ul>
     <p v-else class="muted small">Only in the app for now.</p>
 
+    <div v-if="overview.browser_allowed" class="browser-row">
+      <div>
+        <strong>This browser</strong>
+        <p class="muted small">
+          System notifications from your browser, even with ResearchShelf closed.
+          They travel encrypted through your browser maker's push service.
+        </p>
+        <p v-if="!pushSupported" class="muted small">
+          This browser can't receive push notifications<template v-if="isIos"> — on iPhone and iPad, add ResearchShelf to your Home Screen first</template>.
+        </p>
+        <p v-if="browserNote" class="error-text small">{{ browserNote }}</p>
+      </div>
+      <button v-if="pushSupported" type="button" class="btn" :disabled="browserBusy" @click="enableBrowser">
+        {{ browserBusy ? 'Turning on…' : '🔔 Notify me in this browser' }}
+      </button>
+    </div>
+
     <form v-if="addableKinds.length" class="add-form" @submit.prevent="addChannel()">
       <div class="add-row">
         <label class="visually-hidden" for="nc-kind">Channel type</label>
@@ -241,4 +301,6 @@ async function test(channel) {
 .add-row input { flex: 1; min-width: 200px; }
 .add-row select, .channel-actions select { width: auto; flex: none; }
 .email-note { flex: 1; }
+.browser-row { display: flex; gap: 12px; align-items: center; justify-content: space-between; flex-wrap: wrap; border-top: 1px solid var(--border); padding: 12px 0; margin-top: 6px; }
+.browser-row p { margin: 2px 0 0; }
 </style>

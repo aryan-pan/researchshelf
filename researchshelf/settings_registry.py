@@ -869,6 +869,23 @@ SETTINGS: tuple[Setting, ...] = (
         depends_on="notify_push_enabled",
     ),
     Setting(
+        "notify_browser_enabled", "bool", "1", "delivery", "Browser notifications",
+        "Members can get notifications as system notifications from their "
+        "browser, even with ResearchShelf closed. Messages go through the push "
+        "service of each member's browser (Google, Mozilla, Apple or Microsoft), "
+        "end-to-end encrypted so that service cannot read them; it sees only "
+        "when a message is sent. " + _ON_OFF_HELP,
+        external=True,
+    ),
+    Setting(
+        "push_contact", "string", "", "delivery", "Contact for push services",
+        "A mailto: address or https:// page that browser push services can "
+        "use to reach whoever runs this server if its messages cause trouble. "
+        "Empty uses the public address above, or a placeholder.",
+        depends_on="notify_browser_enabled", placeholder="mailto:admin@your-lab.edu",
+        max_length=300, advanced=True,
+    ),
+    Setting(
         "notify_retention_days", "int", "90", "delivery", "Keep notifications for",
         "Notifications older than this are deleted, read or not.",
         min=7, max=3650, unit="days", advanced=True,
@@ -954,6 +971,17 @@ SERVICES: tuple[ExternalService, ...] = (
         "members enter.",
         ("notify_push_enabled", "notify_push_members"),
         switches=("notify_push_enabled",),
+    ),
+    ExternalService(
+        "notify_browser", "Browser push services",
+        ("fcm.googleapis.com", "push.services.mozilla.com", "push.apple.com",
+         "notify.windows.com"),
+        "Showing members' notifications as system notifications in the browsers "
+        "they turned them on in.",
+        "End-to-end encrypted notification text the push service cannot read; "
+        "it sees the timing and size of each message.",
+        ("notify_browser_enabled", "push_contact"),
+        switches=("notify_browser_enabled",),
     ),
     ExternalService(
         "crossref_metadata", "Crossref metadata", ("api.crossref.org",),

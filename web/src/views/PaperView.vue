@@ -9,6 +9,7 @@ import AskPanel from '../components/AskPanel.vue'
 import PaperSummary from '../components/PaperSummary.vue'
 import PaperFlashcards from '../components/PaperFlashcards.vue'
 import { loadSemanticStatus, semanticStatus } from '../semantic.js'
+import { isSaved, offlineSupported, removeOffline, saveOffline } from '../offline.js'
 import { loadItemTypes, typeInfo, typeLabel } from '../itemTypes.js'
 
 const props = defineProps({ id: String })
@@ -424,6 +425,19 @@ onMounted(loadItemTypes)
 const backlinks = ref([])
 const similar = ref([])
 const alertsOn = ref(false)
+const offlineBusy = ref(false)
+
+async function toggleOffline() {
+  offlineBusy.value = true
+  try {
+    if (isSaved(paper.value.id)) await removeOffline(paper.value.id)
+    else await saveOffline(paper.value)
+  } catch (e) {
+    reportError(e, "Couldn't save the paper for offline reading")
+  } finally {
+    offlineBusy.value = false
+  }
+}
 loadSemanticStatus()
 const citationWatch = ref(null)
 onMounted(async () => {
@@ -616,6 +630,12 @@ async function saveEdit() {
         title="The PDF with everyone's highlights embedded as standard annotations"
         @click="downloadBlob(`/api/papers/${id}/export.pdf`, `${paper.title.slice(0, 60)}-annotated.pdf`)"
       >⇓ Highlighted PDF</button>
+      <button
+        v-if="paper.file_path && offlineSupported" class="btn btn-ghost" :disabled="offlineBusy"
+        :aria-pressed="isSaved(paper.id)"
+        title="Keep the PDF and your highlights in this browser to read without a connection"
+        @click="toggleOffline"
+      >{{ offlineBusy ? 'Saving…' : isSaved(paper.id) ? '✓ Available offline' : '⤓ Save offline' }}</button>
     </div>
     <p v-if="pdfError" class="error-text small pdf-error">{{ pdfError }}</p>
 
