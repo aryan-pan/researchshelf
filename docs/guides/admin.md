@@ -15,6 +15,24 @@ created on a server is the **root admin**.
 - **Projects and manuscripts** are personal to their creator today;
   shared projects are on the roadmap.
 
+## Single sign-on
+
+To let people sign in with their university or company account, register
+ResearchShelf as an application (an OpenID Connect client) with your
+identity provider — Keycloak, Authentik, Google Workspace, Microsoft
+Entra ID, Okta and others work. Use the redirect address
+`https://<your server>/api/auth/sso/callback` (set **Server address** in
+General first so it is exact). Then, in **Settings › Single sign-on**,
+turn it on and enter the issuer URL, client ID and (if the provider
+issued one) client secret.
+
+- **Create accounts on first sign-in** lets anyone the provider vouches
+  for in; turn it off to allow only accounts you created (matched by
+  email).
+- **Allowed email domains** keeps out accounts from elsewhere, such as
+  personal Google accounts.
+- Password sign-in keeps working, so a provider outage never locks you out.
+
 ## API keys
 
 Named, long-lived tokens for integrations — the Zotero connector relay,

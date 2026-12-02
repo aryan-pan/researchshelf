@@ -2,7 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from .. import server_settings, sessions
+from .. import oidc, server_settings, sessions
 from ..config import Settings
 from ..deps import (
     PasswordGuard,
@@ -36,10 +36,13 @@ def _create_user(db: Session, req: RegisterRequest, is_admin: bool) -> User:
 
 @router.get("/auth/status", response_model=AuthStatus)
 def auth_status(db: Session = Depends(get_db)):
+    sso = oidc.config(server_settings.all_settings(db))
     return AuthStatus(
         setup_required=not db.scalar(select(func.count(User.id))),
         server_name=server_settings.server_name(db),
         registration_open=server_settings.registration_open(db),
+        sso_enabled=sso is not None,
+        sso_label=sso.label if sso else "",
     )
 
 

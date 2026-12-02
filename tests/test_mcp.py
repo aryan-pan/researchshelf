@@ -6,7 +6,7 @@ import pytest
 from conftest import make_text_pdf
 from fastapi.testclient import TestClient
 
-from researchshelf import mcp_server
+from researchshelf import llm, mcp_server
 from researchshelf.config import Settings
 from researchshelf.main import create_app
 
@@ -177,6 +177,90 @@ async def test_reading_order_tool(mcp_setup):
     with pytest.raises(Exception) as excinfo:
         await mcp.call_tool("get_reading_order", {"project_id": 9999})
     assert "404" in str(excinfo.value)
+
+
+@pytest.mark.anyio
+async def test_research_tools(mcp_setup, monkeypatch):
+    mcp, server, headers, library_id = mcp_setup
+    tools = {t.name for t in await mcp.list_tools()}
+    assert {
+        "search_everything", "semantic_search", "similar_papers", "ask_papers",
+        "list_highlights", "comment_on_highlight", "list_claims", "add_claim_evidence",
+        "get_literature_matrix", "set_matrix_cell", "add_notebook_entry",
+        "update_manuscript", "audit_manuscript", "get_for_you", "add_flashcards",
+    } <= tools
+    paper = server.get(f"/api/libraries/{library_id}/papers", headers=headers).json()[0]
+    pid = paper["id"]
+
+    hits = unwrap(await mcp.call_tool("search_everything", {"query": "quadratic"}))
+    assert any(h.get("title") == "Reformer" for h in hits)
+
+    unwrap(await mcp.call_tool("set_reading_status", {"paper_id": pid, "status": "reading"}))
+    unwrap(await mcp.call_tool("set_paper_tags", {"paper_id": pid, "tags": ["attention"]}))
+    assert server.get(f"/api/papers/{pid}/tags", headers=headers).json() == ["attention"]
+
+    annotation = server.post(f"/api/papers/{pid}/annotations", json={
+        "page": 1, "rects": [[0.1, 0.1, 0.5, 0.2]], "quote": "LSH attention",
+    }, headers=headers).json()
+    unwrap(await mcp.call_tool("comment_on_highlight", {
+        "annotation_id": annotation["id"], "content": "Hashing trades accuracy for speed.",
+    }))
+    [mark] = unwrap(await mcp.call_tool("list_highlights", {"paper_id": pid}))
+    assert mark["quote"] == "LSH attention" and mark["comments"][0]["author"] == "A"
+
+    project = server.post("/api/projects", json={"name": "Attention"}, headers=headers).json()
+    unwrap(await mcp.call_tool("add_paper_to_project", {"project_id": project["id"], "paper_id": pid}))
+    claim = unwrap(await mcp.call_tool("add_claim", {
+        "project_id": project["id"], "text": "LSH attention is sub-quadratic.",
+    }))
+    unwrap(await mcp.call_tool("add_claim_evidence", {
+        "project_id": project["id"], "claim_id": claim["id"], "stance": "supports",
+        "annotation_id": annotation["id"],
+    }))
+    [ledger] = unwrap(await mcp.call_tool("list_claims", {"project_id": project["id"]}))
+    assert ledger["text"] == "LSH attention is sub-quadratic." and len(ledger["evidence"]) == 1
+
+    column = server.post(f"/api/projects/{project['id']}/matrix/columns",
+                         json={"name": "Complexity"}, headers=headers).json()
+    unwrap(await mcp.call_tool("set_matrix_cell", {
+        "project_id": project["id"], "paper_id": pid, "column_id": column["id"],
+        "value": "O(n log n)",
+    }))
+    matrix = unwrap(await mcp.call_tool("get_literature_matrix", {"project_id": project["id"]}))
+    assert "O(n log n)" in json.dumps(matrix)
+
+    entry = unwrap(await mcp.call_tool("add_notebook_entry", {
+        "body_md": f"Compared [Reformer](/papers/{pid}) with Linformer.", "title": "Day 1",
+        "project_id": project["id"],
+    }))
+    assert entry["title"] == "Day 1"
+    listed = unwrap(await mcp.call_tool("list_notebook", {"project_id": project["id"]}))
+    assert [e["title"] for e in listed] == ["Day 1"]
+
+    manuscript = server.post("/api/manuscripts", json={"name": "Survey"}, headers=headers).json()
+    unwrap(await mcp.call_tool("update_manuscript", {
+        "manuscript_id": manuscript["id"], "content": "Hashing helps \\cite{missing2020}.",
+    }))
+    assert "Hashing helps" in unwrap(await mcp.call_tool(
+        "get_manuscript", {"manuscript_id": manuscript["id"]}))["content"]
+    audit = unwrap(await mcp.call_tool("audit_manuscript", {"manuscript_id": manuscript["id"]}))
+    assert "missing2020" in json.dumps(audit)
+
+    made = unwrap(await mcp.call_tool("add_flashcards", {"paper_id": pid, "cards": [
+        {"front": "What does LSH attention reduce?", "back": "The quadratic cost."},
+    ]}))
+    assert made == {"created": 1}
+    assert unwrap(await mcp.call_tool("get_for_you", {})) == []
+
+    server.put("/api/server-settings", json={"llm_provider": "ollama", "llm_model": "m"},
+               headers=headers)
+    monkeypatch.setattr(llm, "complete", lambda conf, system, prompt: "It cuts cost [1].")
+    answer = unwrap(await mcp.call_tool("ask_papers", {
+        "question": "What does LSH attention reduce?", "paper_id": pid,
+    }))
+    assert answer["answer"].startswith("It cuts cost") and answer["grounded"] is True
+    with pytest.raises(Exception, match="exactly one"):
+        await mcp.call_tool("ask_papers", {"question": "Both?"})
 
 
 @pytest.fixture

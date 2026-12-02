@@ -11,6 +11,7 @@ Every action is scoped to what the key's user can already see and do.
 """
 
 import argparse
+import asyncio
 import os
 
 import httpx
@@ -35,10 +36,13 @@ def build_server(
     mcp = FastMCP(
         "researchshelf",
         instructions=(
-            "A self-hosted research-paper library. Use list_libraries and "
-            "search_papers to find papers; list_projects and "
-            "get_project_brief to understand a research project; "
-            "suggest_papers to propose new papers for its inbox."
+            "A self-hosted research-paper library. Use search_everything, "
+            "search_papers or semantic_search to find papers, notes, highlights "
+            "and manuscripts; list_projects and get_project_brief to understand a "
+            "research project; ask_papers for answers cited to pages; "
+            "suggest_papers to propose new papers for a project's inbox; claims, "
+            "the literature matrix and the notebook to record findings. Read "
+            "before you overwrite: write_note and update_manuscript replace text."
         ),
     )
     client = httpx.AsyncClient(
@@ -60,8 +64,28 @@ def build_server(
         return resp
 
     async def get(path: str, **params) -> object:
-        resp = await client.get(path, params={k: v for k, v in params.items() if v})
+        resp = await client.get(
+            path, params={k: v for k, v in params.items() if v not in (None, "", [])}
+        )
         return check(resp).json()
+
+    async def send(method: str, path: str, body: object = None) -> object:
+        resp = check(await client.request(method, path, json=body))
+        return None if resp.status_code == 204 or not resp.content else resp.json()
+
+    async def wait(job: dict, limit: float = 300) -> object:
+        """Follow a background job (202 + poll) to its report."""
+        waited = 0.0
+        while True:
+            current = await get(f"/api/jobs/{job['id']}")
+            if current["status"] == "done":
+                return current.get("report")
+            if current["status"] == "failed":
+                raise RuntimeError(f"ResearchShelf job failed: {current.get('error')}")
+            if waited >= limit:
+                raise RuntimeError("The job is still running; try again later")
+            await asyncio.sleep(1.0)
+            waited += 1.0
 
     @mcp.tool()
     async def list_libraries() -> list[dict]:
@@ -202,6 +226,219 @@ def build_server(
         if resp.status_code == 409:
             return {"added": False, "detail": resp.json()["detail"]}
         return check(resp).json()
+
+    # ------------------------------------------------------------ finding
+
+    @mcp.tool()
+    async def search_everything(query: str) -> list[dict]:
+        """One search across everything the account can see: papers
+        (metadata and full text), its own notes, highlights, projects and
+        manuscripts. Each hit says what kind of thing it is and links to it."""
+        return await get("/api/search/mine", q=query)
+
+    @mcp.tool()
+    async def semantic_search(
+        query: str, library_id: int | None = None, limit: int = 15
+    ) -> list[dict]:
+        """Papers ranked by meaning rather than shared words, each with the
+        passage that matched best. Needs the server's embedding model; only
+        papers already indexed are found."""
+        return await get("/api/search/semantic", q=query, library_id=library_id, limit=limit)
+
+    @mcp.tool()
+    async def similar_papers(paper_id: int, limit: int = 8) -> list[dict]:
+        """Papers on the account's shelves closest in meaning to this one."""
+        return await get(f"/api/papers/{paper_id}/similar", limit=limit)
+
+    @mcp.tool()
+    async def ask_papers(
+        question: str, paper_id: int | None = None, project_id: int | None = None
+    ) -> dict:
+        """Answer a question from one paper's text (paper_id) or across a
+        project's papers (project_id), with [n] citations to the passages
+        and pages used. Uses the server's writing-assistant model."""
+        if (paper_id is None) == (project_id is None):
+            raise RuntimeError("Give exactly one of paper_id or project_id")
+        path = (
+            f"/api/papers/{paper_id}/ask" if paper_id is not None
+            else f"/api/projects/{project_id}/ask"
+        )
+        return await wait(await send("POST", path, {"question": question}))
+
+    @mcp.tool()
+    async def get_paper_summary(paper_id: int) -> dict:
+        """The paper's stored model-written summary (TL;DR, contributions,
+        methods, results, limitations), or summary: null if none yet."""
+        status = await get(f"/api/papers/{paper_id}/summary")
+        return {k: status.get(k) for k in ("summary", "model", "created_at")}
+
+    # ------------------------------------------------------------ reading
+
+    @mcp.tool()
+    async def list_highlights(paper_id: int) -> list[dict]:
+        """Everyone's highlights on a paper: page, quoted text, author,
+        color, and the comment thread on each."""
+        rows = await get(f"/api/papers/{paper_id}/annotations")
+        return [
+            {
+                "id": a["id"], "page": a["page"], "quote": a.get("quote", ""),
+                "kind": a.get("kind", "text"), "color": a.get("color"),
+                "author": a["user"]["name"],
+                "comments": [
+                    {"author": c["user"]["name"], "content": c["content"]}
+                    for c in a.get("comments", [])
+                ],
+            }
+            for a in rows
+        ]
+
+    @mcp.tool()
+    async def comment_on_highlight(annotation_id: int, content: str) -> dict:
+        """Reply in a highlight's comment thread (visible to everyone who
+        can see the paper)."""
+        await send("POST", f"/api/annotations/{annotation_id}/comments", {"content": content})
+        return {"commented": True}
+
+    @mcp.tool()
+    async def set_reading_status(paper_id: int, status: str) -> dict:
+        """Set the account's reading status for a paper: unread, reading or read."""
+        return await send("PUT", f"/api/papers/{paper_id}/reading-state", {"status": status})
+
+    @mcp.tool()
+    async def set_paper_tags(paper_id: int, tags: list[str]) -> dict:
+        """Replace a paper's tags (read them with get_paper first)."""
+        return await send("PUT", f"/api/papers/{paper_id}/tags", {"tags": tags})
+
+    @mcp.tool()
+    async def add_flashcards(paper_id: int, cards: list[dict]) -> dict:
+        """Add study flashcards on a paper for the account; each card is
+        {"front": question, "back": answer}. They join its spaced-repetition
+        reviews."""
+        made = 0
+        for card in cards:
+            await send("POST", "/api/me/flashcards", {
+                "front": card.get("front", ""), "back": card.get("back", ""),
+                "paper_id": paper_id,
+            })
+            made += 1
+        return {"created": made}
+
+    # ------------------------------------------------------------ projects
+
+    @mcp.tool()
+    async def add_paper_to_project(project_id: int, paper_id: int) -> dict:
+        """Collect a paper (already in a library) into a project."""
+        await send("PUT", f"/api/projects/{project_id}/papers/{paper_id}")
+        return {"added": True}
+
+    @mcp.tool()
+    async def list_project_inbox(project_id: int, status: str = "pending") -> list[dict]:
+        """A project's suggested papers: pending (the inbox), accepted or dismissed."""
+        return await get(f"/api/projects/{project_id}/suggestions", status_filter=status)
+
+    @mcp.tool()
+    async def get_citation_gaps(project_id: int) -> list[dict]:
+        """Works the project's papers cite that none of the account's
+        libraries hold yet, most-cited first: candidates to read next."""
+        return await get(f"/api/projects/{project_id}/gaps")
+
+    @mcp.tool()
+    async def list_claims(project_id: int) -> list[dict]:
+        """The project's claim ledger: each claim with the highlights and
+        papers that support or contradict it."""
+        return await get(f"/api/projects/{project_id}/claims")
+
+    @mcp.tool()
+    async def add_claim(project_id: int, text: str) -> dict:
+        """Record a claim (an assertion the project is testing) in its ledger."""
+        return await send("POST", f"/api/projects/{project_id}/claims", {"text": text})
+
+    @mcp.tool()
+    async def add_claim_evidence(
+        project_id: int, claim_id: int, stance: str,
+        paper_id: int | None = None, annotation_id: int | None = None,
+    ) -> dict:
+        """Link evidence to a claim: a whole paper (paper_id) or a
+        highlight (annotation_id), with stance supports or contradicts."""
+        return await send(
+            "POST", f"/api/projects/{project_id}/claims/{claim_id}/evidence",
+            {"stance": stance, "paper_id": paper_id, "annotation_id": annotation_id},
+        )
+
+    @mcp.tool()
+    async def get_literature_matrix(project_id: int) -> dict:
+        """The project's literature matrix: columns (what is compared) and
+        one row per paper with its cell values."""
+        return await get(f"/api/projects/{project_id}/matrix")
+
+    @mcp.tool()
+    async def set_matrix_cell(project_id: int, paper_id: int, column_id: int, value: str) -> dict:
+        """Fill one cell of the literature matrix (e.g. a paper's dataset or
+        sample size). Read the matrix first for column ids."""
+        await send("PUT", f"/api/projects/{project_id}/matrix/cells",
+                   {"paper_id": paper_id, "column_id": column_id, "value": value})
+        return {"saved": True}
+
+    # ------------------------------------------------------------ notebook
+
+    @mcp.tool()
+    async def list_notebook(project_id: int | None = None, query: str = "") -> list[dict]:
+        """Research-notebook entries the account can read, newest first:
+        one project's (project_id) or the account's own; query filters text."""
+        return await get("/api/notebook", project_id=project_id, q=query,
+                         scope=None if project_id else "mine")
+
+    @mcp.tool()
+    async def add_notebook_entry(
+        body_md: str, title: str = "", kind: str = "note", project_id: int | None = None,
+    ) -> dict:
+        """Write a notebook entry (kind: note, reading, experiment, meeting
+        or idea). With project_id it is shared with that project's members.
+        Link papers as /papers/<id> to make them show up on the paper."""
+        return await send("POST", "/api/notebook", {
+            "title": title, "body_md": body_md, "kind": kind, "project_id": project_id,
+        })
+
+    # ------------------------------------------------------------ writing
+
+    @mcp.tool()
+    async def list_manuscripts() -> list[dict]:
+        """The account's manuscripts (LaTeX or rich-text drafts)."""
+        return await get("/api/manuscripts")
+
+    @mcp.tool()
+    async def get_manuscript(manuscript_id: int) -> dict:
+        """A manuscript's text and settings."""
+        return await get(f"/api/manuscripts/{manuscript_id}")
+
+    @mcp.tool()
+    async def update_manuscript(manuscript_id: int, content: str) -> dict:
+        """Replace a manuscript's text. Read it first — this overwrites; the
+        previous text stays in the manuscript's version history."""
+        result = await send("PATCH", f"/api/manuscripts/{manuscript_id}", {"content": content})
+        return {"saved": True, "updated_at": (result or {}).get("updated_at")}
+
+    @mcp.tool()
+    async def suggest_citations(manuscript_id: int, passage: str, limit: int = 8) -> dict:
+        """Papers worth citing in a passage of the manuscript, each with its
+        citekey and why it surfaced."""
+        return await send("POST", f"/api/manuscripts/{manuscript_id}/suggest-citations",
+                          {"text": passage, "limit": limit})
+
+    @mcp.tool()
+    async def audit_manuscript(manuscript_id: int) -> dict:
+        """Pre-submission check: unresolved citation keys, cited papers that
+        were retracted or superseded, and project papers never cited."""
+        return await get(f"/api/manuscripts/{manuscript_id}/audit")
+
+    # ------------------------------------------------------------ keeping up
+
+    @mcp.tool()
+    async def get_for_you(kind: str = "") -> list[dict]:
+        """The account's For you feed: new work by followed authors
+        (author), papers citing watched papers (citation) and
+        recommendations (recommended). kind filters; empty lists all."""
+        return await get("/api/me/alerts", kind=kind)
 
     return mcp
 

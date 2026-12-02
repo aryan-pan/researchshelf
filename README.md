@@ -44,6 +44,8 @@ primitive — not an add-on.
 - **Systematic reviews in any project**: protocol, blind two-reviewer
   screening with conflicts and agreement, PRISMA diagram, a literature
   matrix, and field presets (PubMed for biomedical and psychology)
+- **Sign in with your institution's account** (OpenID Connect: Keycloak,
+  Authentik, Google Workspace, Entra ID, Okta), alongside passwords
 - **Install it like an app**: add it to your phone or desktop, save papers
   to read offline, and get notifications from your browser
 - **Study what you read**: box a figure or equation as an area
@@ -279,9 +281,11 @@ isn't supported.
 ## Letting an agent work a project
 
 The **MCP server** turns your library into native tools for Claude (or any
-MCP-capable agent): searching papers (including full text), reading project
-briefs, posting suggestions into project inboxes, adding papers by DOI, and
-reading/writing your notes. Install it where the agent runs and point it at
+MCP-capable agent): searching papers (by words, full text or meaning),
+asking questions answered with page citations, reading project briefs,
+posting suggestions into project inboxes, recording claims and filling the
+literature matrix, writing notebook entries and manuscripts, adding papers
+by DOI, and reading/writing your notes. Install it where the agent runs and point it at
 your server with an API key from Settings:
 
 ```sh
