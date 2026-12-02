@@ -436,7 +436,8 @@ class Prefs(BaseModel):
     # Notifications: kinds this member never wants, in-app or delivered
     muted_notifications: list[
         Literal[
-            "inbox", "reply", "membership", "integrity", "notebook", "manuscript", "alerts"
+            "inbox", "reply", "membership", "integrity", "notebook", "manuscript", "alerts",
+            "team",
         ]
     ] = []
 
@@ -1893,3 +1894,73 @@ class ExplainIn(BaseModel):
     mode: Literal["explain", "define", "simplify", "translate"] = "explain"
     page: int | None = None
     language: str = Field(default="", max_length=60)
+
+
+class TaskIn(BaseModel):
+    title: str = Field(min_length=1, max_length=300)
+    notes: str = Field(default="", max_length=20000)
+    status: Literal["todo", "doing", "done"] = "todo"
+    assignee_id: int | None = None
+    due: str = Field(default="", max_length=10)
+    paper_id: int | None = None
+
+
+class TaskPatch(BaseModel):
+    title: str | None = Field(default=None, min_length=1, max_length=300)
+    notes: str | None = Field(default=None, max_length=20000)
+    status: Literal["todo", "doing", "done"] | None = None
+    assignee_id: int | None = None
+    due: str | None = Field(default=None, max_length=10)
+    paper_id: int | None = None
+    position: int | None = None
+
+
+class MilestoneIn(BaseModel):
+    title: str = Field(min_length=1, max_length=300)
+    notes: str = Field(default="", max_length=20000)
+    due: str = Field(default="", max_length=10)
+    owner_id: int | None = None
+    reviewer_id: int | None = None
+
+
+class MilestonePatch(BaseModel):
+    title: str | None = Field(default=None, min_length=1, max_length=300)
+    notes: str | None = Field(default=None, max_length=20000)
+    due: str | None = Field(default=None, max_length=10)
+    owner_id: int | None = None
+    reviewer_id: int | None = None
+    position: int | None = None
+
+
+class MilestoneDecision(BaseModel):
+    approve: bool
+    feedback: str = Field(default="", max_length=20000)
+
+
+class ReadingSessionIn(BaseModel):
+    starts_at: datetime
+    title: str = Field(default="", max_length=300)
+    place: str = Field(default="", max_length=500)
+    paper_id: int | None = None
+    presenter_id: int | None = None
+    agenda: str = Field(default="", max_length=20000)
+
+
+class ReadingSessionPatch(BaseModel):
+    starts_at: datetime | None = None
+    title: str | None = Field(default=None, max_length=300)
+    place: str | None = Field(default=None, max_length=500)
+    paper_id: int | None = None
+    presenter_id: int | None = None
+    agenda: str | None = Field(default=None, max_length=20000)
+    takeaways: str | None = Field(default=None, max_length=50000)
+
+
+class RsvpIn(BaseModel):
+    answer: Literal["going", "maybe", "no"]
+
+
+class WikiPageIn(BaseModel):
+    title: str = Field(min_length=1, max_length=200)
+    body_md: str = Field(default="", max_length=200000)
+    pinned: bool | None = None

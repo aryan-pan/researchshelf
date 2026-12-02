@@ -196,7 +196,7 @@ key, and touches no database. Tools:
   `list_project_inbox`, `suggest_papers`, `add_paper_to_project`,
   `get_citation_gaps`, `list_claims`/`add_claim`/`add_claim_evidence`,
   `get_literature_matrix`/`set_matrix_cell`, `list_notebook`/
-  `add_notebook_entry`;
+  `add_notebook_entry`; project tasks: `list_project_tasks`, `add_project_task`;
 - writing: `list_manuscripts`, `get_manuscript`, `update_manuscript`
   (the old text stays in version history), `suggest_citations`,
   `audit_manuscript`;
@@ -205,6 +205,47 @@ key, and touches no database. Tools:
 (like the resolver's no-OA-PDF guidance) are surfaced as tool errors, since
 agents act on the text they see. The REST contract stays simple enough to
 use without it.
+
+### Team tools: tasks, milestones, reading group, wiki
+
+Four optional tools per project, kept out of the tab bar until the
+project uses one; editors add them from the **＋** menu after the tabs.
+Members read everything; editors create and change; viewers can still
+answer reading-group invitations and move tasks assigned to them.
+
+- **Tasks** (`project_tasks`): a three-column board (to do, doing, done)
+  with an assignee, a due date and an optional linked paper. Assigning a
+  task notifies the assignee.
+- **Milestones** (`project_milestones`): a timeline for thesis chapters,
+  proposals and defences. The milestone's owner submits it for sign-off;
+  the named reviewer, or else any project owner, signs it off or sends it
+  back with feedback (required). Nobody signs off their own milestone.
+  Submitting and deciding notify the other side.
+- **Reading group** (`reading_sessions`, `reading_session_rsvps`):
+  journal-club sessions on a paper with a time, place or video link,
+  presenter, agenda, RSVPs and takeaways afterwards. Scheduling notifies
+  the members; the paper's group highlights and comments carry the
+  discussion.
+- **Wiki** (`wiki_pages`, `wiki_revisions`): Markdown pages with pinning
+  (an onboarding reading list, lab conventions, how-tos) and the last 50
+  earlier versions of each page to restore from.
+
+Linked paper titles show only to members who can read the paper's
+library. Everything goes with the project when it is deleted; duplicate
+merges move links to the surviving paper. Notifications use the `team`
+kind.
+
+```
+GET    /api/projects/{id}/team                       which tools are in use (counts) and members
+GET    /api/projects/{id}/tasks                      POST to add; PATCH/DELETE /api/project-tasks/{id}
+GET    /api/projects/{id}/milestones                 POST to add; PATCH/DELETE /api/project-milestones/{id}
+POST   /api/project-milestones/{id}/submit           owner hands it in
+POST   /api/project-milestones/{id}/decision         {approve, feedback}
+GET    /api/projects/{id}/sessions                   POST to schedule; PATCH/DELETE /api/reading-sessions/{id}
+PUT    /api/reading-sessions/{id}/rsvp               {answer: going|maybe|no}
+GET    /api/projects/{id}/wiki                       POST to add a page
+GET/PUT/DELETE /api/projects/{id}/wiki/{slug}        one page; /history for earlier versions
+```
 
 ### Claim ledger
 
@@ -1049,6 +1090,10 @@ the personal data export as `notebook.md`.
 | `notifications` | one row per notification per member: kind, title, body, SPA link, collapse key + count, read_at; pruned after `notify_retention_days` |
 | `notification_channels` | a member's delivery targets: kind (email/ntfy/webhook/browser), URL or push endpoint, token or subscription keys, cadence, enabled, last sent, last error |
 | `oidc_identities` | an account's identity at the sign-on provider (issuer + subject, unique) |
+| `project_tasks` | task-board cards: status, assignee, due date, linked paper |
+| `project_milestones` | milestones with owner, reviewer, status and sign-off feedback |
+| `reading_sessions` / `reading_session_rsvps` | reading-group sessions and members' answers |
+| `wiki_pages` / `wiki_revisions` | project wiki pages and their recent earlier versions |
 | `ai_connections` | a member's own AI model: kind, model, API key or ChatGPT-plan tokens, client and host ids |
 | `chatgpt_logins` | ChatGPT-plan sign-ins in flight (state, nonce, PKCE verifier, member); fifteen-minute lifetime |
 | `oidc_logins` | sign-on attempts in flight (state, nonce, PKCE verifier) and one-time exchange codes; ten-minute lifetime |
@@ -1497,6 +1542,10 @@ many cite them and added by identifier in one click).
   worker, papers saved for offline reading (PDF, highlights, reading
   state), and browser push notifications as a delivery channel (VAPID,
   end-to-end encrypted payloads, known push services only).
+
+- Team tools in projects, hidden until used: a task board, milestones
+  with supervisor sign-off, a reading group (journal club) with RSVPs,
+  and a wiki with page history.
 
 - AI connections and Explain this: Claude and OpenAI API keys for the
   server's model, members' own Claude or OpenAI keys or ChatGPT plan

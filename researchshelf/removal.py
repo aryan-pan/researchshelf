@@ -16,7 +16,7 @@ from pathlib import Path
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
-from . import alerts, fts, semantic, study
+from . import alerts, fts, semantic, study, teamwork
 from .claims import delete_annotation_evidence, delete_paper_evidence
 from .models import (
     AlertItem,
@@ -173,5 +173,6 @@ def delete_paper(db: Session, paper: Paper, data_dir: Path) -> None:
     semantic.remove_paper(db, paper.id)
     alerts.remove_paper(db, paper.id)
     study.remove_paper(db, paper.id, into=None)
+    teamwork.remove_paper(db, paper.id, into=None)
     db.flush()
     db.delete(paper)
