@@ -14,6 +14,10 @@ import Modal from '../components/Modal.vue'
 import PaperList from '../components/PaperList.vue'
 import ReadingOrder from '../components/ReadingOrder.vue'
 import SharePanel from '../components/SharePanel.vue'
+import Milestones from '../components/team/Milestones.vue'
+import ProjectWiki from '../components/team/ProjectWiki.vue'
+import ReadingGroup from '../components/team/ReadingGroup.vue'
+import TaskBoard from '../components/team/TaskBoard.vue'
 
 const props = defineProps({ id: String })
 
@@ -28,6 +32,28 @@ const route = useRoute()
 const initialTab = route.query.tab
 const tab = ref(['inbox', 'graph', 'write'].includes(initialTab) ? initialTab : 'papers')
 if (['claims', 'notebook', 'review', 'matrix'].includes(initialTab)) tab.value = initialTab
+// Team tools stay out of the tab bar until the project uses them.
+const TEAM_TOOLS = [
+  { id: 'tasks', label: '☐ Tasks', hint: 'A task board: who does what, by when' },
+  { id: 'milestones', label: '◆ Milestones', hint: 'Thesis or project milestones with supervisor sign-off' },
+  { id: 'sessions', label: '☕ Reading group', hint: 'Journal-club sessions on a paper, with RSVPs' },
+  { id: 'wiki', label: '📄 Wiki', hint: 'Pages for onboarding, conventions and how-tos' },
+]
+const TEAM_IDS = TEAM_TOOLS.map((t) => t.id)
+if (TEAM_IDS.includes(initialTab)) tab.value = initialTab
+const team = ref({ counts: {}, members: [] })
+const opened = ref(new Set(TEAM_IDS.includes(initialTab) ? [initialTab] : []))
+const toolsMenu = ref(false)
+const shownTools = computed(() => TEAM_TOOLS.filter((t) => team.value.counts[t.id] > 0 || opened.value.has(t.id)))
+const hiddenTools = computed(() => TEAM_TOOLS.filter((t) => !shownTools.value.includes(t)))
+function addTool(id) {
+  opened.value = new Set([...opened.value, id])
+  toolsMenu.value = false
+  setTab(id)
+}
+function setCount(id, n) {
+  team.value = { ...team.value, counts: { ...team.value.counts, [id]: n } }
+}
 const domainInfo = ref(null)
 const showAsk = ref(false)
 const domainChoices = ref([])
@@ -89,6 +115,7 @@ const visibleSuggestions = computed(() =>
 )
 
 onMounted(async () => {
+  api(`/api/projects/${props.id}/team`).then((t) => (team.value = t)).catch(() => {})
   await load()
   if (!project.value) return
   // Settings → Libraries & projects links straight to a panel: ?open=<panel>.
@@ -457,6 +484,20 @@ async function removeMember(member) {
       <button class="chip" :class="{ active: tab === 'notebook' }" @click="setTab('notebook')">
         📓 Notebook <span v-if="notebookEntries?.length" class="count">{{ notebookEntries.length }}</span>
       </button>
+      <button v-for="t in shownTools" :key="t.id" class="chip" :class="{ active: tab === t.id }"
+        :title="t.hint" @click="setTab(t.id)">
+        {{ t.label }} <span v-if="team.counts[t.id]" class="count">{{ team.counts[t.id] }}</span>
+      </button>
+      <span v-if="canEdit && hiddenTools.length" class="tools-wrap">
+        <button class="chip" :aria-expanded="toolsMenu" aria-label="Add a team tool" title="More tools for the team"
+          @click="toolsMenu = !toolsMenu">＋</button>
+        <div v-if="toolsMenu" class="tools-menu card" role="menu">
+          <button v-for="t in hiddenTools" :key="t.id" role="menuitem" class="tools-item" @click="addTool(t.id)">
+            <strong>{{ t.label }}</strong>
+            <span class="muted small">{{ t.hint }}</span>
+          </button>
+        </div>
+      </span>
     </div>
 
     <section v-if="tab === 'papers'">
@@ -547,6 +588,23 @@ async function removeMember(member) {
         No entries yet. A shared notebook keeps the project's reading notes,
         experiments and meeting notes in one dated log every member can read.
       </div>
+    </section>
+
+    <section v-else-if="tab === 'tasks'">
+      <TaskBoard :project-id="id" :can-edit="canEdit" :members="team.members" @count="setCount('tasks', $event)" />
+    </section>
+
+    <section v-else-if="tab === 'milestones'">
+      <Milestones :project-id="id" :can-edit="canEdit" :members="team.members" @count="setCount('milestones', $event)" />
+    </section>
+
+    <section v-else-if="tab === 'sessions'">
+      <ReadingGroup :project-id="id" :can-edit="canEdit" :members="team.members" :papers="papers"
+        @count="setCount('sessions', $event)" />
+    </section>
+
+    <section v-else-if="tab === 'wiki'">
+      <ProjectWiki :project-id="id" :can-edit="canEdit" @count="setCount('wiki', $event)" />
     </section>
 
     <section v-else-if="tab === 'claims'">
@@ -777,6 +835,16 @@ async function removeMember(member) {
 .brief { margin-top: 10px; max-width: 680px; white-space: pre-line; }
 
 .tabs { margin: 18px 0 16px; }
+.tools-wrap { position: relative; }
+.tools-menu {
+  position: absolute; top: calc(100% + 6px); left: 0; z-index: 30; width: min(300px, 86vw);
+  padding: 6px; display: flex; flex-direction: column; box-shadow: var(--shadow-lg);
+}
+.tools-item {
+  display: flex; flex-direction: column; align-items: flex-start; gap: 2px; text-align: left;
+  border: 0; background: transparent; padding: 8px 10px; border-radius: var(--radius-sm); cursor: pointer; color: var(--text);
+}
+.tools-item:hover { background: var(--surface-2); }
 .count {
   background: var(--surface-2);
   border-radius: 999px;
