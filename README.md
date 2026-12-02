@@ -57,6 +57,8 @@ Prefer containers or a checkout? See [Install](#install).
 ### Write
 
 - **Rich text or LaTeX**, with a live PDF preview beside the editor.
+- **Start from a venue**: IEEE, ACM, Elsevier, APS, AMS and thesis
+  templates, plus Beamer slides and a conference poster.
 - **Cite from the shelf**: search your libraries from the editor; the
   bibliography is generated for you in APA, Chicago, Harvard, IEEE or
   Vancouver.
@@ -64,6 +66,8 @@ Prefer containers or a checkout? See [Install](#install).
   and RIS.
 - **See it through review**: version history with diffs, comments on
   passages, and submission tracking with a response-to-reviewers letter.
+- **Ready to submit**: an overlap check against your libraries' full
+  text, and an arXiv-ready source zip with preflight warnings.
 
 ### Discover
 

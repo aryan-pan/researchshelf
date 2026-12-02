@@ -13,6 +13,7 @@ import AskPanel from '../components/AskPanel.vue'
 import LiteratureMatrix from '../components/LiteratureMatrix.vue'
 import ClaimLedger from '../components/ClaimLedger.vue'
 import Modal from '../components/Modal.vue'
+import TemplatePicker from '../components/TemplatePicker.vue'
 import PaperList from '../components/PaperList.vue'
 import ReadingOrder from '../components/ReadingOrder.vue'
 import SharePanel from '../components/SharePanel.vue'
@@ -68,7 +69,7 @@ const notebookEntries = ref(null)
 const claimCount = ref(null)
 const manuscripts = ref([])
 const showNewManuscript = ref(false)
-const newManuscript = ref({ name: '', mode: 'rich' })
+const newManuscript = ref({ name: '', mode: 'rich', template: 'article' })
 const manuscriptBusy = ref(false)
 const manuscriptError = ref('')
 const router = useRouter()
@@ -189,7 +190,7 @@ async function load() {
 }
 
 function openNewManuscript() {
-  newManuscript.value = { name: `${project.value.name} draft`, mode: prefs.value.editor_default_mode }
+  newManuscript.value = { name: `${project.value.name} draft`, mode: prefs.value.editor_default_mode, template: 'article' }
   manuscriptError.value = ''
   showNewManuscript.value = true
 }
@@ -202,7 +203,10 @@ async function createManuscript() {
   try {
     const created = await api('/api/manuscripts', {
       method: 'POST',
-      body: { name, mode: newManuscript.value.mode, project_id: Number(props.id) },
+      body: {
+        name, mode: newManuscript.value.mode, project_id: Number(props.id),
+        template: newManuscript.value.template || 'article',
+      },
     })
     router.push(`/manuscripts/${created.id}`)
   } catch (e) {
@@ -1187,6 +1191,7 @@ async function removeMember(member) {
             </span>
           </label>
         </fieldset>
+        <TemplatePicker v-if="newManuscript.mode === 'latex'" v-model="newManuscript.template" />
         <p v-if="manuscriptError" class="error-text">{{ manuscriptError }}</p>
         <button class="btn btn-primary" :disabled="manuscriptBusy">Create manuscript</button>
       </form>

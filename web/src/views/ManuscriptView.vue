@@ -720,7 +720,7 @@ async function rename() {
       <p v-if="!citeResults.length" class="muted small">No matches in this library.</p>
     </Modal>
 
-    <ManuscriptAudit v-if="showAudit" :id="id" @close="showAudit = false" />
+    <ManuscriptAudit v-if="showAudit" :id="id" :latex="!rich" @close="showAudit = false" />
 
     <Modal v-if="showHistory" title="Version history" wide @close="showHistory = false">
       <ManuscriptHistory
