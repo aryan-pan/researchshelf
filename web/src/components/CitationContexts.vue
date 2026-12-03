@@ -77,6 +77,10 @@ function onToggle(event) {
           <blockquote v-for="(s, i) in item.sentences" :key="i" class="sentence">
             <span v-if="s.stance" class="stance" :class="s.stance">{{ LABELS[s.stance] }}</span>
             {{ s.text }}
+            <router-link
+              :to="{ path: `/papers/${item.paper.id}/read`, query: { quote: s.text.slice(0, 220) } }"
+              class="small show-where"
+            >Show in paper</router-link>
           </blockquote>
         </article>
         <p v-if="report.classified" class="muted small">Labels come from a model and can be wrong; read the sentence.</p>
@@ -87,6 +91,7 @@ function onToggle(event) {
 </template>
 
 <style scoped>
+.show-where { margin-left: 6px; white-space: nowrap; font-style: normal; }
 .contexts summary { cursor: pointer; list-style: revert; }
 .intro { margin: 6px 0 10px; }
 .filters { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 10px; }

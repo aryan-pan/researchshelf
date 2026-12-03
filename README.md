@@ -35,6 +35,8 @@ Prefer containers or a checkout? See [Install](#install).
   pages and talks, each exported as the right reference type.
 - **Stay organized**: tags, nested collections, saved searches, duplicate
   merge, and bulk edits.
+- **Undo anything**: every change to details, tags and collections can be
+  undone (Ctrl+Z), with an edit history per library.
 - **Find anything**: search inside the PDFs, with OCR for scanned ones.
 - **Save any web page**, or the paper on it, with a browser button.
 
@@ -79,7 +81,8 @@ Prefer containers or a checkout? See [Install](#install).
 - **See how a paper is cited**: the sentences where your other papers cite
   it, labelled supporting, contrasting or mentioning.
 - **Ask your papers**: question a paper or a whole project and get answers
-  cited to the page; search by meaning with an embedding model.
+  backed by quotes checked against the text, each opening the reader at
+  the exact words; search by meaning with an embedding model.
 
 ### Work as a team
 

@@ -5,7 +5,7 @@ from fastapi.responses import FileResponse, PlainTextResponse
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
-from .. import fts, integrity, itemtypes, ocr, retractionwatch, tts
+from .. import fts, integrity, itemtypes, journal, ocr, retractionwatch, tts
 from ..annotated_pdf import annotated_pdf
 from ..bibtex import paper_to_bibtex
 from ..citations import replace_references
@@ -138,12 +138,19 @@ def patch_paper(
             raise HTTPException(
                 status.HTTP_422_UNPROCESSABLE_ENTITY, itemtypes.field_error("isbn", str(exc))
             ) from exc
+    fields = list(updates) + (["details"] if item_type is not None or details else [])
+    before = journal.snapshot(db, [paper], fields)
     for field, value in updates.items():
         setattr(paper, field, value)
     if item_type is not None or details:
         itemtypes.set_details(db, paper, item_type, details)
     if updates or item_type is not None or details:
         paper.metadata_source = "manual"
+    op = journal.record(db, user, paper.library_id, "edit", "", before, [paper])
+    if op is not None:
+        changed = list(dict.fromkeys(c["field"] for c in journal.changes(op)))
+        op.summary = (f"Edited the {journal.describe_fields(changed)} of "
+                      f"{journal.paper_title(paper)}")
     db.commit()
     db.refresh(paper)
     return _paper_out(db, paper)
@@ -482,7 +489,10 @@ def put_tags(
     user: User = Depends(get_current_user),
 ):
     paper = _get_paper(db, user, paper_id, Role.editor)
+    before = journal.snapshot(db, [paper], ["tags"])
     set_paper_tags(db, paper, req.tags)
+    journal.record(db, user, paper.library_id, "tags",
+                   f"Changed the tags of {journal.paper_title(paper)}", before, [paper])
     db.commit()
     return get_tags(paper_id, db, user)
 
@@ -713,6 +723,7 @@ def accept_published_update(
     update = integrity.published_update_for(db, paper_id)
     if update is None or update.status != SuggestionStatus.pending:
         raise HTTPException(404, "No pending published-version update for this paper.")
+    before = journal.snapshot(db, [paper], ["doi", "venue", "year"])
     paper.doi = update.doi
     if update.venue:
         paper.venue = update.venue
@@ -720,6 +731,9 @@ def accept_published_update(
         paper.year = update.year
     paper.metadata_source = "manual"
     update.status = SuggestionStatus.accepted
+    journal.record(db, user, paper.library_id, "edit",
+                   f"Filled in the published version of {journal.paper_title(paper)}",
+                   before, [paper])
     db.commit()
     db.refresh(paper)
     return _paper_out(db, paper)
@@ -812,6 +826,7 @@ def bulk_papers(
         if not wanted:
             raise HTTPException(422, "Enter at least one tag.")
         lowered = {t.lower() for t in wanted}
+        before = journal.snapshot(db, ordered, ["tags"])
         for paper in ordered:
             current = list(
                 db.scalars(
@@ -825,6 +840,11 @@ def bulk_papers(
             else:
                 names = [t for t in current if t.lower() not in lowered]
             set_paper_tags(db, paper, names)
+        quoted = ", ".join(f"“{t}”" for t in wanted)
+        _journal_bulk(db, user, ordered, before, lambda n: (
+            f"Added {quoted} to the tags of {n}" if req.action == "add_tags"
+            else f"Removed {quoted} from the tags of {n}"
+        ))
     elif req.action in ("add_to_collection", "remove_from_collection"):
         collection = db.get(Collection, req.collection_id) if req.collection_id else None
         if collection is None:
@@ -841,11 +861,16 @@ def bulk_papers(
                 )
             )
         }
+        before = journal.snapshot(db, ordered, [f"collection:{collection.id}"])
         for paper in ordered:
             if req.action == "add_to_collection" and paper.id not in links:
                 db.add(CollectionPaper(collection_id=collection.id, paper_id=paper.id))
             elif req.action == "remove_from_collection" and paper.id in links:
                 db.delete(links[paper.id])
+        _journal_bulk(db, user, ordered, before, lambda n: (
+            f"Added {n} to {collection.name}" if req.action == "add_to_collection"
+            else f"Removed {n} from {collection.name}"
+        ))
     else:
         if req.project_id is None:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "Project not found")
@@ -867,3 +892,18 @@ def bulk_papers(
                 db.delete(links[paper.id])
     db.commit()
     return PaperBulkResult(action=req.action, count=len(ordered))
+
+
+def _journal_bulk(db: Session, user: User, papers: list[Paper], before: dict, summary) -> None:
+    """Record a bulk tag or collection change in each library's journal, so
+    it can be undone like any other edit."""
+    by_library: dict[int, list[Paper]] = {}
+    for paper in papers:
+        by_library.setdefault(paper.library_id, []).append(paper)
+    for library_id, group in by_library.items():
+        ids = {p.id for p in group}
+        part = {key: value for key, value in before.items() if key[0] in ids}
+        op = journal.record(db, user, library_id, "batch", "", part, group)
+        if op is not None:
+            changed = len({c["paper_id"] for c in journal.changes(op)})
+            op.summary = summary(f"{changed} paper{'' if changed == 1 else 's'}")[:300]
