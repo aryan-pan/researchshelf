@@ -43,7 +43,9 @@ from .routers import (
 )
 from .routers import ai as ai_router
 from .routers import alerts as alerts_router
+from .routers import anchors as anchors_router
 from .routers import career as career_router
+from .routers import journal as journal_router
 from .routers import manuscript_history as manuscript_history_router
 from .routers import reader as reader_router
 from .routers import scholarly as scholarly_router
@@ -136,6 +138,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(synthesis_router.router)
     app.include_router(career_router.router)
     app.include_router(scholarly_router.router)
+    app.include_router(anchors_router.router)
+    app.include_router(journal_router.router)
     app.include_router(sso_router.router)
 
     @app.get("/api/health", tags=["meta"])

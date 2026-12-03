@@ -3,12 +3,24 @@ import { onMounted } from 'vue'
 import { loadItemTypes, typeLabel } from '../itemTypes.js'
 
 onMounted(loadItemTypes)
-defineProps({
+const props = defineProps({
   papers: { type: Array, required: true },
   // Declared emits never reach $attrs, so the parent opts in explicitly.
   removable: { type: Boolean, default: false },
+  // Select mode: rows toggle a checkbox instead of opening the paper.
+  selectable: { type: Boolean, default: false },
+  selected: { type: Object, default: () => new Set() },
 })
-const emit = defineEmits(['remove'])
+const emit = defineEmits(['remove', 'toggle'])
+
+function rowTag(paper) {
+  if (props.selectable) return 'label'
+  return paper.openable === false ? 'div' : 'router-link'
+}
+function rowAttrs(paper) {
+  if (props.selectable || paper.openable === false) return {}
+  return { to: `/papers/${paper.id}` }
+}
 
 function authorsLine(paper) {
   const authors = paper.authors || []
@@ -22,10 +34,13 @@ function authorsLine(paper) {
   <ul class="paper-list">
     <li v-for="paper in papers" :key="paper.id">
       <component
-        :is="paper.openable === false ? 'div' : 'router-link'"
-        v-bind="paper.openable === false ? {} : { to: `/papers/${paper.id}` }"
-        class="paper-row" :class="{ locked: paper.openable === false }"
+        :is="rowTag(paper)" v-bind="rowAttrs(paper)"
+        class="paper-row" :class="{ locked: paper.openable === false && !selectable, picked: selectable && selected.has(paper.id) }"
       >
+        <input
+          v-if="selectable" type="checkbox" class="pick" :checked="selected.has(paper.id)"
+          :aria-label="`Select ${paper.title}`" @change="emit('toggle', paper.id)"
+        />
         <span class="dot" :class="paper.reading_status" :title="paper.reading_status"></span>
         <span class="paper-main">
           <span class="paper-title display">{{ paper.title }}</span>
@@ -89,6 +104,9 @@ function authorsLine(paper) {
   transition: border-color 0.12s, background 0.12s;
 }
 .paper-row.locked { cursor: default; }
+label.paper-row { cursor: pointer; }
+.paper-row.picked { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 6%, var(--surface)); }
+.pick { width: 18px; height: 18px; min-height: 0; flex: none; margin: 0; accent-color: var(--accent); }
 .paper-row:not(.locked):hover {
   text-decoration: none;
   border-color: var(--border-strong);
