@@ -13,6 +13,9 @@ import Modal from '../components/Modal.vue'
 import ScanPages from '../components/ScanPages.vue'
 import PaperList from '../components/PaperList.vue'
 import SharePanel from '../components/SharePanel.vue'
+import {
+  journalTick, offerUndo, redoLast, redoOperation, undoKey, undoLast, undoOperation,
+} from '../undo.js'
 
 const props = defineProps({ id: String })
 
@@ -100,7 +103,117 @@ onBeforeUnmount(() => {
   alive = false
   for (const timer of jobTimers.values()) clearInterval(timer)
   jobTimers.clear()
+  window.removeEventListener('keydown', onUndoKey)
 })
+
+/* ---------- undo, select mode, batch edit, history ---------- */
+
+const selecting = ref(false)
+const selected = ref(new Set())
+const showBatch = ref(false)
+const batch = ref({ action: 'venue', value: '' })
+const batchBusy = ref(false)
+const batchError = ref('')
+const showHistory = ref(false)
+const history = ref([])
+const historyError = ref('')
+
+const BATCH_ACTIONS = [
+  { value: 'venue', label: 'Set the venue' },
+  { value: 'year', label: 'Set the year' },
+  { value: 'item_type', label: 'Set the item type' },
+  { value: 'add_tags', label: 'Add a tag' },
+  { value: 'remove_tags', label: 'Remove a tag' },
+  { value: 'add_to_collection', label: 'Add to a collection' },
+  { value: 'remove_from_collection', label: 'Remove from a collection' },
+]
+
+function onUndoKey(e) {
+  if (!canEdit.value || showBatch.value) return
+  const which = undoKey(e)
+  if (!which) return
+  e.preventDefault()
+  if (which === 'undo') undoLast(Number(props.id))
+  else redoLast(Number(props.id))
+}
+onMounted(() => window.addEventListener('keydown', onUndoKey))
+
+watch(journalTick, () => {
+  Promise.all([loadPapers(), loadCollections(), loadInsights()]).catch(() => {})
+  if (showHistory.value) loadHistory()
+})
+
+function toggleSelecting() {
+  selecting.value = !selecting.value
+  selected.value = new Set()
+}
+function togglePaper(id) {
+  const next = new Set(selected.value)
+  if (next.has(id)) next.delete(id)
+  else next.add(id)
+  selected.value = next
+}
+function selectAllShown() {
+  const shown = sortedPapers.value.map((p) => p.id)
+  const all = shown.every((id) => selected.value.has(id))
+  selected.value = all ? new Set() : new Set(shown)
+}
+
+function openBatch() {
+  batch.value = { action: 'venue', value: '' }
+  batchError.value = ''
+  showBatch.value = true
+}
+
+async function applyBatch() {
+  const { action, value } = batch.value
+  const body = { paper_ids: [...selected.value] }
+  if (['venue', 'year', 'item_type'].includes(action)) body.set = { [action]: value }
+  else if (action === 'add_tags' || action === 'remove_tags') {
+    if (!String(value).trim()) { batchError.value = 'Type a tag.'; return }
+    body[action] = [String(value).trim()]
+  } else {
+    if (!value) { batchError.value = 'Choose a collection.'; return }
+    body[action] = Number(value)
+  }
+  batchBusy.value = true
+  batchError.value = ''
+  try {
+    const result = await api(`/api/libraries/${props.id}/papers/batch`, { method: 'POST', body })
+    showBatch.value = false
+    if (result.operation) {
+      offerUndo(Number(props.id), `${result.operation.summary}.`)
+      journalTick.value += 1
+    } else {
+      offerUndo(Number(props.id), 'Nothing changed: the selected papers already had that.')
+    }
+  } catch (e) {
+    batchError.value = e.message
+  } finally {
+    batchBusy.value = false
+  }
+}
+
+async function loadHistory() {
+  historyError.value = ''
+  try {
+    history.value = await api(`/api/libraries/${props.id}/operations`)
+  } catch (e) {
+    historyError.value = e.message
+  }
+}
+function openHistory() {
+  showHistory.value = true
+  loadHistory()
+}
+async function historyStep(op) {
+  historyError.value = ''
+  try {
+    await (op.can_undo ? undoOperation(op.id) : redoOperation(op.id))
+  } catch (e) {
+    historyError.value = e.message
+  }
+}
 
 const canEdit = computed(() =>
   library.value && (['editor', 'owner'].includes(library.value.my_role) || currentUser.value?.is_admin)
@@ -1045,10 +1158,22 @@ function timeAgo(iso) {
             <option value="">All types</option>
             <option v-for="t in itemTypes" :key="t.id" :value="t.id">{{ t.label }}</option>
           </select>
-          <button
-            v-if="canEdit" class="btn btn-ghost btn-icon" title="Manage collections"
-            aria-label="Manage collections" @click="showCollections = true"
-          >🗂</button>
+          <span class="tool-icons">
+            <button
+              v-if="canEdit" class="btn btn-ghost btn-icon" title="Manage collections"
+              aria-label="Manage collections" @click="showCollections = true"
+            >🗂</button>
+            <button
+              v-if="canEdit && viewMode === 'list' && papers.length" class="btn btn-ghost btn-icon"
+              :class="{ 'panel-toggle-active': selecting }" :aria-pressed="selecting"
+              title="Select papers to change them together" aria-label="Select papers"
+              @click="toggleSelecting"
+            >☑</button>
+            <button
+              class="btn btn-ghost btn-icon" title="Edit history (Ctrl+Z undoes your last edit)"
+              aria-label="Edit history" @click="openHistory"
+            >🕘</button>
+          </span>
           <div class="chips view-toggle" role="tablist" aria-label="View">
             <button class="chip" :class="{ active: viewMode === 'list' }" @click="setViewMode('list')">☰ List</button>
             <button class="chip" :class="{ active: viewMode === 'graph' }" @click="setViewMode('graph')">⌬ Graph</button>
@@ -1074,7 +1199,19 @@ function timeAgo(iso) {
         </div>
 
         <template v-if="viewMode === 'list'">
-          <PaperList v-if="papers.length" :papers="sortedPapers" />
+          <div v-if="selecting" class="select-bar card" role="toolbar" aria-label="Selected papers">
+            <span class="small"><strong>{{ selected.size }}</strong> selected</span>
+            <button class="btn btn-ghost" @click="selectAllShown">
+              {{ sortedPapers.length && sortedPapers.every((p) => selected.has(p.id)) ? 'Select none' : `Select all ${sortedPapers.length}` }}
+            </button>
+            <span class="spacer"></span>
+            <button class="btn btn-primary" :disabled="!selected.size" @click="openBatch">Change field…</button>
+            <button class="btn btn-ghost" @click="toggleSelecting">Done</button>
+          </div>
+          <PaperList
+            v-if="papers.length" :papers="sortedPapers"
+            :selectable="selecting" :selected="selected" @toggle="togglePaper"
+          />
           <div v-else class="empty card">
             <span class="glyph">🔍</span>
             <template v-if="query || statusFilter">Nothing matches this filter.</template>
@@ -1459,6 +1596,74 @@ function timeAgo(iso) {
       </div>
     </Modal>
 
+    <Modal v-if="showBatch" :title="`Change ${selected.size} paper${selected.size === 1 ? '' : 's'}`" @close="showBatch = false">
+      <form class="batch-form" @submit.prevent="applyBatch()">
+        <label class="small">What to change
+          <select v-model="batch.action" @change="batch.value = ''">
+            <option v-for="a in BATCH_ACTIONS" :key="a.value" :value="a.value">{{ a.label }}</option>
+          </select>
+        </label>
+        <label v-if="batch.action === 'venue'" class="small">Venue
+          <input v-model="batch.value" placeholder="Leave empty to clear it" />
+        </label>
+        <label v-else-if="batch.action === 'year'" class="small">Year
+          <input v-model="batch.value" inputmode="numeric" placeholder="Leave empty to clear it" />
+        </label>
+        <label v-else-if="batch.action === 'item_type'" class="small">Item type
+          <select v-model="batch.value">
+            <option v-for="t in itemTypes" :key="t.id" :value="t.id">{{ t.label }}</option>
+          </select>
+        </label>
+        <label v-else-if="batch.action.endsWith('_tags')" class="small">Tag
+          <input v-model="batch.value" list="batch-tags" placeholder="Tag name" />
+          <datalist id="batch-tags">
+            <option v-for="t in libraryTags" :key="t.name" :value="t.name" />
+          </datalist>
+        </label>
+        <label v-else class="small">Collection
+          <select v-model="batch.value">
+            <option value="" disabled>Choose…</option>
+            <option v-for="c in collections" :key="c.id" :value="c.id">{{ c.name }}</option>
+          </select>
+        </label>
+        <p v-if="batch.action.endsWith('collection') && !collections.length" class="muted small">
+          This library has no collections yet — create one with 🗂 first.
+        </p>
+        <p class="muted small">One change for all of them; Undo (or Ctrl+Z) reverses it in one step.</p>
+        <p v-if="batchError" class="error-text small">{{ batchError }}</p>
+        <div class="batch-actions">
+          <button type="button" class="btn btn-ghost" @click="showBatch = false">Cancel</button>
+          <button class="btn btn-primary" :disabled="batchBusy || (batch.action === 'item_type' && !batch.value)">
+            {{ batchBusy ? 'Changing…' : 'Change' }}
+          </button>
+        </div>
+      </form>
+    </Modal>
+
+    <Modal v-if="showHistory" title="Edit history" @close="showHistory = false">
+      <p class="muted small">
+        Changes to papers' details, tags and collections in this library, newest first.
+        <template v-if="canEdit">Ctrl+Z undoes your last one; Ctrl+Shift+Z redoes it.</template>
+      </p>
+      <p v-if="historyError" class="error-text small">{{ historyError }}</p>
+      <ul v-if="history.length" class="history-list">
+        <li v-for="op in history" :key="op.id" :class="{ undone: op.undone_at }">
+          <span class="history-text">
+            {{ op.summary }}
+            <span class="muted small">
+              — {{ op.user_name || 'someone' }}, {{ timeAgo(op.created_at) }}<template v-if="op.undone_at"> · undone</template>
+            </span>
+          </span>
+          <button
+            v-if="canEdit && (op.can_undo || op.can_redo)" class="btn btn-ghost small-btn"
+            @click="historyStep(op)"
+          >{{ op.can_undo ? 'Undo' : 'Redo' }}</button>
+          <span v-else-if="op.kind === 'merge'" class="muted small" title="Merges can't be undone">—</span>
+        </li>
+      </ul>
+      <p v-else-if="!historyError" class="muted small">No edits yet.</p>
+    </Modal>
+
     <Modal v-if="showCollections" title="Collections" @close="showCollections = false">
       <ul v-if="collections.length" class="collection-list">
         <li v-for="c in collections" :key="c.id">
@@ -1542,6 +1747,7 @@ function timeAgo(iso) {
 }
 
 .toolbar { display: flex; flex-direction: column; gap: 10px; margin-bottom: 14px; }
+.tool-icons { display: flex; gap: 4px; align-items: center; }
 .chips { display: flex; gap: 8px; overflow-x: auto; }
 @media (min-width: 640px) {
   .toolbar { flex-direction: row; align-items: center; flex-wrap: wrap; }
@@ -1642,4 +1848,21 @@ function timeAgo(iso) {
 .manual-entry summary { cursor: pointer; color: var(--text-2); }
 .manual-entry .import-form { margin-top: 0.75rem; }
 .manual-row { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 1fr); gap: 0.75rem; }
+.panel-toggle-active { background: var(--accent-soft); color: var(--accent); }
+.select-bar {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  padding: 8px 12px; margin-bottom: 8px; position: sticky; top: 64px; z-index: 3;
+}
+.select-bar .spacer { flex: 1; }
+.batch-form { display: flex; flex-direction: column; gap: 10px; min-width: min(380px, 80vw); }
+.batch-form label { display: flex; flex-direction: column; gap: 4px; }
+.batch-actions { display: flex; justify-content: flex-end; gap: 8px; }
+.history-list { list-style: none; padding: 0; margin: 8px 0 0; display: flex; flex-direction: column; gap: 6px; max-height: 60vh; overflow-y: auto; }
+.history-list li {
+  display: flex; align-items: center; gap: 10px; justify-content: space-between;
+  padding: 7px 10px; border: 1px solid var(--border); border-radius: var(--radius-sm);
+}
+.history-list li.undone .history-text { text-decoration: line-through; color: var(--text-2); }
+.history-text { overflow-wrap: anywhere; }
+.small-btn { min-height: 30px; padding: 4px 10px; font-size: 13px; flex: none; }
 </style>

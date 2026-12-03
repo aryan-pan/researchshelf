@@ -16,6 +16,7 @@ from sqlalchemy.orm import Session
 
 from . import (
     alerts,
+    anchors,
     fts,
     notebook,
     readerview,
@@ -225,6 +226,7 @@ def _merge_one(db: Session, keep: Paper, merged: Paper, data_dir: Path) -> None:
             db.delete(row)
 
     semantic.remove_paper(db, merged.id)
+    anchors.remove_paper(db, merged.id)
     alerts.remove_paper(db, merged.id, into=keep.id)
     study.remove_paper(db, merged.id, into=keep.id)
     teamwork.remove_paper(db, merged.id, into=keep.id)

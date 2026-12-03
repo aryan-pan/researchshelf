@@ -42,7 +42,7 @@ from ..latex import (
     safe_project_filename,
 )
 from ..manuscript_audit import audit as run_audit
-from ..models import ROLE_ORDER, Manuscript, Project, ProjectDomain, Role, User
+from ..models import ROLE_ORDER, Manuscript, Paper, Project, ProjectDomain, Role, User
 from ..richtext import (
     DOCX_MISSING,
     MODE_RICH,
@@ -687,8 +687,19 @@ def draft_related_work(
     papers = [{"paper_id": p.id, "citekey": key, "title": p.title} for p, key in chosen]
     mode = MODE_RICH if rich else "latex"
 
-    def work(_job_db: Session) -> dict:
+    paper_keys = [(p.id, key) for p, key in chosen]
+    user_id = user.id
+    data_dir = request.app.state.settings.data_dir
+
+    def work(job_db: Session) -> dict:
         report = drafting.draft(conf, system, prompt, allowed, rich)
+        report["support"] = []
+        if report["text"]:
+            rows = {p.id: p for p in job_db.scalars(
+                select(Paper).where(Paper.id.in_([pid for pid, _ in paper_keys])))}
+            mine = [(rows[pid], key) for pid, key in paper_keys if pid in rows]
+            report["support"] = drafting.support(
+                job_db, job_db.get(User, user_id), report["text"], mine, rich, data_dir)
         return {**report, "papers": papers, "skipped_papers": skipped, "mode": mode}
 
     return request.app.state.jobs.start("draft", 0, work, user_id=user.id)

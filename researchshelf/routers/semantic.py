@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from .. import llm, semantic
+from .. import anchors, llm, semantic
 from ..config import Settings
 from ..deps import (
     accessible_library_ids,
@@ -144,14 +144,20 @@ def _ask_job(request: Request, user: User, conf: dict, question: str, paper_ids:
         papers = list(job_db.scalars(select(Paper).where(Paper.id.in_(paper_ids))))
         titles = {p.id: p.title for p in papers}
         passages, method = semantic.retrieve(job_db, conf, question, papers, data_dir, k)
+        empty = {"answer": "", "grounded": False, "abstained": False, "citations": [],
+                 "dropped_quotes": 0, "method": method, "scope": scope}
         if not passages:
-            return {"answer": "", "grounded": False, "citations": [], "method": method,
-                    "scope": scope, "error": "There is no text to answer from yet."}
+            return {**empty, "error": "There is no text to answer from yet."}
         try:
             result = semantic.answer(conf, question, passages, titles)
         except llm.LLMError as exc:
-            return {"answer": "", "grounded": False, "citations": [], "method": method,
-                    "scope": scope, "error": str(exc)}
+            return {**empty, "error": str(exc)}
+        for cite in result["citations"]:
+            for quote in cite["quotes"]:
+                quote["anchor_id"] = anchors.create(
+                    job_db, cite["paper_id"], cite["page"], quote["text"], "ask", user.id
+                ).id
+        job_db.commit()
         return {**result, "method": method, "scope": scope, "error": ""}
 
     return request.app.state.jobs.start("ask", 0, work, user_id=user.id)

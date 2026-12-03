@@ -13,6 +13,7 @@ import PaperFlashcards from '../components/PaperFlashcards.vue'
 import { loadSemanticStatus, semanticStatus } from '../semantic.js'
 import { isSaved, offlineSupported, removeOffline, saveOffline } from '../offline.js'
 import { loadItemTypes, typeInfo, typeLabel } from '../itemTypes.js'
+import { journalTick, offerUndo } from '../undo.js'
 
 const props = defineProps({ id: String })
 
@@ -93,6 +94,25 @@ const statuses = [
   { value: 'read', label: 'Read' },
 ]
 
+// An undo or redo elsewhere may have changed what this page shows.
+watch(journalTick, async () => {
+  try {
+    const [fresh, freshTags, freshCollections, freshBib] = await Promise.all([
+      api(`/api/papers/${props.id}`),
+      api(`/api/papers/${props.id}/tags`),
+      api(`/api/papers/${props.id}/collections`),
+      api(`/api/papers/${props.id}/export.bib`, { raw: true }),
+    ])
+    paper.value = fresh
+    tags.value = freshTags
+    myCollections.value = freshCollections
+    bibtex.value = freshBib
+    editing.value = false
+  } catch {
+    /* the paper may be gone; the next navigation shows that */
+  }
+})
+
 onMounted(async () => {
   try {
     paper.value = await api(`/api/papers/${props.id}`)
@@ -146,6 +166,7 @@ async function addToCollection() {
   try {
     await api(`/api/collections/${id}/papers/${props.id}`, { method: 'PUT' })
     myCollections.value = [...myCollections.value, id]
+    offerUndo(paper.value.library_id, `Added to “${collections.value.find((c) => c.id === id)?.name}”.`)
   } catch (e) {
     reportError(e, "Couldn't add to the collection")
   } finally {
@@ -157,6 +178,7 @@ async function removeFromCollection(collection) {
   try {
     await api(`/api/collections/${collection.id}/papers/${props.id}`, { method: 'DELETE' })
     myCollections.value = myCollections.value.filter((id) => id !== collection.id)
+    offerUndo(paper.value.library_id, `Removed from “${collection.name}”.`)
   } catch (e) {
     reportError(e, "Couldn't remove from the collection")
   }
@@ -171,6 +193,7 @@ async function addTag() {
       method: 'PUT',
       body: { tags: [...tags.value, name] },
     })
+    offerUndo(paper.value.library_id, `Tagged “${name}”.`)
   } catch (e) {
     newTag.value = name
     reportError(e, "Couldn't add the tag")
@@ -183,6 +206,7 @@ async function removeTag(name) {
       method: 'PUT',
       body: { tags: tags.value.filter((t) => t !== name) },
     })
+    offerUndo(paper.value.library_id, `Removed the tag “${name}”.`)
   } catch (e) {
     reportError(e, "Couldn't remove the tag")
   }
@@ -362,6 +386,7 @@ async function acceptPublishedUpdate() {
     paper.value = await api(`/api/papers/${props.id}/published-update/accept`, { method: 'POST' })
     bibtex.value = await api(`/api/papers/${props.id}/export.bib`, { raw: true })
     publishedUpdate.value = null
+    offerUndo(paper.value.library_id, 'Published version filled in.')
   } catch (e) {
     publishedUpdateError.value = e.message
   } finally {
@@ -375,6 +400,7 @@ async function dismissPublishedUpdate() {
   try {
     await api(`/api/papers/${props.id}/published-update/dismiss`, { method: 'POST' })
     publishedUpdate.value = null
+    offerUndo(paper.value.library_id, 'Published version filled in.')
   } catch (e) {
     publishedUpdateError.value = e.message
   } finally {
@@ -512,6 +538,7 @@ async function saveEdit() {
     })
     bibtex.value = await api(`/api/papers/${props.id}/export.bib`, { raw: true })
     editing.value = false
+    offerUndo(paper.value.library_id, 'Details saved.')
   } catch (e) {
     editError.value = e.message
   }

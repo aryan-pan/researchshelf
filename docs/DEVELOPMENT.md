@@ -44,6 +44,8 @@ HTTP clients of that same API and run on other machines.
 | `gaps.py` | Project citation gaps: groups stored references by `citations.match_keys`, drops what the caller's libraries already hold, ranks by how many project papers cite them |
 | `claims.py` | Project claim ledger: claims + evidence links serialized with per-caller redaction (`claims_for`, `claims_markdown` for the brief) and the lifecycle hooks called by project delete, highlight delete and duplicate merge |
 | `suggest.py` | Inline citation suggestions for the editor: passage → salient terms, ranked on relevance + co-citation + engagement, each with a reason |
+| `anchors.py` | Quote anchors: `find` (letters-and-digits match, exact then similarity, numbers must survive), `locate` across a paper's pages, `create`, merge cleanup |
+| `journal.py` | The operation journal: `snapshot`/`record` around an edit (fields: metadata, `details`, `tags`, `collection:<id>`), `undo`/`redo` with the still-unchanged check (`Conflict`), the caller's last undoable/redoable edit |
 | `openalex.py` | THE OpenAlex client: `get(path, params)` adds the key and contact email, tracks the day's cost against `openalex_daily_budget_cents`, retries a per-second 429 once and pauses on an exhausted daily budget; `status`/`note` for the admin; `_http_get` is the network call |
 | `semscholar.py` | Semantic Scholar key header (`x-api-key`), one-call-a-second pacing with a key, `paper()` lookups; `_http_get` is the network call |
 | `scholarly.py` | The open-data cache (`scholarly_records`): OpenAlex metric and Semantic Scholar summary slices per identifier, TTLs, allowed sources by setting, `refresh` (job only), `summary` with the caller's shelf context |
@@ -91,7 +93,7 @@ HTTP clients of that same API and run on other machines.
 | `connector.py` | Zotero browser-connector relay CLI (port 23119 protocol → REST API) |
 | `mcp_server.py` | MCP server CLI (FastMCP tools → REST API) |
 | `bibliography.py` | A paper's own reference section → cached entries (`PaperBibliography`, job-built, keyed to the PDF hash); in-text marker → entry mapping (numbered; unique surname+year); entry → work via `match_keys`, scoped to the caller's libraries |
-| `routers/` | `auth`, `libraries` (+`collections_router`), `papers` (+`attachments_router`), `annotations`, `projects`, `manuscripts`, `me`, `notifications`, `notebook`, `review` (domain, protocol, screening, PRISMA, matrix), `semantic` (search, similar, index, ask), `manuscript_history` (styles, versions, comments, submissions), `alerts` (feed, follows, citation watches), `study` (summaries, flashcards), `ai` (members' AI connections, explain), `team` (tasks, milestones, reading group, wiki), `reader` (text view, area transcription, citation contexts), `synthesis` (meta-analyses, risk of bias), `career` (grants, funding search, calendar feed, ORCID and CV), `scholarly` (cached metrics and summaries for any DOI or arXiv id), `sso` (sign-on start, callback, exchange), `data` (exports, backups), `admin` |
+| `routers/` | `auth`, `libraries` (+`collections_router`), `papers` (+`attachments_router`), `annotations`, `projects`, `manuscripts`, `me`, `notifications`, `notebook`, `review` (domain, protocol, screening, PRISMA, matrix), `semantic` (search, similar, index, ask), `manuscript_history` (styles, versions, comments, submissions), `alerts` (feed, follows, citation watches), `study` (summaries, flashcards), `ai` (members' AI connections, explain), `team` (tasks, milestones, reading group, wiki), `reader` (text view, area transcription, citation contexts), `synthesis` (meta-analyses, risk of bias), `career` (grants, funding search, calendar feed, ORCID and CV), `scholarly` (cached metrics and summaries for any DOI or arXiv id), `anchors` (anchors, locate), `journal` (history, undo/redo, batch edit), `sso` (sign-on start, callback, exchange), `data` (exports, backups), `admin` |
 
 ## Frontend map (`web/src/`)
 
@@ -104,6 +106,9 @@ HTTP clients of that same API and run on other machines.
 - `api.js` — fetch wrapper (bearer token from `localStorage.rs_token`,
   `ApiError` with `.status`), `downloadText`/`downloadBlob`, `authorizedUrl`.
 - `clip.js` — the browser button (bookmarklet) that posts a page to `/clip` (`views/ClipView.vue`).
+- `undo.js` — the toast (`showToast`, rendered by `App.vue`), `offerUndo`
+  after an edit, `undoLast`/`redoLast`, `undoKey` for Ctrl+Z, and
+  `journalTick`, which views watch to reload after an undo or redo.
 - `prefs.js` — theme/accent/density applied by JS (`html.dark` class +
   `data-*` attributes), cached in localStorage, synced via `/api/me/prefs`.
   `prefs` is a reactive ref: views read per-user defaults from it and
@@ -260,6 +265,12 @@ request (it resolves the member's own connection and refreshes a ChatGPT
 token), check `llm.readiness(conf)` (422 with its reason), and call
 `llm.complete(conf, system, prompt)` inside a job. Hide the UI entry
 point unless `GET /api/me/ai` says `ready`.
+
+**Journaled edit**: an endpoint that changes a paper's metadata, tags or
+collections takes `before = journal.snapshot(db, papers, fields)` first
+and calls `journal.record(db, user, library_id, kind, summary, before,
+papers)` before its commit, so the edit shows in the history and can be
+undone. A new kind of field needs `read` and `write` in `journal.py`.
 
 **New MCP tool**: add to `mcp_server.py` with a docstring (that's the
 tool description), route errors through `check()` so API messages reach
