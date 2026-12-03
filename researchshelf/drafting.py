@@ -6,18 +6,24 @@ and highlights on it, and may cite only those papers' keys. Grounding is
 enforced after generation, not trusted: every citation in the output is
 parsed with the same parsers the audit and the rich-text renderer use, keys
 outside the provided set are stripped and reported, and a draft left citing
-nothing is flagged as ungrounded.
+nothing is flagged as ungrounded. Each cited sentence is then checked
+against the cited paper's own text and the writer's highlights (``support``):
+the closest passage is linked so the writer can see where a claim comes
+from, and a sentence with nothing close is flagged for checking. When the
+material supports nothing asked, the model answers NOT_FOUND and the draft
+says so instead of writing around it.
 
 Citekeys come only from ``latex.papers_with_citekeys`` for the requesting
 user, so a key in a draft is exactly the key the compiled bibliography uses.
 """
 
 import re
+from pathlib import Path
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from . import llm
+from . import anchors, llm, semantic
 from .latex import papers_with_citekeys
 from .manuscript_audit import _CITE_RE, cited_keys, manuscript_source
 from .models import Annotation, Manuscript, Note, Paper, ProjectPaper, User
@@ -37,6 +43,13 @@ _THINK_RE = re.compile(r"<think>.*?</think>", re.S | re.I)
 _WRAPPING_FENCE_RE = re.compile(r"^```[A-Za-z]*\n(.*)\n```$", re.S)
 _UNESCAPED_PERCENT_RE = re.compile(r"(?<!\\)%")
 _NESTED_GROUPS = ("bold", "bold2", "italic", "italic2", "ltext")
+NOT_FOUND = "NOT_FOUND"
+_SENTENCE_RE = re.compile(r"(?<=[.!?])\s+(?=[A-Z\\\[])")
+_MD_CITE_RE = re.compile(r"\[[^\]]*@[^\]]*\]|@[\w:.-]+")
+# The closest passage must share this share of a sentence's content words
+# (and at least two of them) to count as support.
+SUPPORT_MIN_SCORE = 0.25
+MAX_SUPPORT = 60
 
 
 def _clip(text: str | None, limit: int) -> str:
@@ -190,7 +203,9 @@ def build_prompt(
         "other work, never invent keys, authors, findings or papers, and do "
         "not add a reference list. Leave out any claim the material does not "
         f"support. {form} Return only the section text, ready to paste — no "
-        "preamble and no heading unless the author asks for one."
+        "preamble and no heading unless the author asks for one. If the "
+        "material supports nothing the author asked for, reply with exactly "
+        f"{NOT_FOUND} and nothing else."
     )
     default = conf_value(conf, "drafting_instruction").strip() or DEFAULT_INSTRUCTION
     prompt = (
@@ -282,4 +297,80 @@ def draft(conf: dict[str, str], system: str, prompt: str, allowed: set[str], ric
             "grounded": False,
             "error": str(exc),
         }
+    if raw.strip().strip(".`*\"' ") == NOT_FOUND:
+        return {
+            **base,
+            "text": "",
+            "citations_used": [],
+            "removed_citations": [],
+            "grounded": False,
+            "error": "The chosen papers don't support what you asked for. Choose other "
+                     "papers or change the instruction.",
+        }
     return {**base, **ground(raw, allowed, rich), "error": None}
+
+
+def _sentences(text: str) -> list[str]:
+    return [s.strip() for s in _SENTENCE_RE.split(" ".join(text.split())) if s.strip()]
+
+
+def _overlap(terms: set[str], text: str) -> tuple[float, int]:
+    shared = terms & set(semantic._terms(text))
+    return (len(shared) / len(terms) if terms else 0.0), len(shared)
+
+
+def support(
+    db: Session, user: User, text: str, chosen: list[tuple[Paper, str]], rich: bool,
+    data_dir: Path,
+) -> list[dict]:
+    """For every (sentence, cited key) in the draft: the closest passage in
+    that paper's text or among the writer's highlights on it, or none.
+    Passage matches become anchors, so the editor can open the reader at
+    them; this is word overlap, labelled as the closest passage, never as
+    the model's quote."""
+    by_key = {key: paper for paper, key in chosen}
+    keys_of = markdown_cited_keys if rich else cited_keys
+    strip = _MD_CITE_RE if rich else _CITE_RE
+    passages: dict[int, list] = {}
+    highlights: dict[int, list[Annotation]] = {}
+    out: list[dict] = []
+    for sentence in _sentences(text):
+        keys = [k for k in keys_of(sentence) if k in by_key]
+        terms = set(semantic._terms(strip.sub(" ", sentence)))
+        for key in keys:
+            if len(out) >= MAX_SUPPORT:
+                return out
+            paper = by_key[key]
+            if paper.id not in passages:
+                passages[paper.id] = semantic.ensure_chunks(db, paper, data_dir)
+                highlights[paper.id] = [
+                    a for a in db.scalars(select(Annotation).where(
+                        Annotation.user_id == user.id, Annotation.paper_id == paper.id))
+                    if a.quote.strip()
+                ]
+            best = None
+            for ann in highlights[paper.id]:
+                score, shared = _overlap(terms, ann.quote)
+                if best is None or score > best["score"]:
+                    best = {"score": score, "shared": shared, "quote": ann.quote,
+                            "page": ann.page, "annotation_id": ann.id, "kind": "highlight"}
+            for chunk in passages[paper.id]:
+                for line in _sentences(chunk.text) or [chunk.text]:
+                    score, shared = _overlap(terms, line)
+                    if best is None or score > best["score"]:
+                        best = {"score": score, "shared": shared, "quote": line,
+                                "page": chunk.page, "annotation_id": None,
+                                "kind": "text" if chunk.page else "abstract"}
+            item = {"sentence": _clip(sentence, 240), "citekey": key, "paper_id": paper.id,
+                    "title": paper.title, "supported": False, "quote": None, "page": None,
+                    "anchor_id": None, "annotation_id": None, "kind": None}
+            if best and best["shared"] >= 2 and best["score"] >= SUPPORT_MIN_SCORE:
+                item.update(supported=True, quote=_clip(best["quote"], 400), page=best["page"],
+                            annotation_id=best["annotation_id"], kind=best["kind"])
+                if best["kind"] == "text":
+                    item["anchor_id"] = anchors.create(
+                        db, paper.id, best["page"], best["quote"], "draft", user.id
+                    ).id
+            out.append(item)
+    db.commit()
+    return out

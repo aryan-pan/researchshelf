@@ -4,6 +4,7 @@ import { useRoute } from 'vue-router'
 import { api, currentUser, flash, loadCurrentUser, logout, token } from './api.js'
 import { loadPrefs } from './prefs.js'
 import { online } from './offline.js'
+import { hideToast, toast } from './undo.js'
 import FindPapers from './components/FindPapers.vue'
 import NotificationBell from './components/NotificationBell.vue'
 
@@ -52,6 +53,14 @@ onUnmounted(() => {
   <div v-if="flash" class="flash" role="alert">
     <span>{{ flash }}</span>
     <button class="btn btn-ghost btn-icon" aria-label="Dismiss" @click="flash = ''">✕</button>
+  </div>
+  <div v-if="toast && !flash" class="toast" role="status">
+    <span>{{ toast.text }}</span>
+    <button
+      v-if="toast.action" class="btn btn-ghost toast-action"
+      @click="() => { const run = toast.action.run; hideToast(); run() }"
+    >{{ toast.action.label }}</button>
+    <button class="btn btn-ghost btn-icon" aria-label="Dismiss" @click="hideToast()">✕</button>
   </div>
   <div v-if="!online" class="offline-bar" role="status">
     Offline — papers you saved for offline reading still open; changes won't save until you reconnect.
@@ -112,6 +121,27 @@ onUnmounted(() => {
   font-size: 14px;
 }
 .flash .btn { color: inherit; flex: none; }
+.toast {
+  position: fixed;
+  left: 16px;
+  right: 16px;
+  bottom: calc(20px + env(safe-area-inset-bottom));
+  z-index: 100;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: fit-content;
+  max-width: 560px;
+  margin: 0 auto;
+  padding: 6px 6px 6px 16px;
+  background: var(--text);
+  color: var(--bg);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-lg);
+  font-size: 14px;
+}
+.toast .btn { color: inherit; flex: none; min-height: 32px; }
+.toast .toast-action { font-weight: 600; color: var(--accent-soft, inherit); }
 
 .shell {
   min-height: 100dvh;

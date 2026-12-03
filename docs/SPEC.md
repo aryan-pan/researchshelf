@@ -714,6 +714,15 @@ a draft left citing nothing comes back `grounded: false` so the editor asks
 before inserting it. Citekeys come from `latex.papers_with_citekeys`, so a
 drafted citation resolves exactly like a picked one.
 
+Each cited sentence is then checked against the cited paper (`support` in
+the report): the closest passage by shared content words, among the
+paper's text and the writer's own highlights on it, is linked ("Show in
+paper", through an anchor or the highlight), and a sentence with nothing
+close is flagged "check that it says this". The dialog labels these as the
+closest passage, not as a quote from the model. When the material supports
+nothing the writer asked for, the model replies `NOT_FOUND` and the draft
+reports that instead of writing around it.
+
 Providers (`llm_provider`): off by default; **ollama** (recommended, runs
 on the server) or **openai_compatible** (llama.cpp server, vLLM, LM Studio,
 or a hosted API; optional key, masked whenever it is read back). When the
@@ -852,10 +861,64 @@ has none), rebuilt when the file changes. Two capabilities sit on top:
   picks the `ask_max_passages` most relevant passages — by meaning when the
   papers are embedded with the current model, otherwise BM25-style keyword
   overlap — and the model answers from those numbered passages only.
-  Citations `[n]` to passages it wasn't given are removed; an answer with
-  no citation is flagged as ungrounded. Each citation links to its page in
-  the reader. Project questions use only project papers the asker can
-  read. Asking runs as a user-scoped job; remote endpoints are disclosed.
+  It must back each claim with a short quote, written `[n: "words"]`; the
+  server keeps a quote only when it finds it in passage `n` (see quote
+  anchors below), shows it as the words the paper prints, and stores it as
+  an anchor, so "Show in paper" opens the reader at those words. A claim
+  whose quote isn't in the passage keeps its citation as `[n?]` and the
+  answer says how many quotes were dropped. Citations to passages it wasn't
+  given are removed; an answer with no citation is flagged as ungrounded;
+  when nothing in the passages answers the question the model replies
+  `NOT_FOUND` and the panel says "Not found in this paper" instead of
+  guessing. Project questions use only project papers the asker can read.
+  Asking runs as a user-scoped job; remote endpoints are disclosed.
+
+### Quote anchors: "show me where"
+
+An anchor (`anchors`) is a quote verified against a paper's text, with its
+page. Matching compares letters and digits only (so hyphenation, ligatures,
+curly quotes and spacing don't matter), exactly first and then by
+similarity (at least 0.85); a near match may drop a word but never change
+a number. Anchors come from Ask (`source` "ask"), draft support ("draft")
+and "🔗 Link" on a reader selection ("link", `POST
+/api/papers/{id}/anchors`, 404 when the selection isn't in the extracted
+text). `GET /api/anchors/{id}` needs read access to the paper's library.
+`GET /api/papers/{id}/locate?quote=&page=` finds a quote without storing
+it; citation-context sentences link through it.
+
+The reader takes `?anchor=ID` or `?quote=…[&page=N]`: it opens on the
+page and highlights exactly the quoted characters in the PDF's text
+layer (or the paragraph in the text view), with a note when the text
+layer splits the words too differently to match. A duplicate merge drops
+the merged paper's anchors (its PDF becomes an attachment).
+
+### Edit history and undo
+
+Edits to a library's records go into an operation journal (`operations`):
+metadata, item type and fields, tags, collection membership, accepting a
+published version, batch edits, and merges (history only). Each keeps the
+fields it changed, before and after. Undo restores "before" only if every
+field still holds "after"; otherwise nothing changes and the reason comes
+back (409), so an undo never overwrites a colleague's later edit.
+
+- `GET /api/libraries/{id}/operations` (members) lists recent edits.
+- `POST /api/libraries/{id}/undo` and `/redo` (editors) undo the caller's
+  latest edit and redo their latest undone one, until they edit again.
+- `POST /api/operations/{id}/undo|redo` (editors) for any edit in the
+  history.
+- `POST /api/libraries/{id}/papers/batch` sets the venue, year or item
+  type, adds or removes a tag, or adds to or removes from a collection on
+  many papers as one edit. Tag and collection changes made through
+  `POST /api/papers/bulk` are journaled the same way, one edit per library.
+- Deleting a paper can't be undone, and retires undo and redo for every
+  earlier edit that touched it: a deleted paper's id can be reused, and an
+  undo must never write into another paper. History still lists them.
+
+In the web app an edit shows a toast with Undo; in the library Ctrl+Z and
+Ctrl+Shift+Z undo and redo, ☑ turns on the select mode, whose bar offers
+"Change field…" (venue, year, item type, tags, collections, all undoable)
+next to the reading status, add to project and delete actions, and 🕘
+opens the history.
 
 ## Tags, stats, and connections
 
@@ -1795,6 +1858,12 @@ many cite them and added by identifier in one click).
   worker, papers saved for offline reading (PDF, highlights, reading
   state), and browser push notifications as a delivery channel (VAPID,
   end-to-end encrypted payloads, known push services only).
+
+- Trust and reversibility: quote-level grounding in Ask (verified quotes,
+  unverified claims marked, "Not found" instead of a guess), quote anchors
+  with "show me where" links that highlight the exact words in the reader,
+  a support check for drafted related work, and an edit journal with undo,
+  redo, history and batch edits in the library.
 
 - Open scholarly data: an OpenAlex key and daily budget for every
   OpenAlex call, an optional Semantic Scholar key, a local Retraction Watch
