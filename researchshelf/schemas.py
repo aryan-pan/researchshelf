@@ -1,10 +1,13 @@
 from datetime import datetime
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, EmailStr, Field
+from pydantic import AfterValidator, BaseModel, EmailStr, Field
 
+from .isbn import normalize_isbn
 from .models import ReadingStatus, Role, ShareScope, SuggestionStatus
 from .settings_registry import ServerSettingsIn, ServerSettingsOut  # noqa: F401
+
+Isbn = Annotated[str | None, AfterValidator(normalize_isbn)]
 
 
 class RegisterRequest(BaseModel):
@@ -317,6 +320,7 @@ class ZoteroImportReport(BaseModel):
 
 
 class PaperOut(BaseModel):
+    isbn: str | None = None
     id: int
     library_id: int
     title: str
@@ -443,6 +447,7 @@ class PaperCreate(BaseModel):
     """A metadata-only entry — no PDF yet; attach one later."""
 
     title: str = Field(min_length=1)
+    isbn: Isbn = None
     authors: list[str] = []
     year: int | None = None
     venue: str | None = None
@@ -652,6 +657,7 @@ class SuggestionStatusIn(BaseModel):
 
 
 class PaperPatch(BaseModel):
+    isbn: Isbn = None
     title: str | None = None
     authors: list[str] | None = None
     year: int | None = None

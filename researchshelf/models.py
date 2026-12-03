@@ -145,6 +145,22 @@ class Paper(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
 
     library: Mapped[Library] = relationship(back_populates="papers")
+    isbn_record: Mapped["PaperIsbn | None"] = relationship(
+        cascade="all, delete-orphan", uselist=False, lazy="selectin"
+    )
+
+    @property
+    def isbn(self) -> str | None:
+        return self.isbn_record.isbn if self.isbn_record else None
+
+    @isbn.setter
+    def isbn(self, value: str | None) -> None:
+        if value is None:
+            self.isbn_record = None
+        elif self.isbn_record is None:
+            self.isbn_record = PaperIsbn(isbn=value)
+        else:
+            self.isbn_record.isbn = value
 
     @property
     def authors(self) -> list[str]:
@@ -153,6 +169,15 @@ class Paper(Base):
     @authors.setter
     def authors(self, value: list[str]) -> None:
         self.authors_json = json.dumps(value)
+
+
+class PaperIsbn(Base):
+    """Optional ISBN stored separately for additive-only database upgrades."""
+
+    __tablename__ = "paper_isbns"
+
+    paper_id: Mapped[int] = mapped_column(ForeignKey("papers.id"), primary_key=True)
+    isbn: Mapped[str] = mapped_column(String(13))
 
 
 class Collection(Base):

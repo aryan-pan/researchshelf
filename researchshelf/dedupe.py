@@ -109,7 +109,7 @@ def merge_papers(
 
 def _merge_one(db: Session, keep: Paper, merged: Paper, data_dir: Path) -> None:
     # Fill metadata gaps on the keeper.
-    for field in ("year", "venue", "doi", "arxiv_id", "abstract"):
+    for field in ("year", "venue", "doi", "arxiv_id", "isbn", "abstract"):
         if not getattr(keep, field) and getattr(merged, field):
             setattr(keep, field, getattr(merged, field))
     if not keep.authors and merged.authors:

@@ -89,6 +89,7 @@ def create_fileless(
         venue=meta.get("venue"),
         doi=meta.get("doi"),
         arxiv_id=meta.get("arxiv_id"),
+        isbn=meta.get("isbn"),
         abstract=meta.get("abstract"),
         file_path="",
         file_sha256=f"fileless:{uuid.uuid4().hex}",  # placeholder, satisfies dedup key

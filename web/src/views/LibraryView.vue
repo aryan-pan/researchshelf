@@ -48,6 +48,10 @@ const showEdit = ref(false)
 const editForm = ref({})
 const editError = ref('')
 const showFetch = ref(false)
+const showManual = ref(false)
+const manualForm = ref({ title: '', authors: '', year: '', isbn: '' })
+const manualBusy = ref(false)
+const manualError = ref('')
 const fetchQuery = ref('')
 const fetchBusy = ref(false)
 const fetchError = ref('')
@@ -768,6 +772,35 @@ function eventLine(event) {
   return `${event.user_name} finished reading`
 }
 
+function openManualEntry() {
+  manualForm.value = { title: '', authors: '', year: '', isbn: '' }
+  manualError.value = ''
+  showManual.value = true
+}
+
+async function createManualEntry() {
+  if (manualBusy.value) return
+  manualBusy.value = true
+  manualError.value = ''
+  try {
+    const entry = await api(`/api/libraries/${props.id}/papers`, {
+      method: 'POST',
+      body: {
+        title: manualForm.value.title.trim(),
+        authors: manualForm.value.authors.split(',').map((a) => a.trim()).filter(Boolean),
+        year: manualForm.value.year ? Number(manualForm.value.year) : null,
+        isbn: manualForm.value.isbn,
+      },
+    })
+    showManual.value = false
+    router.push(`/papers/${entry.id}`)
+  } catch (e) {
+    manualError.value = e.message
+  } finally {
+    manualBusy.value = false
+  }
+}
+
 function timeAgo(iso) {
   const seconds = (Date.now() - new Date(iso + (iso.endsWith('Z') ? '' : 'Z')).getTime()) / 1000
   if (seconds < 90) return 'just now'
@@ -789,6 +822,7 @@ function timeAgo(iso) {
           {{ currentUser?.is_admin ? 'admin' : library.my_role }}</p>
       </div>
       <div class="actions">
+        <button v-if="canEdit" class="btn" @click="openManualEntry()">Add entry</button>
         <button v-if="canEdit" class="btn" :disabled="uploading" @click="uploadInput?.click()">
           {{ uploading ? 'Uploading…' : '⤒ Upload PDFs' }}
         </button>
@@ -937,6 +971,24 @@ function timeAgo(iso) {
         <p v-else class="muted small">Nothing yet.</p>
       </aside>
     </div>
+
+    <Modal v-if="showManual" title="Add entry manually" @close="showManual = false">
+      <form class="modal-form" @submit.prevent="createManualEntry()">
+        <p class="muted small">Enter the details yourself. You can attach a PDF later.</p>
+        <div><label for="manual-title">Title</label><input id="manual-title" v-model="manualForm.title" required /></div>
+        <div><label for="manual-authors">Authors (comma-separated)</label><input id="manual-authors" v-model="manualForm.authors" /></div>
+        <div><label for="manual-year">Year</label><input id="manual-year" v-model="manualForm.year" type="number" /></div>
+        <div>
+          <label for="manual-isbn">ISBN</label>
+          <input id="manual-isbn" v-model="manualForm.isbn" class="mono" maxlength="32" placeholder="ISBN-10 or ISBN-13" />
+          <p class="muted small">Optional. Spaces and hyphens are accepted.</p>
+        </div>
+        <p v-if="manualError" class="error-text" role="alert">{{ manualError }}</p>
+        <button class="btn btn-primary" :disabled="manualBusy || !manualForm.title.trim()">
+          {{ manualBusy ? 'Adding…' : 'Add entry' }}
+        </button>
+      </form>
+    </Modal>
 
     <Modal v-if="showEdit" title="Library settings" @close="showEdit = false">
       <form class="modal-form" @submit.prevent="saveEdit()">

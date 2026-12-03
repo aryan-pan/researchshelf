@@ -770,6 +770,11 @@ zoom, and reading-progress sync (resume on any device).
 
 ## Roadmap
 
+- Manual ISBN metadata: optional ISBN-10/ISBN-13 on entries, validated and
+  normalized on create/update, displayed and editable on the paper page.
+  Stored in a separate table for in-place upgrades. Automatic book lookup,
+  ISBN duplicate matching, and book-specific citation exports are not included.
+
 **Done**: library core (auth, team libraries/roles, scan + Crossref
 enrichment, search, streaming, reading states, BibTeX), researcher workflow
 (triage filters, continue-reading, notes + review export with highlights,

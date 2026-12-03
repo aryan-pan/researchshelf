@@ -409,6 +409,7 @@ function startEdit() {
     venue: paper.value.venue,
     doi: paper.value.doi,
     arxiv_id: paper.value.arxiv_id,
+    isbn: paper.value.isbn,
     abstract: paper.value.abstract,
   }
   editError.value = ''
@@ -451,6 +452,7 @@ async function saveEdit() {
         <template v-if="paper.year"> · {{ paper.year }}</template>
       </p>
       <p class="ids small">
+        <span v-if="paper.isbn" class="mono">ISBN: {{ paper.isbn }}</span>
         <a v-if="paper.doi" :href="`https://doi.org/${paper.doi}`" target="_blank" rel="noopener">doi:{{ paper.doi }}</a>
         <a v-if="paper.arxiv_id" :href="`https://arxiv.org/abs/${paper.arxiv_id}`" target="_blank" rel="noopener">arXiv:{{ paper.arxiv_id }}</a>
         <span v-if="paper.cited_by_count !== null && paper.cited_by_count !== undefined" class="muted">
@@ -469,6 +471,11 @@ async function saveEdit() {
       <div class="edit-row">
         <div><label>DOI</label><input v-model="editForm.doi" class="mono" /></div>
         <div><label>arXiv id</label><input v-model="editForm.arxiv_id" class="mono" /></div>
+      </div>
+      <div>
+        <label for="paper-isbn">ISBN</label>
+        <input id="paper-isbn" v-model="editForm.isbn" class="mono" maxlength="32" placeholder="ISBN-10 or ISBN-13" />
+        <p class="muted small">Optional. Spaces and hyphens are accepted.</p>
       </div>
       <div><label>Abstract</label><textarea v-model="editForm.abstract" rows="4" /></div>
       <p v-if="editError" class="error-text">{{ editError }}</p>
