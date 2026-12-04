@@ -15,7 +15,8 @@ manuscripts) under the data directory. Long work runs in background
 threads (`JobManager`), external services fail soft, schema changes are
 additive-only, and every UI capability goes through the public API. Two
 sidecar CLIs (`researchshelf-connector`, `researchshelf-mcp`) are thin
-HTTP clients of that same API and run on other machines.
+HTTP clients of that same API and run on other machines; the MCP tools are
+also served in process at `/mcp`.
 
 ## Backend map (`researchshelf/`)
 
@@ -93,6 +94,7 @@ HTTP clients of that same API and run on other machines.
 | `zotero.py` | Zotero data-dir import (sqlite snapshot, storage/, notes, collections, tags) |
 | `connector.py` | Zotero browser-connector relay CLI (port 23119 protocol → REST API) |
 | `mcp_server.py` | MCP server CLI (FastMCP tools → REST API) |
+| `mcp_http.py` | The MCP tools served at `/mcp`: `build` (FastMCP over the in-process API, stateless Streamable HTTP, the caller's own bearer token per call), `Endpoint` (on/off switch and token check, 401/404), `lifespan` (runs the session manager) |
 | `bibliography.py` | A paper's own reference section → cached entries (`PaperBibliography`, job-built, keyed to the PDF hash); in-text marker → entry mapping (numbered; unique surname+year); entry → work via `match_keys`, scoped to the caller's libraries |
 | `routers/` | `auth`, `libraries` (+`collections_router`), `papers` (+`attachments_router`), `annotations`, `projects`, `manuscripts`, `me`, `notifications`, `notebook`, `review` (domain, protocol, screening, PRISMA, matrix), `semantic` (search, similar, index, ask), `manuscript_history` (styles, versions, comments, submissions), `alerts` (feed, follows, citation watches), `study` (summaries, flashcards), `ai` (members' AI connections, explain), `team` (tasks, milestones, reading group, wiki), `reader` (text view, area transcription, citation contexts), `synthesis` (meta-analyses, risk of bias), `career` (grants, funding search, calendar feed, ORCID and CV), `scholarly` (cached metrics and summaries for any DOI or arXiv id), `anchors` (anchors, locate), `journal` (history, undo/redo, batch edit), `sso` (sign-on start, callback, exchange), `data` (exports, backups), `admin` |
 
@@ -275,7 +277,9 @@ undone. A new kind of field needs `read` and `write` in `journal.py`.
 
 **New MCP tool**: add to `mcp_server.py` with a docstring (that's the
 tool description), route errors through `check()` so API messages reach
-the agent, and cover it in `tests/test_mcp.py`.
+the agent, and cover it in `tests/test_mcp.py`. It is served both by the
+stdio program and at `/mcp`; build links with `link(path)` so they point
+at the address users open.
 
 ## Current state & where to go next
 
