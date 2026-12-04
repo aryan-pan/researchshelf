@@ -196,6 +196,14 @@ SETTINGS: tuple[Setting, ...] = (
         env="RESEARCHSHELF_TOKEN_TTL_DAYS", env_attr="token_ttl_days",
     ),
     Setting(
+        "mcp_http_enabled", "bool", "1", "general", "Agent tools at /mcp",
+        "Serve ResearchShelf's tools for AI agents (the Model Context Protocol) "
+        "at /mcp on this server, so Claude and other MCP clients connect with a "
+        "URL and an API key. An agent can see and do only what the key's owner "
+        "can. Off leaves the REST API and the command-line MCP server.",
+        advanced=True,
+    ),
+    Setting(
         "public_url", "url", "", "general", "Server address",
         "The address members open ResearchShelf at, such as "
         "https://shelf.your-lab.edu. Used for links inside notification emails "

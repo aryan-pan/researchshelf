@@ -24,11 +24,13 @@ dependencies = [
     "python-multipart>=0.0.9",
     "cryptography>=42",
     "anthropic>=2",
+    "mcp>=1.30,<2",
 ]
 
 [project.optional-dependencies]
+# Kept so existing install commands work; mcp is now a core dependency.
 mcp = [
-    "mcp>=1.2,<2",
+    "mcp>=1.30,<2",
 ]
 tts = [
     "kokoro>=0.9",
@@ -48,7 +50,6 @@ docs = [
 ]
 dev = [
     "pytest>=8.0",
-    "mcp>=1.2,<2",
     "python-docx>=1.1",
 ]
 
