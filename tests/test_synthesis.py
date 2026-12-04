@@ -171,3 +171,140 @@ def test_risk_of_bias(client: TestClient, admin_token: str, tmp_path: Path):
             assert db.query(model).count() == 0
     finally:
         db.close()
+
+
+def _trials(client, token, tmp_path, project_id, n):
+    folder = tmp_path / "trials"
+    folder.mkdir()
+    for i in range(n):
+        make_pdf(folder / f"t{i:02d}.pdf", title=f"BCG trial {i:02d}")
+    library_id = create_library(client, token, folder)
+    scan(client, token, library_id)
+    papers = client.get(f"/api/libraries/{library_id}/papers", headers=auth(token)).json()
+    for p in papers:
+        client.put(f"/api/projects/{project_id}/papers/{p['id']}", headers=auth(token))
+    return [p["id"] for p in sorted(papers, key=lambda p: p["title"])]
+
+
+def test_methods_checks_and_grade(client: TestClient, admin_token: str, tmp_path: Path):
+    from test_metastats import BCG, REF
+
+    from researchshelf.models import MetaAnalysisMethod
+
+    project, student, viewer, _ = _project(client, admin_token)
+    pid = project["id"]
+    ids = _trials(client, admin_token, tmp_path, pid, len(BCG))
+    created = client.post(f"/api/projects/{pid}/meta-analyses", json={
+        "name": "TB", "outcome": "Tuberculosis", "measure": "rr", "group1": "BCG",
+        "group2": "No vaccine"}, headers=auth(student)).json()
+    aid = created["id"]
+    # New analyses use REML with the HKSJ interval.
+    assert created["methods"]["tau2_method"] == "reml" and created["methods"]["hksj"] is True
+    assert created["methods"]["pooling_options"] == ["iv", "mh"]
+    for i, ((a, b, c, d), paper_id) in enumerate(zip(BCG, ids, strict=True)):
+        out = client.put(f"/api/meta-analyses/{aid}/studies/{paper_id}", json={"inputs": {
+            "events1": a, "n1": a + b, "events2": c, "n2": c + d,
+            "subgroup": "Cold climate" if i % 2 else "Warm climate"}},
+            headers=auth(student)).json()
+    pooled = out["pooled"]
+    assert math.log(pooled["estimate"]) == pytest.approx(REF["reml_est"], rel=1e-6)
+    assert math.log(pooled["lower"]) == pytest.approx(REF["hk_lower"], rel=1e-6)
+    # With HKSJ the prediction interval uses its standard error (as metafor's
+    # predict() does for test="knha"): t(11) = 2.200985160091639.
+    half = 2.200985160091639 * math.sqrt(REF["tau2_reml"] + REF["hk_se"] ** 2)
+    assert math.log(pooled["pi_upper"]) == pytest.approx(REF["reml_est"] + half, rel=1e-6)
+    assert pooled["ci_method"] == "hksj" and pooled["t_df"] == 12
+    assert out["studies"][0]["se"] > 0 and out["studies"][0]["participants"] == 262
+    # k = 13: the small-study test runs (Egger for a risk ratio).
+    assert out["small_study"]["test"] == "egger"
+    assert out["small_study"]["p"] == pytest.approx(REF["egger_p"], rel=1e-6)
+    assert len(out["leave_one_out"]) == 13
+    names = [g["name"] for g in out["subgroups"]["groups"]]
+    assert names == ["Cold climate", "Warm climate"] and out["subgroups"]["test"]["df"] == 1
+    assert out["without_high_risk"] is None
+
+    fixed = client.patch(f"/api/meta-analyses/{aid}", json={
+        "model": "fixed", "pooling": "mh"}, headers=auth(student)).json()
+    assert fixed["pooled"]["pooling"] == "mh"
+    assert math.log(fixed["pooled"]["estimate"]) == pytest.approx(REF["mh_logrr"], rel=1e-6)
+    assert sum(s["weight"] for s in fixed["studies"]) == pytest.approx(100)
+
+    # An analysis from before methods were stored pools as it always did.
+    db = client.app.state.sessionmaker()
+    try:
+        db.query(MetaAnalysisMethod).filter_by(analysis_id=aid).delete()
+        db.commit()
+    finally:
+        db.close()
+    legacy = client.patch(f"/api/meta-analyses/{aid}", json={"model": "random"},
+                          headers=auth(student)).json()
+    assert legacy["methods"]["tau2_method"] == "dl" and legacy["pooled"]["ci_method"] == "z"
+    assert legacy["pooled"]["tau2"] == pytest.approx(REF["tau2_dl"], rel=1e-6)
+
+    # High risk of bias in two trials: the sensitivity analysis drops them.
+    high = {f"d{i}": "high" for i in range(1, 6)}
+    for paper_id in ids[:2]:
+        client.put(f"/api/projects/{pid}/risk-of-bias/{paper_id}", json={"judgments": high},
+                   headers=auth(student))
+    out = client.get(f"/api/projects/{pid}/meta-analyses", headers=auth(student)).json()
+    analysis = out["analyses"][0]
+    assert analysis["without_high_risk"]["k"] == 11
+    assert analysis["without_high_risk"]["dropped"] == 2
+
+    grade = client.get(f"/api/meta-analyses/{aid}/grade", headers=auth(viewer)).json()
+    domains = {d["id"]: d for d in grade["domains"]}
+    # I² is about 92%: inconsistency is suggested, not decided.
+    assert domains["inconsistency"]["change"] == -1 and not domains["inconsistency"]["rated"]
+    assert "I²" in domains["inconsistency"]["suggested"]["reason"]
+    assert domains["imprecision"]["change"] == 0
+    assert grade["certainty"] == "moderate" and grade["symbol"] == "⊕⊕⊕◯"
+    assert client.put(f"/api/meta-analyses/{aid}/grade", json={},
+                      headers=auth(viewer)).status_code == 403
+    saved = client.put(f"/api/meta-analyses/{aid}/grade", json={
+        "importance": "critical", "ratings": {
+            "inconsistency": {"change": -2, "note": "Effects vary with latitude"},
+            "indirectness": {"change": -1}, "bogus": {"change": -1},
+            "large_effect": {"change": -1}}}, headers=auth(student)).json()
+    domains = {d["id"]: d for d in saved["domains"]}
+    assert domains["inconsistency"]["rated"] and domains["inconsistency"]["note"]
+    assert domains["large_effect"]["change"] == 0  # -1 isn't an upgrade
+    assert saved["certainty"] == "very_low" and saved["importance"] == "critical"
+
+    sof = client.get(f"/api/projects/{pid}/summary-of-findings", headers=auth(viewer)).json()
+    row = sof["rows"][0]
+    assert row["outcome"] == "Tuberculosis" and row["studies"] == 13
+    assert row["certainty"] == "very_low" and row["absolute"]["comparator"] > 0
+    assert any("Effects vary with latitude" in r for r in row["reasons"])
+    page = client.get(f"/api/projects/{pid}/summary-of-findings.html", headers=auth(viewer))
+    assert page.status_code == 200 and "⊕◯◯◯" in page.text and "Tuberculosis" in page.text
+
+    client.delete(f"/api/meta-analyses/{aid}", headers=auth(student))
+    db = client.app.state.sessionmaker()
+    try:
+        from researchshelf.models import GradeAssessment
+        assert db.query(GradeAssessment).count() == 0
+        assert db.query(MetaAnalysisMethod).count() == 0
+    finally:
+        db.close()
+
+
+def test_quadas2_and_robins_i_v2(client: TestClient, admin_token: str, tmp_path: Path):
+    project, student, viewer, _ = _project(client, admin_token)
+    pid = project["id"]
+    papers = _papers(client, admin_token, tmp_path, pid)
+    url = f"/api/projects/{pid}/risk-of-bias"
+    tools = {t["id"]: t for t in client.get(url, headers=auth(viewer)).json()["tools"]}
+    assert {"rob2", "robins_i", "robins_i_v2", "quadas2"} <= set(tools)
+    applicability = [d for d in tools["quadas2"]["domains"] if not d["in_overall"]]
+    assert [d["id"] for d in applicability] == ["a1", "a2", "a3"]
+
+    # Applicability concerns don't make the risk of bias high.
+    judged = client.put(f"{url}/{papers['Trial A']}", json={"tool": "quadas2", "judgments": {
+        "d1": "low", "d2": "unclear", "d3": "low", "d4": "low",
+        "a1": "high", "a2": "high", "a3": "high"}}, headers=auth(student)).json()
+    assert judged["overall"] == "unclear"
+    v2 = client.put(f"{url}/{papers['Trial B']}", json={"tool": "robins_i_v2", "judgments": {
+        "d1": "low_ex", **{f"d{i}": "low" for i in range(2, 8)}}}, headers=auth(student)).json()
+    assert v2["overall"] == "low_ex"
+    csv = client.get(f"{url}.csv?tool=quadas2", headers=auth(viewer)).text
+    assert "Applicability: index test" in csv.splitlines()[0]

@@ -4,7 +4,16 @@ from fastapi.responses import PlainTextResponse
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from .. import career, itemtypes, notebook, retractionwatch, review, synthesis, teamwork
+from .. import (
+    career,
+    itemtypes,
+    notebook,
+    retractionwatch,
+    review,
+    searches,
+    synthesis,
+    teamwork,
+)
 from ..bibtex import scoped_bibtex
 from ..citations import build_graph, refresh_papers
 from ..claims import claims_markdown, delete_project_claims
@@ -226,6 +235,7 @@ def delete_project(
     delete_project_claims(db, project.id)
     notebook.detach_project(db, project.id)
     review.delete_project_review(db, project.id)
+    searches.remove_project(db, project.id)
     teamwork.remove_project(db, project.id)
     synthesis.remove_project(db, project.id)
     career.remove_project(db, project.id)

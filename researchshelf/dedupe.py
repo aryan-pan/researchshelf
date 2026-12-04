@@ -46,6 +46,7 @@ from .models import (
     ProjectSuggestion,
     ReadingState,
     ReadingStatus,
+    ReviewDuplicateCandidate,
 )
 
 _STATUS_ORDER = {ReadingStatus.unread: 0, ReadingStatus.reading: 1, ReadingStatus.read: 2}
@@ -55,6 +56,77 @@ def normalized_title(title: str) -> str:
     """The one title normalizer for work identity — duplicate grouping here
     and reference matching in `citations` both key off it."""
     return re.sub(r"[^a-z0-9]", "", title.lower())
+
+
+# Probable duplicates: titles this similar (Dice coefficient over character
+# pairs of the normalized title), with years at most a year apart and the
+# same first-author surname when both records have them. DOIs that differ
+# mean different works (an erratum, a reply), whatever the titles say.
+FUZZY_TITLE_MIN = 0.90
+FUZZY_MIN_TITLE_LENGTH = 20
+FUZZY_METHOD = (
+    "Exact match on DOI, arXiv id or normalized title removed automatically; "
+    f"probable duplicates (title similarity ≥ {FUZZY_TITLE_MIN:.2f}, year within one, "
+    "same first author, no conflicting DOI) reviewed by hand"
+)
+
+
+def _pairs(text: str) -> frozenset[str]:
+    key = normalized_title(text)
+    return frozenset(key[i:i + 2] for i in range(len(key) - 1))
+
+
+def first_surname(authors: list[str]) -> str:
+    if not authors:
+        return ""
+    name = authors[0].strip()
+    surname = name.split(",", 1)[0] if "," in name else (name.split() or [""])[-1]
+    return re.sub(r"[^a-z]", "", surname.lower())
+
+
+class FuzzyIndex:
+    """Records to compare new ones against, bucketed by year."""
+
+    def __init__(self) -> None:
+        self._by_year: dict[int | None, list[tuple]] = {}
+
+    def add(self, ref, title: str, year: int | None, authors: list[str],
+            doi: str | None) -> None:
+        pairs = _pairs(title)
+        if len(normalized_title(title)) < FUZZY_MIN_TITLE_LENGTH:
+            return
+        self._by_year.setdefault(year, []).append(
+            (ref, pairs, year, first_surname(authors), (doi or "").lower()))
+
+    def match(self, title: str, year: int | None, authors: list[str],
+              doi: str | None) -> tuple[object, float, str] | None:
+        """The most similar record, its score and why, or None."""
+        if len(normalized_title(title)) < FUZZY_MIN_TITLE_LENGTH:
+            return None
+        pairs = _pairs(title)
+        surname = first_surname(authors)
+        doi = (doi or "").lower()
+        years = (list(self._by_year) if year is None
+                 else [y for y in (year - 1, year, year + 1, None) if y in self._by_year])
+        best = None
+        for y in years:
+            for ref, other, other_year, other_surname, other_doi in self._by_year[y]:
+                if doi and other_doi and doi != other_doi:
+                    continue
+                if surname and other_surname and surname != other_surname:
+                    continue
+                total = len(pairs) + len(other)
+                if not total or 2 * min(len(pairs), len(other)) / total < FUZZY_TITLE_MIN:
+                    continue
+                score = 2 * len(pairs & other) / total
+                if score >= FUZZY_TITLE_MIN and (best is None or score > best[1]):
+                    reasons = [f"titles {score * 100:.0f}% alike"]
+                    if year is not None and other_year is not None:
+                        reasons.append("same year" if year == other_year else "a year apart")
+                    if surname and other_surname:
+                        reasons.append("same first author")
+                    best = (ref, score, ", ".join(reasons))
+        return best
 
 
 def find_duplicates(db: Session, library_id: int) -> list[list[Paper]]:
@@ -186,6 +258,9 @@ def _merge_one(db: Session, keep: Paper, merged: Paper, data_dir: Path) -> None:
     repoint_paper_evidence(db, keep.id, merged.id)
     notebook.repoint_paper(db, keep.id, merged.id)
     review.repoint_paper(db, keep.id, merged.id)
+    for candidate in db.scalars(select(ReviewDuplicateCandidate).where(
+            ReviewDuplicateCandidate.match_paper_id == merged.id)):
+        candidate.match_paper_id = keep.id
 
     # References: keep the keeper's list if it has one.
     keep_has_refs = (

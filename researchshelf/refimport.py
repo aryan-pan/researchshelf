@@ -439,6 +439,23 @@ def parse_file(filename: str, raw: bytes) -> tuple[str, list[RefEntry]]:
         raise ValueError(f"Couldn't read this {fmt} file: {exc}") from exc
 
 
+def file_entry(
+    db: Session, library: Library, entry: RefEntry, user_id: int, source: str
+) -> Paper | None:
+    """File one entry as a metadata-only paper with its tags, type, fields
+    and note. None when its DOI or arXiv id is already in the library."""
+    paper = create_fileless(db, library, entry.meta(), source)
+    if paper is None:
+        return None
+    if entry.tags:
+        set_paper_tags(db, paper, entry.tags[:30])
+    item_type, details = entry.typed()
+    itemtypes.set_details(db, paper, item_type, details)
+    if entry.note.strip():
+        db.add(Note(user_id=user_id, paper_id=paper.id, content_md=entry.note.strip()))
+    return paper
+
+
 def import_entries(
     db: Session, library: Library, entries: list[RefEntry], user_id: int, source: str
 ) -> dict:
@@ -461,18 +478,12 @@ def import_entries(
         if key and key in known_titles:
             duplicates += 1
             continue
-        paper = create_fileless(db, library, entry.meta(), source)
+        paper = file_entry(db, library, entry, user_id, source)
         if paper is None:
             duplicates += 1
             continue
         if key:
             known_titles.add(key)
-        if entry.tags:
-            set_paper_tags(db, paper, entry.tags[:30])
-        item_type, details = entry.typed()
-        itemtypes.set_details(db, paper, item_type, details)
-        if entry.note.strip():
-            db.add(Note(user_id=user_id, paper_id=paper.id, content_md=entry.note.strip()))
         added += 1
         added_ids.append(paper.id)
         if added % 200 == 0:
