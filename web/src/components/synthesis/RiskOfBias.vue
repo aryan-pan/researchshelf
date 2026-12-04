@@ -13,27 +13,43 @@ const data = ref(null)
 const open = ref(null) // {paperId, kind: 'mine'|'consensus', judgments, notes, overall}
 
 const COLORS = {
-  low: '#2f9e44', some: '#f08c00', moderate: '#f08c00', serious: '#e03131', high: '#e03131', critical: '#862e9c',
+  low: '#2f9e44', low_ex: '#74b816', some: '#f08c00', moderate: '#f08c00', unclear: '#f08c00',
+  serious: '#e03131', high: '#e03131', critical: '#862e9c',
 }
-const SYMBOLS = { low: '+', some: '−', moderate: '−', serious: '×', high: '×', critical: '!' }
+const SYMBOLS = { low: '+', low_ex: '+', some: '−', moderate: '−', unclear: '?', serious: '×', high: '×', critical: '!' }
+// Weight the summary bars by a meta-analysis's study weights, as robvis does.
+const analyses = ref([])
+const weightBy = ref('')
 
 const levels = computed(() => data.value?.tool.levels || [])
 const domains = computed(() => data.value?.tool.domains || [])
 const levelLabel = (id) => levels.value.find((l) => l.id === id)?.label || ''
+const weights = computed(() => {
+  const a = analyses.value.find((x) => x.id === weightBy.value)
+  return a ? Object.fromEntries(a.studies.filter((st) => st.weight).map((st) => [st.paper_id, st.weight])) : null
+})
 const summary = computed(() => {
-  const finals = (data.value?.rows || []).map((r) => r.final).filter(Boolean)
+  const finals = (data.value?.rows || []).filter((r) => r.final && (!weights.value || weights.value[r.paper.id]))
   return [...domains.value, { id: 'overall', label: 'Overall' }].map((d) => {
     const counts = Object.fromEntries(levels.value.map((l) => [l.id, 0]))
-    for (const f of finals) {
-      const j = d.id === 'overall' ? f.overall : f.judgments[d.id]
-      if (j in counts) counts[j] += 1
+    let total = 0
+    for (const r of finals) {
+      const j = d.id === 'overall' ? r.final.overall : r.final.judgments[d.id]
+      const w = weights.value ? weights.value[r.paper.id] : 1
+      total += w
+      if (j in counts) counts[j] += w
     }
-    return { ...d, counts, total: finals.length }
+    return { ...d, counts, total, studies: finals.length }
   })
 })
 const pending = computed(() => (data.value?.rows || []).filter((r) => !r.mine).length)
 
-onMounted(load)
+onMounted(() => {
+  load()
+  api(`/api/projects/${props.projectId}/meta-analyses`)
+    .then((m) => { analyses.value = m.analyses.filter((a) => a.pooled) })
+    .catch(() => {})
+})
 
 async function load() {
   try {
@@ -64,7 +80,7 @@ function startAssess(row, kind = 'mine') {
 const suggested = computed(() => {
   if (!open.value) return null
   const order = levels.value.map((l) => l.id)
-  const vals = domains.value.map((d) => open.value.judgments[d.id])
+  const vals = domains.value.filter((d) => d.in_overall !== false).map((d) => open.value.judgments[d.id])
   if (vals.some((v) => !v)) return null
   return vals.reduce((a, b) => (order.indexOf(b) > order.indexOf(a) ? b : a))
 })
@@ -111,7 +127,7 @@ function cell(row, domainId) {
         <thead>
           <tr>
             <th class="study">Study</th>
-            <th v-for="(d, i) in domains" :key="d.id" :title="d.label">D{{ i + 1 }}</th>
+            <th v-for="d in domains" :key="d.id" :title="d.label">{{ d.id.toUpperCase() }}</th>
             <th>Overall</th>
             <th></th>
           </tr>
@@ -138,8 +154,8 @@ function cell(row, domainId) {
             <tr v-if="open?.paperId === row.paper.id">
               <td :colspan="domains.length + 3" class="editor">
                 <p class="small"><strong>{{ open.kind === 'consensus' ? 'Consensus' : 'Your assessment' }}</strong> — {{ row.paper.title }}</p>
-                <div v-for="(d, i) in domains" :key="d.id" class="domain">
-                  <span class="d-label">D{{ i + 1 }}. {{ d.label }}</span>
+                <div v-for="d in domains" :key="d.id" class="domain">
+                  <span class="d-label">{{ d.id.toUpperCase() }}. {{ d.label }}</span>
                   <div class="choices" role="radiogroup" :aria-label="d.label">
                     <button v-for="l in levels" :key="l.id" type="button" class="chip" role="radio"
                       :aria-checked="open.judgments[d.id] === l.id" :class="{ active: open.judgments[d.id] === l.id }"
@@ -170,22 +186,31 @@ function cell(row, domainId) {
         </tbody>
       </table>
       <p class="legend small muted">
-        <span v-for="(d, i) in domains" :key="d.id">D{{ i + 1 }} {{ d.label }}. </span>
+        <span v-for="d in domains" :key="d.id">{{ d.id.toUpperCase() }} {{ d.label }}. </span>
+        <template v-if="domains.some((d) => d.in_overall === false)">Applicability (A) is reported beside risk of bias and doesn't change the overall judgment.</template>
       </p>
     </div>
 
+    <div v-if="analyses.length && data?.rows.some((r) => r.final)" class="row">
+      <label class="small weight-by">Summary bars
+        <select v-model="weightBy">
+          <option value="">Count each study once</option>
+          <option v-for="a in analyses" :key="a.id" :value="a.id">Weighted by “{{ a.name }}”</option>
+        </select>
+      </label>
+    </div>
     <div v-if="summary.length && summary[0].total" class="summary-chart" aria-label="Summary">
       <div v-for="d in summary" :key="d.id" class="bar-row">
         <span class="bar-label small">{{ d.label }}</span>
         <div class="bar">
           <span v-for="l in levels" v-show="d.counts[l.id]" :key="l.id" class="seg"
             :style="{ width: `${(100 * d.counts[l.id]) / d.total}%`, background: COLORS[l.id] }"
-            :title="`${l.label}: ${d.counts[l.id]}`"></span>
+            :title="weights ? `${l.label}: ${d.counts[l.id].toFixed(1)}% of the weight` : `${l.label}: ${d.counts[l.id]}`"></span>
         </div>
       </div>
       <p class="small muted">
         <span v-for="l in levels" :key="l.id" class="key"><span class="sw" :style="{ background: COLORS[l.id] }"></span>{{ l.label }}</span>
-        · from {{ summary[0].total }} studies with agreed judgments
+        · from {{ summary[0].studies }} studies with agreed judgments<template v-if="weights">, by their weight in the analysis</template>
       </p>
     </div>
   </div>
@@ -225,6 +250,8 @@ function cell(row, domainId) {
 }
 .bar { display: flex; height: 16px; border-radius: 3px; overflow: hidden; background: var(--surface-2); }
 .seg { display: block; height: 100%; }
+.weight-by { display: flex; align-items: center; gap: 8px; }
+.weight-by select { width: auto; }
 .key { display: inline-flex; align-items: center; gap: 4px; margin-right: 10px; }
 .sw { width: 10px; height: 10px; border-radius: 2px; display: inline-block; }
 </style>

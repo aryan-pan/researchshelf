@@ -1,19 +1,28 @@
 """Evidence synthesis for a project: meta-analyses (per-study effect sizes
 from raw group data or a reported estimate with its confidence interval,
-inverse-variance pooling with a fixed or DerSimonian–Laird random-effects
-model, heterogeneity) and risk-of-bias assessments (RoB 2, ROBINS-I) made
-independently by reviewers and reconciled into a consensus."""
+pooling with the methods in ``metastats``, heterogeneity, prediction
+intervals, small-study tests, subgroups and sensitivity analyses) and
+risk-of-bias assessments (RoB 2, ROBINS-I and its second version,
+QUADAS-2) made independently by reviewers and reconciled into a
+consensus."""
 
 import json
 import math
-from dataclasses import dataclass
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from .models import MetaAnalysis, MetaStudy, RobAssessment, RobConsensus
+from . import metastats
+from .models import (
+    GradeAssessment,
+    MetaAnalysis,
+    MetaAnalysisMethod,
+    MetaStudy,
+    RobAssessment,
+    RobConsensus,
+)
 
-Z95 = 1.959963984540054
+Z95 = metastats.Z95
 
 # ---------------------------------------------------------------- measures
 
@@ -94,98 +103,137 @@ def effect(measure: str, inputs: dict) -> tuple[float, float]:
     return math.log((a / (a + b)) / (c / (c + d))), 1 / a - 1 / (a + b) + 1 / c - 1 / (c + d)
 
 
-# ---------------------------------------------------------------- statistics
+# ---------------------------------------------------------------- pooling
+
+normal_p = metastats.normal_p
+chi2_sf = metastats.chi2_sf
+Pooled = metastats.Pooled
+pool = metastats.pool
+
+LEGACY_METHODS = {"tau2_method": "dl", "hksj": False, "pooling": "iv"}
+TAU2_LABELS = {"reml": "REML", "pm": "Paule–Mandel", "dl": "DerSimonian–Laird"}
+POOLING_LABELS = {"iv": "Inverse variance", "mh": "Mantel–Haenszel", "peto": "Peto"}
+# Overall judgments that count as high risk of bias, across the tools.
+HIGH_RISK = {"high", "serious", "critical"}
 
 
-def normal_p(z: float) -> float:
-    """Two-sided p-value of a standard normal statistic."""
-    return math.erfc(abs(z) / math.sqrt(2))
+def methods_of(db: Session, analysis: MetaAnalysis) -> dict:
+    row = db.scalar(select(MetaAnalysisMethod).where(
+        MetaAnalysisMethod.analysis_id == analysis.id))
+    if row is None:
+        return dict(LEGACY_METHODS)
+    return {"tau2_method": row.tau2_method, "hksj": row.hksj, "pooling": row.pooling}
 
 
-def chi2_sf(x: float, df: int) -> float:
-    """P(X > x) for a chi-square variable: the regularized upper gamma
-    function Q(df/2, x/2) by series or continued fraction."""
-    if x <= 0:
-        return 1.0
-    a, x = df / 2, x / 2
-    lg = math.lgamma(a)
-    if x < a + 1:
-        term = total = 1 / a
-        ap = a
-        for _ in range(500):
-            ap += 1
-            term *= x / ap
-            total += term
-            if abs(term) < abs(total) * 1e-15:
-                break
-        return max(0.0, 1 - total * math.exp(-x + a * math.log(x) - lg))
-    b = x + 1 - a
-    c = 1 / 1e-300
-    d = 1 / b
-    h = d
-    for i in range(1, 500):
-        an = -i * (i - a)
-        b += 2
-        d = an * d + b
-        d = 1e-300 if abs(d) < 1e-300 else d
-        c = b + an / c
-        c = 1e-300 if abs(c) < 1e-300 else c
-        d = 1 / d
-        delta = d * c
-        h *= delta
-        if abs(delta - 1) < 1e-15:
-            break
-    return min(1.0, math.exp(-x + a * math.log(x) - lg) * h)
+def set_methods(db: Session, analysis: MetaAnalysis, **changes) -> None:
+    row = db.scalar(select(MetaAnalysisMethod).where(
+        MetaAnalysisMethod.analysis_id == analysis.id))
+    if row is None:
+        row = MetaAnalysisMethod(analysis_id=analysis.id, **LEGACY_METHODS)
+        db.add(row)
+    for key, value in changes.items():
+        setattr(row, key, value)
 
 
-@dataclass
-class Pooled:
-    estimate: float
-    se: float
-    lower: float
-    upper: float
-    z: float
-    p: float
-    q: float
-    df: int
-    q_p: float
-    i2: float
-    tau2: float
-    weights: list[float]
+def pooling_options(measure: str) -> list[str]:
+    """Mantel–Haenszel suits odds and risk ratios from raw counts; Peto
+    only odds ratios."""
+    return {"or": ["iv", "mh", "peto"], "rr": ["iv", "mh"]}.get(measure, ["iv"])
 
 
-def pool(effects: list[tuple[float, float]], model: str = "random") -> Pooled | None:
-    """Inverse-variance pooling; DerSimonian–Laird τ² for the random model.
-    Weights come back as percentages in input order."""
-    if not effects:
+def _raw_counts(inputs: dict) -> bool:
+    return inputs.get("mode") != "estimate" and all(
+        k in inputs for k in ("events1", "n1", "events2", "n2"))
+
+
+def _participants(inputs: dict) -> int | None:
+    try:
+        return int(float(inputs["n1"])) + int(float(inputs["n2"]))
+    except (KeyError, TypeError, ValueError):
         return None
-    w = [1 / v for _, v in effects]
-    sw = sum(w)
-    fixed = sum(wi * y for wi, (y, _) in zip(w, effects, strict=True)) / sw
-    q = sum(wi * (y - fixed) ** 2 for wi, (y, _) in zip(w, effects, strict=True))
-    df = len(effects) - 1
-    c = sw - sum(wi * wi for wi in w) / sw
-    tau2 = max(0.0, (q - df) / c) if df > 0 and c > 0 else 0.0
-    i2 = max(0.0, (q - df) / q) * 100 if q > 0 and df > 0 else 0.0
-    if model == "random":
-        w = [1 / (v + tau2) for _, v in effects]
-        sw = sum(w)
-    estimate = sum(wi * y for wi, (y, _) in zip(w, effects, strict=True)) / sw
-    se = math.sqrt(1 / sw)
-    z = estimate / se
-    return Pooled(
-        estimate=estimate, se=se, lower=estimate - Z95 * se, upper=estimate + Z95 * se,
-        z=z, p=normal_p(z), q=q, df=df, q_p=chi2_sf(q, df) if df > 0 else 1.0,
-        i2=i2, tau2=tau2, weights=[100 * wi / sw for wi in w],
-    )
+
+
+def _pool_set(measure: str, model: str, methods: dict, items: list[tuple]) -> Pooled | None:
+    """Pool (inputs, (y, v)) items with the analysis's methods. Mantel–
+    Haenszel and Peto are fixed-effect methods for raw 2×2 counts; with any
+    study reported only as an estimate they fall back to inverse variance."""
+    effects = [e for _, e in items]
+    pooling = methods["pooling"] if methods["pooling"] in pooling_options(measure) else "iv"
+    if model == "fixed" and pooling != "iv" and items and all(
+            _raw_counts(i) for i, _ in items):
+        counts = [i for i, _ in items]
+        base = metastats.pool(effects, "fixed")
+        try:
+            if pooling == "peto":
+                est, var, q = metastats.peto(counts)
+                weights = [metastats.peto_parts(c)[1] for c in counts]
+                base.q, base.q_p = q, metastats.chi2_sf(q, base.df) if base.df > 0 else 1.0
+                base.i2 = max(0.0, (q - base.df) / q) * 100 if q > 0 and base.df > 0 else 0.0
+            else:
+                est, var = metastats.mantel_haenszel(counts, measure)
+                weights = []
+                for c in counts:
+                    a, b, cc, d = metastats._cells(c)
+                    n = a + b + cc + d
+                    weights.append(b * cc / n if measure == "or" else cc * (a + b) / n)
+        except (ValueError, ZeroDivisionError):
+            return base
+        se = var ** 0.5
+        total = sum(weights) or 1.0
+        base.estimate, base.se = est, se
+        base.lower, base.upper = est - Z95 * se, est + Z95 * se
+        base.z = est / se
+        base.p = metastats.normal_p(base.z)
+        base.weights = [100 * w / total for w in weights]
+        base.extra["pooling"] = pooling
+        return base
+    return metastats.pool(effects, model, methods["tau2_method"], hksj=methods["hksj"])
+
+
+def _pooled_out(p: Pooled, show, k: int) -> dict:
+    out = {
+        "k": k, "estimate": show(p.estimate), "lower": show(p.lower), "upper": show(p.upper),
+        "z": p.z, "p": p.p, "q": p.q, "df": p.df, "q_p": p.q_p, "i2": p.i2, "tau2": p.tau2,
+        "tau2_method": p.tau2_method, "ci_method": p.ci_method, "t_df": p.t_df,
+        "pi_lower": show(p.pi_lower) if p.pi_lower is not None else None,
+        "pi_upper": show(p.pi_upper) if p.pi_upper is not None else None,
+        "pooling": p.extra.get("pooling", "iv"),
+    }
+    return out
+
+
+def _small_study(measure: str, items: list[tuple]) -> dict:
+    k = len(items)
+    if k < metastats.SMALL_STUDY_MIN_K:
+        return {"test": None, "k": k, "note": (
+            f"Tests for funnel-plot asymmetry need at least "
+            f"{metastats.SMALL_STUDY_MIN_K} studies; with {k} they are too weak to tell "
+            "small-study effects from chance.")}
+    try:
+        if measure == "or" and all(_raw_counts(i) for i, _ in items):
+            result = metastats.harbord([i for i, _ in items])
+        else:
+            result = metastats.egger([e for _, e in items])
+    except (ValueError, ZeroDivisionError):
+        return {"test": None, "k": k, "note": "The studies' precisions are too alike to test."}
+    result["k"] = k
+    result["note"] = (
+        "Possible small-study effects (p < 0.10): smaller studies show different results. "
+        "Publication bias is one explanation among several." if result["p"] < 0.10 else
+        "No clear funnel-plot asymmetry (p ≥ 0.10).")
+    return result
 
 
 def analysis_out(db: Session, analysis: MetaAnalysis, titles: dict[int, str],
                  rob: dict[int, str]) -> dict:
-    """An analysis with each study's effect (or why it has none) and the
-    pooled result, on the display scale (ratios exponentiated)."""
+    """An analysis with each study's effect (or why it has none), the pooled
+    result, and the checks around it: prediction interval, small-study test,
+    subgroups, leave-one-out and the analysis without high-risk studies.
+    Values are on the display scale (ratios exponentiated); each study also
+    carries ``y`` and ``se`` on the analysis scale for the funnel plot."""
     ratio = MEASURES.get(analysis.measure, MEASURES["generic"])["ratio"]
     show = math.exp if ratio else (lambda v: v)
+    methods = methods_of(db, analysis)
     studies, usable = [], []
     rows = db.scalars(select(MetaStudy).where(MetaStudy.analysis_id == analysis.id)
                       .order_by(MetaStudy.position, MetaStudy.id)).all()
@@ -195,34 +243,71 @@ def analysis_out(db: Session, analysis: MetaAnalysis, titles: dict[int, str],
             "id": row.id, "paper_id": row.paper_id, "label": row.label or titles.get(
                 row.paper_id, "Study"),
             "title": titles.get(row.paper_id), "inputs": inputs, "rob": rob.get(row.paper_id),
+            "subgroup": str(inputs.get("subgroup") or "").strip(),
+            "participants": _participants(inputs),
             "estimate": None, "lower": None, "upper": None, "weight": None, "error": "",
+            "y": None, "se": None,
         }
         try:
             y, v = effect(analysis.measure, inputs)
             if v <= 0:
                 raise InputError("the variance is zero")
             se = math.sqrt(v)
-            out.update(estimate=show(y), lower=show(y - Z95 * se), upper=show(y + Z95 * se))
-            usable.append((out, (y, v)))
+            out.update(estimate=show(y), lower=show(y - Z95 * se), upper=show(y + Z95 * se),
+                       y=y, se=se)
+            usable.append((out, inputs, (y, v)))
         except InputError as exc:
             out["error"] = str(exc)
         studies.append(out)
-    pooled = pool([e for _, e in usable], analysis.model)
+
+    def run(subset):
+        return _pool_set(analysis.measure, analysis.model, methods,
+                         [(i, e) for _, i, e in subset])
+
+    pooled = run(usable) if usable else None
     result = None
+    extras: dict = {"subgroups": None, "leave_one_out": [], "without_high_risk": None,
+                    "small_study": None}
     if pooled is not None:
-        for (out, _), weight in zip(usable, pooled.weights, strict=True):
+        for (out, _, _), weight in zip(usable, pooled.weights, strict=True):
             out["weight"] = weight
-        result = {
-            "k": len(usable), "estimate": show(pooled.estimate), "lower": show(pooled.lower),
-            "upper": show(pooled.upper), "z": pooled.z, "p": pooled.p, "q": pooled.q,
-            "df": pooled.df, "q_p": pooled.q_p, "i2": pooled.i2, "tau2": pooled.tau2,
-        }
+        result = _pooled_out(pooled, show, len(usable))
+        extras["small_study"] = _small_study(analysis.measure, [(i, e) for _, i, e in usable])
+        if len(usable) >= 3:
+            for skip in range(len(usable)):
+                rest = usable[:skip] + usable[skip + 1:]
+                p = run(rest)
+                extras["leave_one_out"].append({
+                    "paper_id": usable[skip][0]["paper_id"], "label": usable[skip][0]["label"],
+                    "estimate": show(p.estimate), "lower": show(p.lower),
+                    "upper": show(p.upper), "i2": p.i2,
+                })
+        low = [u for u in usable if (u[0]["rob"] or "") not in HIGH_RISK]
+        if len(low) < len(usable) and low:
+            p = run(low)
+            extras["without_high_risk"] = {**_pooled_out(p, show, len(low)),
+                                           "dropped": len(usable) - len(low)}
+        named = {}
+        for u in usable:
+            if u[0]["subgroup"]:
+                named.setdefault(u[0]["subgroup"], []).append(u)
+        if len(named) >= 2:
+            groups, parts = [], []
+            for name in sorted(named, key=str.lower):
+                p = run(named[name])
+                groups.append({"name": name, **_pooled_out(p, show, len(named[name]))})
+                parts.append((p.estimate, p.se))
+            unassigned = len(usable) - sum(len(v) for v in named.values())
+            extras["subgroups"] = {"groups": groups, "test": metastats.subgroup_difference(parts),
+                                   "unassigned": unassigned}
+    measure = MEASURES.get(analysis.measure, MEASURES["generic"])
     return {
         "id": analysis.id, "name": analysis.name, "outcome": analysis.outcome or "",
-        "measure": analysis.measure, "measure_label": MEASURES.get(
-            analysis.measure, MEASURES["generic"])["label"],
+        "measure": analysis.measure, "measure_label": measure["label"],
         "ratio": ratio, "model": analysis.model, "group1": analysis.group1 or "Intervention",
         "group2": analysis.group2 or "Control", "studies": studies, "pooled": result,
+        "methods": {**methods, "pooling_options": pooling_options(analysis.measure)},
+        **extras,
     }
 
 
@@ -254,7 +339,42 @@ ROB_TOOLS = {
             ("d7", "Selection of the reported result"),
         ],
     },
+    "robins_i_v2": {
+        "label": "ROBINS-I V2 (non-randomised studies, 2024)",
+        "levels": [("low", "Low"),
+                   ("low_ex", "Low, except for concerns about uncontrolled confounding"),
+                   ("moderate", "Moderate"), ("serious", "Serious"), ("critical", "Critical")],
+        "domains": [
+            ("d1", "Confounding"),
+            ("d2", "Classification of interventions"),
+            ("d3", "Selection of participants into the study or analysis"),
+            ("d4", "Deviations from intended interventions"),
+            ("d5", "Missing data"),
+            ("d6", "Measurement of the outcome"),
+            ("d7", "Selection of the reported result"),
+        ],
+    },
+    "quadas2": {
+        "label": "QUADAS-2 (diagnostic accuracy studies)",
+        "levels": [("low", "Low"), ("unclear", "Unclear"), ("high", "High")],
+        "domains": [
+            ("d1", "Patient selection"),
+            ("d2", "Index test"),
+            ("d3", "Reference standard"),
+            ("d4", "Flow and timing"),
+            ("a1", "Applicability: patient selection"),
+            ("a2", "Applicability: index test"),
+            ("a3", "Applicability: reference standard"),
+        ],
+        # Applicability concerns are reported beside risk of bias, not in it.
+        "overall_domains": ["d1", "d2", "d3", "d4"],
+    },
 }
+
+
+def _overall_domains(tool: str) -> list[str]:
+    spec = ROB_TOOLS[tool]
+    return spec.get("overall_domains") or [k for k, _ in spec["domains"]]
 
 
 def tool_out(tool: str) -> dict:
@@ -262,7 +382,8 @@ def tool_out(tool: str) -> dict:
     return {
         "id": tool, "label": spec["label"],
         "levels": [{"id": k, "label": v} for k, v in spec["levels"]],
-        "domains": [{"id": k, "label": v} for k, v in spec["domains"]],
+        "domains": [{"id": k, "label": v, "in_overall": k in _overall_domains(tool)}
+                    for k, v in spec["domains"]],
     }
 
 
@@ -276,7 +397,7 @@ def worst(tool: str, judgments: dict) -> str | None:
     """The overall judgment the domains suggest: the worst of them, once
     every domain is judged."""
     order = [k for k, _ in ROB_TOOLS[tool]["levels"]]
-    domains = [k for k, _ in ROB_TOOLS[tool]["domains"]]
+    domains = _overall_domains(tool)
     if any(d not in judgments for d in domains):
         return None
     return max((judgments[d] for d in domains), key=order.index)
@@ -325,8 +446,9 @@ def counts(db: Session, project_id: int) -> dict[str, int]:
 
 
 def delete_analysis(db: Session, analysis: MetaAnalysis) -> None:
-    for row in db.scalars(select(MetaStudy).where(MetaStudy.analysis_id == analysis.id)):
-        db.delete(row)
+    for model in (MetaStudy, MetaAnalysisMethod, GradeAssessment):
+        for row in db.scalars(select(model).where(model.analysis_id == analysis.id)):
+            db.delete(row)
     db.delete(analysis)
 
 

@@ -268,22 +268,61 @@ member can't read are withheld. Viewers read, editors enter data.
   odds ratio, risk ratio, or "other" (estimates only). Each study is
   either raw group data (mean/SD/N, or events/N) or a reported estimate
   with its 95% CI (ratios on the log scale; SE from the CI width). Zero
-  cells get a 0.5 correction; double-zero studies are not estimable. The
-  pooled estimate is inverse-variance, fixed effect or DerSimonian–Laird
-  random effects, with Q (χ² p-value), I² and τ². A study whose numbers
-  can't give an effect shows why and is left out. The forest plot is SVG
-  (squares sized by weight, the pooled diamond, each study's overall
-  risk of bias when assessed), downloadable as SVG; the data as CSV.
+  cells get a 0.5 correction; double-zero studies are not estimable.
+  Pooling (`metastats`, pure Python, tested against scipy, statsmodels
+  and metafor's published values) is inverse variance with a fixed or
+  random-effects model; τ² by REML, Paule–Mandel or DerSimonian–Laird;
+  optionally the Hartung–Knapp–Sidik–Jonkman interval (t, k − 1 df, when
+  τ² > 0 and k ≥ 3); and, for fixed-effect odds and risk ratios from raw
+  counts, Mantel–Haenszel or Peto. The method choice is stored per
+  analysis (`meta_analysis_methods`): new analyses default to REML with
+  HKSJ; an analysis without a row keeps pooling as DerSimonian–Laird with
+  a normal interval and inverse variance, so stored results don't change.
+  Results carry Q (χ² p-value), I² (τ²/(τ² + s²), which equals (Q − df)/Q
+  for DerSimonian–Laird), τ² and, for random effects with k ≥ 3, a 95%
+  prediction interval (t, k − 2 df, using the interval's standard error).
+  A study whose numbers can't give an effect shows why and is left out.
+  The forest plot is SVG (squares sized by weight, the pooled diamond, the
+  prediction interval, the method, each study's overall risk of bias when
+  assessed), downloadable as SVG; the data as CSV.
+  *Checks and sensitivity* (collapsed until opened): a funnel plot with
+  pseudo 95% limits; a small-study test only when k ≥ 10 (Harbord for odds
+  ratios from counts, Egger otherwise; p < 0.10 flagged); leave-one-out;
+  the analysis without studies at high risk of bias (high, serious or
+  critical, from the final judgments of any tool); and subgroups, named
+  per study (stored as `inputs.subgroup`), each pooled with the analysis's
+  methods, with a χ² test for differences between them.
+- **GRADE and Summary of findings** (`grade_assessments`, one per
+  analysis): the starting level (randomised trials high, observational
+  low) and a rating per domain: risk of bias, inconsistency,
+  indirectness, imprecision, publication bias, and the three upgrades.
+  Unrated domains take a suggestion with its reason, shown as
+  "Suggested": risk of bias from the share of the weight at high risk or
+  with some concerns; inconsistency from I² (≥ 50%) and a prediction
+  interval that includes no effect; imprecision from an interval that
+  includes no effect and a total below 300 events or 400 participants;
+  publication bias from the small-study test; a large effect for
+  observational ratios beyond 2 (or 5). Certainty is High, Moderate, Low
+  or Very low. The Summary of findings table, with one row per analysis,
+  gives the outcome, absolute effects per 1000 for ratio outcomes (the
+  comparator's pooled risk and the corresponding risk), the relative
+  effect, participants and studies, certainty, and the reasons. It is
+  exported as HTML, or as .docx when python-docx is installed.
 - **Risk of bias** (`rob_assessments`, `rob_consensus`): RoB 2 (five
-  domains; low / some concerns / high) or ROBINS-I (seven domains; low /
-  moderate / serious / critical). Every editor assesses independently, with
+  domains; low / some concerns / high), ROBINS-I (seven domains; low /
+  moderate / serious / critical), ROBINS-I V2 (`robins_i_v2`, the 2024
+  domain order, with "low, except for concerns about uncontrolled
+  confounding"; V1 assessments stay as they are), or QUADAS-2 (four
+  risk-of-bias domains and three applicability concerns; low / unclear /
+  high; applicability is shown but not part of the overall judgment). Every editor assesses independently, with
   optional support text per domain; others' judgments stay hidden from a
   reviewer until they have made their own. The overall judgment defaults
   to the worst domain and can be overridden. Where reviewers differ, the
   disagreeing domains are marked and anyone with editor rights records a
   consensus. A study's final judgment is the consensus, or the
   assessments when they all agree. Shown as a traffic-light table and a
-  summary bar chart; exported as CSV.
+  summary bar chart, optionally weighted by a meta-analysis's study
+  weights; exported as CSV.
 
 ```
 GET    /api/projects/{id}/meta-analyses        analyses with studies and pooled results, eligible papers, measures
@@ -291,7 +330,9 @@ POST   /api/projects/{id}/meta-analyses        editor: {name, outcome, measure, 
 PATCH/DELETE /api/meta-analyses/{id}
 PUT/DELETE   /api/meta-analyses/{id}/studies/{paper_id}   editor: {label, inputs}
 GET    /api/meta-analyses/{id}/studies.csv
-GET    /api/projects/{id}/risk-of-bias?tool=rob2|robins_i  rows with mine / others (once mine exists) / consensus / final
+GET/PUT /api/meta-analyses/{id}/grade              editor PUT: {start, ratings: {domain: {change, note}}, importance, comment}
+GET    /api/projects/{id}/summary-of-findings      rows; also .html and .docx
+GET    /api/projects/{id}/risk-of-bias?tool=rob2|robins_i|robins_i_v2|quadas2  rows with mine / others (once mine exists) / consensus / final
 PUT    /api/projects/{id}/risk-of-bias/{paper_id}           editor: {tool, judgments, notes, overall}
 PUT    /api/projects/{id}/risk-of-bias/{paper_id}/consensus editor: {tool, judgments, overall}
 GET    /api/projects/{id}/risk-of-bias.csv?tool=
@@ -394,6 +435,20 @@ Any project can run a systematic review (Review tab;
   excluded, full texts assessed, excluded with reasons, included) as the
   review stands, downloadable as an SVG diagram; the screening log (every
   paper, stage, status, reason and vote) exports as CSV.
+- **Search log (PRISMA-S)** (`review_searches`): each database, register
+  or other source searched, with platform, the exact search, date, limits
+  and counts. A search is logged by hand or imported from its export
+  (RIS, BibTeX or CSL-JSON, as a job): records go into a chosen library
+  and the project; exact duplicates of records already in the review (DOI,
+  arXiv id, normalized title, or a repeat within the file) are removed and
+  counted; probable duplicates (title similarity ≥ 0.90 over character
+  pairs, year within one, same first-author surname, no conflicting DOI)
+  are held in `review_duplicate_candidates` for someone to mark as a
+  duplicate (counted as removed) or a separate record (filed). PRISMA adds
+  the log's duplicates to the protocol's, lists records per source, counts
+  "other" sources in the other-sources arm, reports pending decisions, and
+  names the deduplication method; the UI flags a log whose records exceed
+  what reached the review. The log exports as CSV with the method.
 
 ### Literature matrix
 
@@ -1373,6 +1428,10 @@ the personal data export as `notebook.md`.
 | `wiki_pages` / `wiki_revisions` | project wiki pages and their recent earlier versions |
 | `meta_analyses` / `meta_studies` | a project's meta-analyses and each study's raw data or reported estimate |
 | `rob_assessments` / `rob_consensus` | per-reviewer risk-of-bias judgments and the agreed ones |
+| `meta_analysis_methods` | an analysis's τ² estimator, HKSJ switch and pooling method (absent: the original DerSimonian–Laird pooling) |
+| `grade_assessments` | GRADE starting level and per-domain ratings for an analysis's outcome |
+| `review_searches` | the review's search log: source, platform, search string, date, limits, records, duplicates, records added |
+| `review_duplicate_candidates` | imported records held back as probable duplicates until someone decides |
 | `grants` | a project's funding applications |
 | `calendar_feeds` | a member's calendar-feed secret (hashed) |
 | `user_orcids` | a member's ORCID iD and the library their publications are filed in |
@@ -1563,7 +1622,13 @@ GET/PUT /api/projects/{id}/review            review overview / protocol (editor;
 GET  /api/projects/{id}/screening?stage=ta|ft  records with my vote, others' (blind under dual), status, agreement
 PUT  /api/projects/{id}/screening/{paper}    editor: my decision (null withdraws)
 PUT  /api/projects/{id}/screening/{paper}/resolve  editor: settle or reopen
-GET  /api/projects/{id}/prisma               PRISMA flow counts
+GET  /api/projects/{id}/prisma               PRISMA flow counts, per-source records, pending duplicates
+GET/POST /api/projects/{id}/searches         the search log; editor POST logs one by hand
+PATCH/DELETE /api/projects/{id}/searches/{s} editor
+POST /api/projects/{id}/searches/import      editor, multipart (file, library_id, source, kind, platform, query, searched_on, limits) → 202 job
+GET  /api/projects/{id}/searches.csv         the log as PRISMA-S reports it
+GET  /api/projects/{id}/duplicate-candidates probable duplicates awaiting a decision (matches in unreadable libraries withheld)
+PUT  /api/projects/{id}/duplicate-candidates/{c}  editor: {decision: duplicate|keep}
 GET  /api/projects/{id}/screening/export.csv screening log
 GET  /api/projects/{id}/matrix[.csv]         literature matrix (?included_only)
 POST /api/projects/{id}/matrix/columns[/suggested]  editor: add a column / the domain's
@@ -1821,6 +1886,16 @@ many cite them and added by identifier in one click).
   worker, papers saved for offline reading (PDF, highlights, reading
   state), and browser push notifications as a delivery channel (VAPID,
   end-to-end encrypted payloads, known push services only).
+
+- Synthesis methods: REML (default for new analyses), Paule–Mandel and
+  DerSimonian–Laird; HKSJ intervals; prediction intervals; Mantel–Haenszel
+  and Peto pooling; funnel plots and small-study tests from ten studies;
+  subgroups with a test for differences; leave-one-out and the analysis
+  without high-risk studies; GRADE with suggestions from the project's
+  data and a Summary of findings table; QUADAS-2 and ROBINS-I V2; summary
+  bars weighted by meta-analysis weight; a PRISMA-S search log that
+  imports database exports with exact and fuzzy deduplication, and feeds
+  per-source counts into the PRISMA flow.
 
 - Agent tools served at `/mcp` (Streamable HTTP with an API key, nothing
   to install), plus tools to read a paper's text, get its metrics and
