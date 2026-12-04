@@ -206,14 +206,20 @@ import, sync and capture.
 ### AI agents
 
 The MCP server gives Claude, or any MCP client, tools across the whole
-product: search and ask your libraries, read project briefs, suggest
-papers, fill the literature matrix, and write notes and manuscripts:
+product: search and ask your libraries, read a paper's text, link to exact
+passages, read project briefs, suggest papers, fill the literature matrix,
+fix metadata (undoably), and write notes and manuscripts.
+
+ResearchShelf serves it at `/mcp`, so there is nothing to install. Create
+an API key in Settings and connect:
 
 ```sh
-pip install "researchshelf[mcp]"
-claude mcp add researchshelf -- researchshelf-mcp \
-  --server http://your-server:8340 --token $API_KEY
+claude mcp add --transport http researchshelf http://your-server:8340/mcp \
+  --header "Authorization: Bearer $API_KEY"
 ```
+
+Clients that can only start local programs can run the bundled
+`researchshelf-mcp` command instead.
 
 The [agents guide][agents] has example prompts and the plain REST
 equivalent. Interactive API docs are served at `/docs`.
