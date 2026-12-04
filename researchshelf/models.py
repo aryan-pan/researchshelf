@@ -1393,6 +1393,87 @@ class RobConsensus(Base):
     decided_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
 
 
+class MetaAnalysisMethod(Base):
+    """How a meta-analysis pools: the between-study variance estimator, the
+    Hartung–Knapp–Sidik–Jonkman interval, and inverse-variance, Mantel–
+    Haenszel or Peto pooling. An analysis without a row pools as it always
+    has: DerSimonian–Laird, normal interval, inverse variance."""
+
+    __tablename__ = "meta_analysis_methods"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    analysis_id: Mapped[int] = mapped_column(
+        ForeignKey("meta_analyses.id"), unique=True, index=True
+    )
+    tau2_method: Mapped[str] = mapped_column(String(10), default="reml")
+    hksj: Mapped[bool] = mapped_column(default=True)
+    pooling: Mapped[str] = mapped_column(String(10), default="iv")
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
+
+
+class GradeAssessment(Base):
+    """GRADE certainty for one meta-analysis's outcome: the starting level
+    and the reviewers' rating of each reason to downgrade or upgrade
+    (`ratings_json`: domain → {"change": int, "note": str}). Domains left
+    unrated take the suggestion computed from the analysis."""
+
+    __tablename__ = "grade_assessments"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    analysis_id: Mapped[int] = mapped_column(
+        ForeignKey("meta_analyses.id"), unique=True, index=True
+    )
+    start: Mapped[str] = mapped_column(String(10), default="high")
+    ratings_json: Mapped[str] = mapped_column(Text, default="{}")
+    importance: Mapped[str] = mapped_column(String(20), default="")
+    comment: Mapped[str] = mapped_column(Text, default="")
+    updated_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
+
+
+class ReviewSearch(Base):
+    """One search for a systematic review, as PRISMA-S asks it to be
+    reported: where (source and platform), the exact search, when, the
+    limits, how many records it found, and how many were duplicates."""
+
+    __tablename__ = "review_searches"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id"), index=True)
+    kind: Mapped[str] = mapped_column(String(20), default="database")
+    source: Mapped[str] = mapped_column(String(200))
+    platform: Mapped[str] = mapped_column(String(200), default="")
+    query: Mapped[str] = mapped_column(Text, default="")
+    searched_on: Mapped[str] = mapped_column(String(20), default="")
+    limits: Mapped[str] = mapped_column(Text, default="")
+    records: Mapped[int] = mapped_column(Integer, default=0)
+    duplicates: Mapped[int] = mapped_column(Integer, default=0)
+    imported: Mapped[int] = mapped_column(Integer, default=0)
+    notes: Mapped[str] = mapped_column(Text, default="")
+    created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class ReviewDuplicateCandidate(Base):
+    """A record from an imported search that probably duplicates a paper
+    already in the review, held back until someone decides: a duplicate
+    (counted as removed) or a separate record (imported)."""
+
+    __tablename__ = "review_duplicate_candidates"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id"), index=True)
+    search_id: Mapped[int] = mapped_column(ForeignKey("review_searches.id"), index=True)
+    library_id: Mapped[int] = mapped_column(ForeignKey("libraries.id"))
+    entry_json: Mapped[str] = mapped_column(Text, default="{}")
+    match_paper_id: Mapped[int | None] = mapped_column(ForeignKey("papers.id"), nullable=True)
+    score: Mapped[float] = mapped_column(Float, default=0.0)
+    reasons: Mapped[str] = mapped_column(String(300), default="")
+    status: Mapped[str] = mapped_column(String(10), default="pending")
+    decided_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+
 class Grant(Base):
     """A funding application tracked in a project: funder, call, amount,
     deadline and where it stands."""

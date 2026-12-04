@@ -45,7 +45,7 @@ const TEAM_TOOLS = [
   { id: 'sessions', label: '☕ Reading group', hint: 'Journal-club sessions on a paper, with RSVPs' },
   { id: 'wiki', label: '📄 Wiki', hint: 'Pages for onboarding, conventions and how-tos' },
   { id: 'meta', label: '∑ Meta-analysis', hint: 'Pool effect sizes across studies, with a forest plot' },
-  { id: 'rob', label: '⚖ Risk of bias', hint: 'RoB 2 or ROBINS-I judgments by independent reviewers, with consensus' },
+  { id: 'rob', label: '⚖ Risk of bias', hint: 'RoB 2, ROBINS-I or QUADAS-2 judgments by independent reviewers, with consensus' },
   { id: 'grants', label: '💰 Grants', hint: 'Funding applications and deadlines, and who funds work like this' },
 ]
 const TEAM_IDS = TEAM_TOOLS.map((t) => t.id)

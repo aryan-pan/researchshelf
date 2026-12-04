@@ -44,6 +44,7 @@ from .models import (
     ProjectSuggestion,
     ReadingState,
     RemovedFile,
+    ReviewDuplicateCandidate,
     RobAssessment,
     RobConsensus,
     ScreeningDecision,
@@ -138,6 +139,10 @@ def delete_paper(db: Session, paper: Paper, data_dir: Path) -> None:
         suggestion.paper_id = None
     for item in db.scalars(select(AlertItem).where(AlertItem.added_paper_id == paper.id)):
         item.added_paper_id = None
+    for candidate in db.scalars(
+        select(ReviewDuplicateCandidate).where(ReviewDuplicateCandidate.match_paper_id == paper.id)
+    ):
+        candidate.match_paper_id = None
 
     # Server-generated files live under the data directory.
     for model in (PaperAudio, PaperOcr):
