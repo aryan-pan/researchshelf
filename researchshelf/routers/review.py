@@ -6,26 +6,31 @@ import csv
 import io
 import json
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile, status
 from fastapi.responses import PlainTextResponse
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from .. import domains, review
+from .. import domains, refimport, review, searches
 from ..deps import (
     ROLE_ORDER,
+    accessible_library_ids,
     get_current_user,
     get_db,
+    get_library_with_role,
     get_project_with_role,
     project_role,
 )
 from ..models import (
+    Library,
     MatrixCell,
     MatrixColumn,
     Paper,
     Project,
     ProjectPaper,
+    ReviewDuplicateCandidate,
     ReviewProtocol,
+    ReviewSearch,
     Role,
     ScreeningDecision,
     ScreeningResolution,
@@ -33,6 +38,8 @@ from ..models import (
 )
 from ..schemas import (
     DomainOut,
+    DuplicateDecisionIn,
+    JobOut,
     MatrixCellIn,
     MatrixColumnIn,
     MatrixColumnOut,
@@ -42,11 +49,15 @@ from ..schemas import (
     ProjectDomainIn,
     ProtocolIn,
     ReviewOverview,
+    ReviewSearchIn,
+    ReviewSearchPatch,
     ScreeningList,
     ScreeningResolveIn,
     ScreeningStage,
     ScreeningVoteIn,
 )
+
+REFERENCE_FILE_MAX_MB = 100
 
 router = APIRouter(prefix="/api/projects", tags=["review"])
 domains_router = APIRouter(prefix="/api/project-domains", tags=["review"])
@@ -257,6 +268,158 @@ def get_prisma(
 ):
     project = get_project_with_role(db, user, project_id, Role.viewer)
     return review.prisma(db, project.id)
+
+
+# ---------------------------------------------------------------- search log (PRISMA-S)
+
+
+def _search(db: Session, user: User, project_id: int, search_id: int,
+            minimum: Role) -> ReviewSearch:
+    project = get_project_with_role(db, user, project_id, minimum)
+    row = db.get(ReviewSearch, search_id)
+    if row is None or row.project_id != project.id:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Search not found")
+    return row
+
+
+@router.get("/{project_id}/searches")
+def list_searches(project_id: int, db: Session = Depends(get_db),
+                  user: User = Depends(get_current_user)):
+    project = get_project_with_role(db, user, project_id, Role.viewer)
+    pending = searches.pending_counts(db, project.id)
+    return {
+        "searches": [searches.search_out(r, pending.get(r.id, 0))
+                     for r in searches.searches(db, project.id)],
+        "kinds": searches.KINDS,
+        "dedupe_method": searches.dedupe.FUZZY_METHOD,
+    }
+
+
+@router.post("/{project_id}/searches", status_code=201)
+def add_search(project_id: int, body: ReviewSearchIn, db: Session = Depends(get_db),
+               user: User = Depends(get_current_user)):
+    """Log a search run elsewhere (records counted by hand)."""
+    project = get_project_with_role(db, user, project_id, Role.editor)
+    row = ReviewSearch(project_id=project.id, created_by=user.id, **body.model_dump())
+    row.source = row.source.strip()
+    db.add(row)
+    db.commit()
+    return searches.search_out(row)
+
+
+@router.patch("/{project_id}/searches/{search_id}")
+def update_search(project_id: int, search_id: int, body: ReviewSearchPatch,
+                  db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    row = _search(db, user, project_id, search_id, Role.editor)
+    for key, value in body.model_dump(exclude_unset=True).items():
+        if value is not None:
+            setattr(row, key, value)
+    db.commit()
+    return searches.search_out(row, searches.pending_counts(db, row.project_id).get(row.id, 0))
+
+
+@router.delete("/{project_id}/searches/{search_id}", status_code=204)
+def delete_search(project_id: int, search_id: int, db: Session = Depends(get_db),
+                  user: User = Depends(get_current_user)):
+    """Remove a search from the log. Records it imported stay in the
+    project; its undecided probable duplicates are dropped."""
+    row = _search(db, user, project_id, search_id, Role.editor)
+    for candidate in db.scalars(select(ReviewDuplicateCandidate).where(
+            ReviewDuplicateCandidate.search_id == row.id)):
+        db.delete(candidate)
+    db.delete(row)
+    db.commit()
+
+
+@router.post("/{project_id}/searches/import", response_model=JobOut, status_code=202)
+def import_search(
+    project_id: int,
+    request: Request,
+    file: UploadFile = File(...),
+    library_id: int = Form(...),
+    source: str = Form(..., min_length=1, max_length=200),
+    kind: str = Form("database"),
+    platform: str = Form("", max_length=200),
+    query: str = Form("", max_length=20000),
+    searched_on: str = Form("", max_length=20),
+    limits: str = Form("", max_length=2000),
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """Import a database export (RIS, BibTeX or CSL-JSON) as one logged
+    search: its records go into ``library_id`` and the project, exact
+    duplicates of records already in the review are removed, and probable
+    duplicates wait for a decision. Background job."""
+    project = get_project_with_role(db, user, project_id, Role.editor)
+    library = get_library_with_role(db, user, library_id, Role.editor)
+    if kind not in searches.KINDS:
+        raise HTTPException(422, "kind must be database, register or other")
+    raw = file.file.read(REFERENCE_FILE_MAX_MB * 1024 * 1024 + 1)
+    if len(raw) > REFERENCE_FILE_MAX_MB * 1024 * 1024:
+        raise HTTPException(413, f"Search exports are limited to {REFERENCE_FILE_MAX_MB} MB")
+    filename = file.filename or ""
+    if refimport.detect_format(filename, raw[:65536].decode("utf-8", "replace")) is None:
+        raise HTTPException(422, "That isn't a RIS, BibTeX or CSL-JSON file")
+    row = ReviewSearch(project_id=project.id, created_by=user.id, kind=kind,
+                       source=source.strip(), platform=platform.strip(), query=query.strip(),
+                       searched_on=searched_on.strip(), limits=limits.strip())
+    db.add(row)
+    db.commit()
+    search_id, lib_id, user_id = row.id, library.id, user.id
+
+    def work(job_db: Session) -> dict:
+        search = job_db.get(ReviewSearch, search_id)
+        try:
+            fmt, entries = refimport.parse_file(filename, raw)
+        except ValueError as exc:
+            return {"search_id": search_id, "error": str(exc)}
+        report = searches.import_search(job_db, search, job_db.get(Library, lib_id), entries,
+                                        user_id)
+        return {"search_id": search_id, "format": fmt, **report, "error": ""}
+
+    return request.app.state.jobs.start("review-search-import", 0, work, user_id=user.id)
+
+
+@router.get("/{project_id}/duplicate-candidates")
+def duplicate_candidates(project_id: int, db: Session = Depends(get_db),
+                         user: User = Depends(get_current_user)):
+    project = get_project_with_role(db, user, project_id, Role.viewer)
+    readable_ids = accessible_library_ids(db, user)
+    rows = db.scalars(select(ReviewDuplicateCandidate).where(
+        ReviewDuplicateCandidate.project_id == project.id,
+        ReviewDuplicateCandidate.status == "pending").order_by(
+        ReviewDuplicateCandidate.id)).all()
+    return [searches.candidate_out(
+        db, r, lambda lib: readable_ids is None or lib in readable_ids) for r in rows]
+
+
+@router.put("/{project_id}/duplicate-candidates/{candidate_id}")
+def decide_duplicate(project_id: int, candidate_id: int, body: DuplicateDecisionIn,
+                     db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    project = get_project_with_role(db, user, project_id, Role.editor)
+    row = db.get(ReviewDuplicateCandidate, candidate_id)
+    if row is None or row.project_id != project.id or row.status != "pending":
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Nothing to decide here")
+    searches.decide(db, row, body.decision, user.id)
+    return {"ok": True}
+
+
+@router.get("/{project_id}/searches.csv", response_class=PlainTextResponse)
+def searches_csv(project_id: int, db: Session = Depends(get_db),
+                 user: User = Depends(get_current_user)):
+    """The search log in the shape PRISMA-S reports it."""
+    project = get_project_with_role(db, user, project_id, Role.viewer)
+    buf = io.StringIO()
+    writer = csv.writer(buf)
+    writer.writerow(["kind", "source", "platform", "date", "search", "limits", "records",
+                     "duplicates_removed", "added", "notes"])
+    for r in searches.searches(db, project.id):
+        writer.writerow([r.kind, r.source, r.platform, r.searched_on, r.query, r.limits,
+                         r.records, r.duplicates, r.imported, r.notes])
+    writer.writerow([])
+    writer.writerow(["deduplication", searches.dedupe.FUZZY_METHOD])
+    return PlainTextResponse(buf.getvalue(), media_type="text/csv", headers={
+        "Content-Disposition": 'attachment; filename="search-log.csv"'})
 
 
 @router.get("/{project_id}/screening/export.csv", response_class=PlainTextResponse)

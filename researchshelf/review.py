@@ -201,8 +201,12 @@ def prisma(db: Session, project_id: int) -> dict:
     dual = bool(protocol and protocol.dual_screening)
     ta = states(db, project_id, "ta", dual)
     ft = states(db, project_id, "ft", dual)
-    duplicates = protocol.duplicates_removed if protocol else 0
-    other = protocol.records_other_sources if protocol else 0
+    from . import searches
+
+    logged = searches.prisma_parts(db, project_id)
+    duplicates = (protocol.duplicates_removed if protocol else 0) + logged["duplicates"]
+    other = (protocol.records_other_sources if protocol else 0) + sum(
+        s["records"] for s in logged["sources"] if s["kind"] == "other")
     ft_reasons = Counter(
         s.reason or "No reason given" for s in ft.values() if s.final == "exclude"
     )
@@ -224,6 +228,9 @@ def prisma(db: Session, project_id: int) -> dict:
             "ta": sum(s.status == "conflict" for s in ta.values()),
             "ft": sum(s.status == "conflict" for s in ft.values()),
         },
+        "sources": logged["sources"],
+        "pending_duplicates": logged["pending_duplicates"],
+        "dedupe_method": logged["dedupe_method"],
     }
 
 
