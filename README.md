@@ -226,8 +226,7 @@ researchshelf
 # open http://localhost:8340 and create the admin account
 ```
 
-Optional extras: `researchshelf[mcp]` (agent MCP server),
-`researchshelf[tts]` (local Kokoro narration). Wheels are also attached to
+Optional extras: `researchshelf[tts]` (local Kokoro narration). Wheels are also attached to
 each [GitHub release](../../releases/latest).
 
 ### Docker
@@ -316,17 +315,25 @@ isn't supported.
 
 The **MCP server** turns your library into native tools for Claude (or any
 MCP-capable agent): searching papers (by words, full text or meaning),
-asking questions answered with page citations, reading project briefs,
-posting suggestions into project inboxes, recording claims and filling the
-literature matrix, writing notebook entries and manuscripts, adding papers
-by DOI, and reading/writing your notes. Install it where the agent runs and point it at
-your server with an API key from Settings:
+reading a paper's text, asking questions answered with quotes checked
+against the papers, linking the user to exact passages, citation impact
+and retraction notices, reading project briefs, posting suggestions into
+project inboxes, recording claims and filling the literature matrix,
+writing notebook entries and manuscripts, adding papers by DOI, fixing
+metadata (undoably), and reading/writing your notes.
+
+ResearchShelf serves it at `/mcp`, so there is nothing to install: create
+an API key in Settings → API keys and connect.
 
 ```sh
-pip install "researchshelf[mcp]"
-claude mcp add researchshelf -- researchshelf-mcp \
-  --server http://your-server:8340 --token $API_KEY
+claude mcp add --transport http researchshelf http://your-server:8340/mcp \
+  --header "Authorization: Bearer $API_KEY"
 ```
+
+Any client that speaks MCP's Streamable HTTP with a bearer token works
+the same way. Clients that only start local programs can run the bundled
+stdio server instead:
+`claude mcp add researchshelf -- researchshelf-mcp --server http://your-server:8340 --token $API_KEY`.
 
 Then ask Claude things like *"read project 1's brief and suggest five recent
 papers it's missing"* — suggestions land in the project inbox for you to

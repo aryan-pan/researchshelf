@@ -7,12 +7,17 @@ Claude or any MCP-capable tool:
 
     researchshelf-mcp --server http://your-server:8340 --token <api key>
 
+The server also serves these tools itself at ``/mcp`` (Streamable HTTP;
+see ``mcp_http``), so an MCP client can connect with a URL and an API key
+and nothing installed.
+
 Every action is scoped to what the key's user can already see and do.
 """
 
 import argparse
 import asyncio
 import os
+from collections.abc import Callable
 
 import httpx
 
@@ -26,31 +31,61 @@ MISSING_MCP = (
 )
 
 
+INSTRUCTIONS = (
+    "A self-hosted research-paper library. Use search_everything, "
+    "search_papers or semantic_search to find papers, notes, highlights "
+    "and manuscripts; read_paper_text to read a paper itself; "
+    "get_paper_facts for its citation impact, one-line summary and "
+    "retraction or correction notices; list_projects and get_project_brief "
+    "to understand a research project; ask_papers for answers backed by "
+    "quotes checked against the papers; link_to_passage to give the user a "
+    "link that opens the reader at exact words; suggest_papers to propose "
+    "new papers for a project's inbox; claims, the literature matrix and "
+    "the notebook to record findings. Edits to papers (update_paper, "
+    "set_paper_tags, batch_edit_papers) are kept in the library's edit "
+    "history and can be undone with undo_edit. Read before you overwrite: "
+    "write_note and update_manuscript replace text."
+)
+
+
+class _Bearer(httpx.Auth):
+    """The caller's token, read per request (the hosted endpoint passes on
+    the token each MCP request arrived with)."""
+
+    def __init__(self, token_getter: Callable[[], str]):
+        self.token_getter = token_getter
+
+    def auth_flow(self, request: httpx.Request):
+        request.headers["Authorization"] = f"Bearer {self.token_getter()}"
+        yield request
+
+
 def build_server(
     server_url: str,
-    token: str,
+    token: str | None = None,
     transport: httpx.AsyncBaseTransport | None = None,
+    *,
+    token_getter: Callable[[], str] | None = None,
+    public_url: Callable[[], str] | None = None,
+    **fastmcp_options,
 ) -> "FastMCP":
+    """The tools, talking to the REST API at ``server_url``. ``token`` is
+    a fixed API key (the command-line server); ``token_getter`` reads it per
+    request instead. ``public_url`` gives the address users open the web
+    app at, for links (default: ``server_url``)."""
     if FastMCP is None:
         raise RuntimeError(MISSING_MCP)
-    mcp = FastMCP(
-        "researchshelf",
-        instructions=(
-            "A self-hosted research-paper library. Use search_everything, "
-            "search_papers or semantic_search to find papers, notes, highlights "
-            "and manuscripts; list_projects and get_project_brief to understand a "
-            "research project; ask_papers for answers cited to pages; "
-            "suggest_papers to propose new papers for a project's inbox; claims, "
-            "the literature matrix and the notebook to record findings. Read "
-            "before you overwrite: write_note and update_manuscript replace text."
-        ),
-    )
+    mcp = FastMCP("researchshelf", instructions=INSTRUCTIONS, **fastmcp_options)
     client = httpx.AsyncClient(
         base_url=server_url,
-        headers={"Authorization": f"Bearer {token}"},
+        auth=_Bearer(token_getter or (lambda: token or "")),
         timeout=120,
         transport=transport,
     )
+
+    def link(path: str) -> str:
+        base = (public_url() if public_url else "") or server_url
+        return base.rstrip("/") + path
 
     def check(resp: httpx.Response) -> httpx.Response:
         """Surface the API's message (e.g. resolver guidance) instead of a
@@ -255,15 +290,96 @@ def build_server(
         question: str, paper_id: int | None = None, project_id: int | None = None
     ) -> dict:
         """Answer a question from one paper's text (paper_id) or across a
-        project's papers (project_id), with [n] citations to the passages
-        and pages used. Uses the server's writing-assistant model."""
+        project's papers (project_id). Claims cite passages as [n]; each
+        citation lists the quotes the server found word for word in that
+        passage, with a link that opens the reader at them. [n?] marks a
+        claim whose quote was not in the passage: treat it as unverified.
+        abstained: true means the papers don't answer the question. Uses the
+        server's writing-assistant model."""
         if (paper_id is None) == (project_id is None):
             raise RuntimeError("Give exactly one of paper_id or project_id")
         path = (
             f"/api/papers/{paper_id}/ask" if paper_id is not None
             else f"/api/projects/{project_id}/ask"
         )
-        return await wait(await send("POST", path, {"question": question}))
+        report = await wait(await send("POST", path, {"question": question}))
+        for cite in (report or {}).get("citations", []):
+            for quote in cite.get("quotes", []):
+                if quote.get("anchor_id"):
+                    quote["link"] = link(
+                        f"/papers/{cite['paper_id']}/read?anchor={quote['anchor_id']}"
+                    )
+        return report
+
+    @mcp.tool()
+    async def read_paper_text(
+        paper_id: int, first_page: int = 1, last_page: int | None = None,
+        max_chars: int = 30000,
+    ) -> dict:
+        """The paper's text extracted from its PDF, page by page (paragraphs
+        rejoined), from first_page to last_page. Long papers are cut at
+        max_chars: continue from next_page. Figures, tables and equations
+        are only in the PDF."""
+        pages = (await get(f"/api/papers/{paper_id}/text"))["pages"]
+        out, used, next_page = [], 0, None
+        for entry in pages:
+            number = entry.get("page") or 1
+            if number < first_page or (last_page is not None and number > last_page):
+                continue
+            text = "\n\n".join(entry["paragraphs"])
+            if out and used + len(text) > max_chars:
+                next_page = number
+                break
+            out.append(f"--- page {number} ---\n{text[:max_chars]}")
+            used += len(text)
+        return {
+            "paper_id": paper_id,
+            "pages": len(pages),
+            "text": "\n\n".join(out) or "(No extractable text on these pages.)",
+            "next_page": next_page,
+        }
+
+    @mcp.tool()
+    async def link_to_passage(paper_id: int, quote: str, page: int | None = None) -> dict:
+        """Find exact words in a paper and return a link that opens the
+        reader at them, highlighted — for pointing the user to evidence.
+        The quote must be in the paper's text (small differences in
+        spacing, hyphenation and punctuation are fine; numbers must match)."""
+        body = {"quote": quote}
+        if page:
+            body["page"] = page
+        anchor = await send("POST", f"/api/papers/{paper_id}/anchors", body)
+        return {
+            "page": anchor["page"], "quote": anchor["quote"],
+            "link": link(f"/papers/{paper_id}/read?anchor={anchor['id']}"),
+        }
+
+    @mcp.tool()
+    async def get_paper_facts(paper_id: int) -> dict:
+        """Open data about a paper, fetched if not yet known: citation count,
+        field-weighted citation impact (FWCI, 1.0 = average for its field
+        and year), citation percentile, Semantic Scholar's one-line summary,
+        influential citations, a free full-text link, and every retraction,
+        correction or expression of concern on record."""
+        paper = await get(f"/api/papers/{paper_id}")
+        facts: dict = {
+            "retracted": paper.get("retracted", False),
+            "notices": paper.get("notices", []),
+        }
+        ids = {"doi": paper.get("doi"), "arxiv_id": paper.get("arxiv_id")}
+        if not (ids["doi"] or ids["arxiv_id"]):
+            facts["note"] = "No DOI or arXiv id, so there is no open data to look up."
+            return facts
+        work = await get("/api/scholarly", **ids)
+        if work.get("pending"):
+            try:
+                await wait(await send("POST", "/api/scholarly/refresh",
+                                      {k: v for k, v in ids.items() if v}), limit=60)
+                work = await get("/api/scholarly", **ids)
+            except RuntimeError as exc:
+                facts["note"] = str(exc)
+        facts.update({k: v for k, v in work.items() if k not in ("pending",)})
+        return facts
 
     @mcp.tool()
     async def get_paper_summary(paper_id: int) -> dict:
@@ -306,8 +422,74 @@ def build_server(
 
     @mcp.tool()
     async def set_paper_tags(paper_id: int, tags: list[str]) -> dict:
-        """Replace a paper's tags (read them with get_paper first)."""
+        """Replace a paper's tags (read them with get_paper first). Undoable
+        with undo_edit."""
         return await send("PUT", f"/api/papers/{paper_id}/tags", {"tags": tags})
+
+    # ------------------------------------------------------------ editing
+
+    @mcp.tool()
+    async def update_paper(
+        paper_id: int,
+        title: str | None = None,
+        authors: list[str] | None = None,
+        year: int | None = None,
+        venue: str | None = None,
+        doi: str | None = None,
+        arxiv_id: str | None = None,
+        abstract: str | None = None,
+        item_type: str | None = None,
+    ) -> dict:
+        """Correct a paper's details; only the arguments given change. The
+        change goes into the library's edit history and can be undone with
+        undo_edit. item_type is one of article, conference, preprint, book,
+        chapter, thesis, report, dataset, software, webpage, talk, other."""
+        body = {k: v for k, v in {
+            "title": title, "authors": authors, "year": year, "venue": venue, "doi": doi,
+            "arxiv_id": arxiv_id, "abstract": abstract, "item_type": item_type,
+        }.items() if v is not None}
+        if not body:
+            raise RuntimeError("Give at least one field to change")
+        return await send("PATCH", f"/api/papers/{paper_id}", body)
+
+    @mcp.tool()
+    async def batch_edit_papers(
+        library_id: int,
+        paper_ids: list[int],
+        venue: str | None = None,
+        year: int | None = None,
+        item_type: str | None = None,
+        add_tags: list[str] | None = None,
+        remove_tags: list[str] | None = None,
+        add_to_collection: int | None = None,
+        remove_from_collection: int | None = None,
+    ) -> dict:
+        """Change many papers of one library at once, as a single edit that
+        undo_edit reverses in one step: set the venue, year or item type,
+        add or remove tags, add to or remove from a collection (by id)."""
+        values = {k: v for k, v in {"venue": venue, "year": year, "item_type": item_type}
+                  .items() if v is not None}
+        body = {"paper_ids": paper_ids, "set": values,
+                "add_tags": add_tags or [], "remove_tags": remove_tags or [],
+                "add_to_collection": add_to_collection,
+                "remove_from_collection": remove_from_collection}
+        return await send("POST", f"/api/libraries/{library_id}/papers/batch", body)
+
+    @mcp.tool()
+    async def list_edit_history(library_id: int, limit: int = 20) -> list[dict]:
+        """Recent edits to a library's papers (details, tags, collections,
+        batch edits, merges), newest first, with who made them and whether
+        each can still be undone or redone."""
+        return await get(f"/api/libraries/{library_id}/operations", limit=limit)
+
+    @mcp.tool()
+    async def undo_edit(library_id: int, operation_id: int | None = None) -> dict:
+        """Undo an edit: this account's latest in the library, or the one
+        with operation_id from list_edit_history. Refused, with the reason,
+        when someone has changed those fields since."""
+        path = (f"/api/operations/{operation_id}/undo" if operation_id
+                else f"/api/libraries/{library_id}/undo")
+        return await send("POST", path)
 
     @mcp.tool()
     async def add_flashcards(paper_id: int, cards: list[dict]) -> dict:
