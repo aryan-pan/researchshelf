@@ -619,6 +619,28 @@ field that type uses (`booktitle`, `school`, `institution`,
 the type with its fields, list rows carry a type badge, and the library
 filters by type.
 
+## Research notebook
+
+A dated log next to the shelf (`/notebook`): Markdown entries of five
+kinds — note, reading log, experiment, meeting, idea — each kind starting
+from a light template. An entry is private to its author, or shared with a
+project (writing into a project takes editor rights there), where every
+member reads it in the project's Notebook tab and is notified
+(`notebook` kind, bumped per project). Only the author edits; the author
+or the project owner deletes. Deleting a project makes its entries private
+to their authors again.
+
+Entries link papers with ordinary Markdown links to `/papers/<id>` ("Link
+paper" searches the shelf and inserts one). The links are kept in
+`notebook_papers` in step with the body, only for papers the author can
+read, and show as backlinks on the paper page ("In the notebook"), where
+"Write about this" opens a reading-log entry already linking it. A reader
+sees a linked paper's title only if they could open it anyway (their
+library, or a paper of the entry's project). Duplicate merges re-point
+links, including in the text. Entries are in the shelf search, export as
+Markdown (`/api/notebook/export.md`, filtered like the list), and go into
+the personal data export as `notebook.md`.
+
 ## Getting data out
 
 - **Personal export** (Settings › Your data; `POST /api/me/export`, a job):
@@ -648,6 +670,7 @@ filters by type.
 | `library_members` | (library, user, role) |
 | `papers` | title, authors (JSON), year, venue, DOI, arXiv id, abstract, relative file path, file sha256, metadata source |
 | `paper_files` | supplementary attachments per paper (filename, relative path, sha256) |
+| `notebook_entries` / `notebook_papers` | research-notebook entries (author, optional project, kind, date, Markdown) and the papers they link |
 | `paper_details` | item type (book, thesis, dataset, …) and type-specific fields as JSON; no row = journal article |
 | `collections` / `collection_papers` | virtual folders within a library (DB-level, never moves files) |
 | `reading_states` | (user, paper) → status unread/reading/read, page |
@@ -842,6 +865,10 @@ POST /api/me/sessions/revoke-others   sign out everywhere else
 GET/PUT /api/me/prefs          per-user preferences (PUT is partial)
 GET  /api/me/people            accounts to pick when adding members (all, or only
                                co-members when `member_directory` is off; admins: all)
+GET/POST /api/notebook         notebook entries I can read (?scope=mine|private, ?project_id, ?q, ?kind) / new entry
+GET/PATCH/DELETE /api/notebook/{id}   one entry (author edits; author or project owner deletes)
+GET  /api/notebook/export.md   the listed entries as Markdown
+GET  /api/papers/{id}/notebook entries I can read that link this paper
 GET/POST/DELETE /api/me/export      my data export: status / build (job) / discard
 GET  /api/me/export/file       download it
 GET/POST /api/admin/backups    admin: list / back up now (job)
@@ -1050,6 +1077,10 @@ many cite them and added by identifier in one click).
   entry number; author–year markers resolve only on a unique
   surname + year match, and superscript markers are not linked
   (`GET /api/papers/{id}/bibliography/lookup`).
+
+- Research notebook: dated Markdown entries (notes, reading logs,
+  experiments, meetings, ideas), private or shared with a project, linking
+  papers with backlinks on the paper page, in search and exports.
 
 - Item types: books, chapters, theses, reports, datasets, software, web
   pages and talks, with their own fields, exported as the right BibTeX,

@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import date, datetime
 from typing import Literal
 
 from pydantic import BaseModel, EmailStr, Field
@@ -428,7 +428,9 @@ class Prefs(BaseModel):
     ] = "added_desc"
     library_default_filter: Literal["all", "unread", "reading", "read"] = "all"
     # Notifications: kinds this member never wants, in-app or delivered
-    muted_notifications: list[Literal["inbox", "reply", "membership", "integrity"]] = []
+    muted_notifications: list[
+        Literal["inbox", "reply", "membership", "integrity", "notebook"]
+    ] = []
 
 
 # Generated from the settings registry, so the API can't drift from it:
@@ -1284,3 +1286,44 @@ class ItemTypeOut(BaseModel):
     label: str
     venue_label: str
     fields: list[ItemFieldOut]
+
+
+NotebookKind = Literal["note", "reading", "experiment", "meeting", "idea"]
+
+
+class NotebookEntryIn(BaseModel):
+    title: str = Field(default="", max_length=300)
+    body_md: str = Field(default="", max_length=500_000)
+    kind: NotebookKind = "note"
+    entry_date: date | None = None
+    project_id: int | None = None
+
+
+class NotebookEntryPatch(BaseModel):
+    title: str | None = Field(default=None, max_length=300)
+    body_md: str | None = Field(default=None, max_length=500_000)
+    kind: NotebookKind | None = None
+    entry_date: date | None = None
+    # Move into a project (or 0 to make it private again).
+    project_id: int | None = None
+
+
+class NotebookPaperRef(BaseModel):
+    id: int
+    title: str
+
+
+class NotebookEntryOut(BaseModel):
+    id: int
+    kind: str
+    title: str
+    body_md: str
+    entry_date: str
+    project_id: int | None
+    project_name: str | None = None
+    author_id: int
+    author_name: str
+    can_edit: bool
+    papers: list[NotebookPaperRef] = []
+    created_at: datetime
+    updated_at: datetime

@@ -58,13 +58,14 @@ HTTP clients of that same API and run on other machines.
 | `drafting.py` | Grounded related-work drafts: paper selection via `papers_with_citekeys`, the caller's own notes/highlights as context, post-generation citation grounding |
 | `richtext.py` | Rich-text (Markdown) manuscripts: mode table helpers, Markdown parse, Markdown→LaTeX, .docx render (optional `python-docx`) |
 | `itemtypes.py` | THE item-type table (book, chapter, thesis, dataset, …): labels, venue label and fields per type, mappings to/from BibTeX, CSL-JSON, RIS, Zotero and Crossref; `paper_details` storage (`set_details`, `details_for`, `decorate` for outputs) |
+| `notebook.py` | Research notebook: access rules (`readable_entries`, `can_read`, `can_delete`), `/papers/<id>` link sync (`sync_links`), per-reader redaction of linked papers (`entries_out`), Markdown export, lifecycle hooks for project delete and duplicate merge |
 | `refimport.py` | Reference-file import: BibTeX (dependency-free parser, LaTeX → text), RIS, CSL-JSON → `RefEntry`; `import_entries` files them as fileless papers (DOI/arXiv/normalized-title dedupe, tags, notes) |
 | `backup.py` | Personal data export zip (`export_user_data`) and server backups (SQLite online-backup snapshot + manuscript files, optional managed library folders; schedule and retention) |
 | `zotero.py` | Zotero data-dir import (sqlite snapshot, storage/, notes, collections, tags) |
 | `connector.py` | Zotero browser-connector relay CLI (port 23119 protocol → REST API) |
 | `mcp_server.py` | MCP server CLI (FastMCP tools → REST API) |
 | `bibliography.py` | A paper's own reference section → cached entries (`PaperBibliography`, job-built, keyed to the PDF hash); in-text marker → entry mapping (numbered; unique surname+year); entry → work via `match_keys`, scoped to the caller's libraries |
-| `routers/` | `auth`, `libraries` (+`collections_router`), `papers` (+`attachments_router`), `annotations`, `projects`, `manuscripts`, `me`, `notifications`, `data` (exports, backups), `admin` |
+| `routers/` | `auth`, `libraries` (+`collections_router`), `papers` (+`attachments_router`), `annotations`, `projects`, `manuscripts`, `me`, `notifications`, `notebook`, `data` (exports, backups), `admin` |
 
 ## Frontend map (`web/src/`)
 
@@ -82,7 +83,7 @@ HTTP clients of that same API and run on other machines.
 - `router.js` — routes; `meta: { bare: true }` hides the app chrome
   (login, reader, manuscript editor).
 - `views/` — one file per screen: Home, Library, Paper, Reader, Project,
-  Manuscript, Settings, Login. `components/` — Modal, PaperList,
+  Manuscript, Notebook, Settings, Login. `components/` — Modal, PaperList,
   CitationGraph (zoom/pan view; clustering, layout and label placement
   are pure functions in `components/graph/layout.js`), CitationGaps,
   LibraryInsights.
