@@ -4,7 +4,7 @@ from fastapi.responses import PlainTextResponse
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from .. import itemtypes, notebook, review, teamwork
+from .. import itemtypes, notebook, review, synthesis, teamwork
 from ..bibtex import scoped_bibtex
 from ..citations import build_graph, refresh_papers
 from ..claims import claims_markdown, delete_project_claims
@@ -241,6 +241,7 @@ def delete_project(
     notebook.detach_project(db, project.id)
     review.delete_project_review(db, project.id)
     teamwork.remove_project(db, project.id)
+    synthesis.remove_project(db, project.id)
     for model in (ProjectPaper, ProjectSuggestion, ProjectFeed, ProjectMember):
         for row in db.scalars(select(model).where(model.project_id == project.id)):
             db.delete(row)
