@@ -89,6 +89,14 @@ async function run() {
   }
 }
 
+const unsupported = computed(() => (report.value?.support || []).filter((s) => !s.supported))
+
+function supportLink(s) {
+  if (s.anchor_id) return `/papers/${s.paper_id}/read?anchor=${s.anchor_id}`
+  if (s.annotation_id) return `/papers/${s.paper_id}/read?page=${s.page}&hl=${s.annotation_id}`
+  return `/papers/${s.paper_id}`
+}
+
 function insert() {
   emit('insert', `\n${report.value.text}\n`)
   close()
@@ -214,6 +222,31 @@ function byline(paper) {
           outside your selection:
           <span v-for="key in report.removed_citations" :key="key" class="mono rw-removed-key">{{ key }}</span>
         </div>
+        <details v-if="report.support?.length" class="rw-support small" :open="unsupported.length > 0">
+          <summary>
+            Where each citation comes from
+            <span v-if="unsupported.length" class="rw-flag">
+              · {{ unsupported.length }} to check
+            </span>
+          </summary>
+          <p class="muted">
+            The closest passage in each cited paper, found by shared words — not a quote from the model.
+          </p>
+          <ul>
+            <li v-for="(s, i) in report.support" :key="i" :class="{ weak: !s.supported }">
+              <span class="rw-sentence">{{ s.sentence }}</span>
+              <span v-if="s.supported" class="rw-source">
+                <span class="mono">{{ s.citekey }}</span>
+                {{ s.kind === 'highlight' ? 'your highlight' : s.kind === 'abstract' ? 'abstract' : `p. ${s.page}` }}:
+                “{{ s.quote }}”
+                <a :href="supportLink(s)" target="_blank" rel="noopener">Show in paper</a>
+              </span>
+              <span v-else class="rw-source rw-flag">
+                Nothing close in <span class="mono">{{ s.citekey }}</span> — check that it says this.
+              </span>
+            </li>
+          </ul>
+        </details>
         <div class="rw-actions">
           <button class="btn" @click="report = null">← Change papers</button>
           <button class="btn" @click="run()">Draft again</button>
@@ -231,6 +264,14 @@ function byline(paper) {
   .rw-btn-label { display: none; }
 }
 .rw-intro, .rw-disclosure { margin-bottom: 12px; }
+.rw-support { margin: 0 0 10px; }
+.rw-support summary { cursor: pointer; font-weight: 600; }
+.rw-support ul { list-style: none; padding: 0; margin: 6px 0 0; display: flex; flex-direction: column; gap: 8px; max-height: 260px; overflow-y: auto; }
+.rw-support li { border-left: 3px solid var(--border); padding-left: 9px; }
+.rw-support li.weak { border-left-color: var(--reading); }
+.rw-sentence { display: block; }
+.rw-source { display: block; color: var(--text-2); overflow-wrap: anywhere; }
+.rw-flag { color: var(--reading); }
 .rw-disclosure, .rw-warn {
   padding: 9px 12px;
   border-radius: var(--radius-sm);

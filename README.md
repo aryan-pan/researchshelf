@@ -79,7 +79,9 @@ primitive — not an add-on.
   a term defined, the wording simplified or translated — with a local
   model, the lab's Claude or OpenAI key, or your own key or ChatGPT plan
 - **Ask your papers**: question a paper or a whole project and get an
-  answer cited to the passages and pages it came from; with an embedding
+  answer backed by quotes checked against the paper, each opening the
+  reader at the exact words; claims it can't back are marked, and it says
+  "not found" rather than guessing; with an embedding
   model, search by meaning and see similar papers (self-hostable, off by
   default)
 - **Research notebook**: a dated log of reading notes, experiments,
@@ -95,6 +97,9 @@ primitive — not an add-on.
   PDFs) to a folder of your choice
 - **Saved searches**: keep any query + filter combination as a named chip
   and jump back to it in one click
+- **Undo and batch edit**: every change to details, tags and collections
+  can be undone (Ctrl+Z), with a history per library; select papers to
+  change a field on all of them at once
 - **Tags** with one-click filtering (imported from Zotero too)
 - **Collections** you can create, rename, nest, and delete — add papers
   from their pages, filter the library by them (Zotero imports arrive as
