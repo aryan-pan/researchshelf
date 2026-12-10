@@ -118,8 +118,14 @@ Suggestions arrive from two sources:
 
 Deduplication is by DOI / arXiv id against both existing suggestions and
 papers already in the project, which makes posting idempotent. Accepting a
-suggestion that matches a paper already in an accessible library links and
-files it into the project automatically.
+suggestion files it into the project: a copy already in one of the
+accepter's libraries is linked; otherwise, given a `library_id` the accepter
+can edit, the paper is added there from the suggestion's own metadata and a
+background job (`inbox-pdf`) fetches its legal open-access PDF when there is
+one (respecting `open_access_download_enabled`). The response
+(`SuggestionDecision`) says which happened (`linked` / `added` / `none`),
+names the library, and carries the PDF job. The inbox remembers the chosen
+library per project in the browser.
 
 ### Agent contract
 
@@ -380,6 +386,33 @@ syntax — and full-text hits carry a match snippet in the response.
   stored references against its library (cites / cited-by / external count),
   the list-form complement of the citation graph.
 
+## Deleting and bulk editing
+
+- **Deleting a paper** (`DELETE /api/papers/{id}`, library editors) removes
+  it with everything that describes it: highlights and their threads,
+  notes, reading states, tags, collection and project links, references,
+  claim evidence, integrity findings, narration and OCR output, and
+  notifications that link to it. Inbox suggestions that pointed at it are
+  unlinked. In a managed library the PDF and attachments are deleted; in a
+  folder the user chose, files stay on disk untouched, and their hashes go
+  into `removed_files` so folder scans, watch folders and Zotero syncs don't
+  re-import them. Uploading or attaching the same file again clears that
+  entry.
+- **Bulk actions** (`POST /api/papers/bulk`): one action over many papers
+  in a single transaction: `delete`, `set_status` (the caller's own reading
+  status), `add_tags` / `remove_tags`, `add_to_collection` /
+  `remove_from_collection`, `add_to_project` / `remove_from_project`. Every
+  paper must exist and allow the action or nothing changes. A project
+  editor may remove papers from their project even from libraries they
+  can't open, but only papers that are in that project.
+- **Inbox decisions in bulk** (`POST /api/projects/{id}/suggestions/bulk`)
+  accept or dismiss many suggestions with the same rules as one, and fetch
+  the accepted papers' open-access PDFs in a single job.
+- **In the web UI**, library, project and inbox lists have a Select mode:
+  click or Space to pick, Shift-click for a range, Select all, and a bar
+  that sticks to the bottom of the screen with the actions. Accepting with
+  no library to add papers to asks to create one first.
+
 ## Citation graphs
 
 References are stored per paper as raw DOI/arXiv identifiers and resolved to
@@ -460,6 +493,51 @@ admin kill switch, on by default) and the `contact_email` polite-pool
 convention already used for OpenAlex; a lookup failure is logged and
 counted in the job report, never raised into the request.
 
+## Notifications
+
+Members hear about four kinds of events, each of which they can mute in
+Settings › Notifications (`Prefs.muted_notifications`; a muted kind is
+never created, in the app or anywhere else):
+
+- **inbox**: new papers in a project's inbox, for every project member
+  except whoever ran the refresh. One unread notification per project is
+  updated in place ("7 papers waiting in …") rather than stacking a row per
+  refresh, via the notification's `key`.
+- **reply**: a comment on a highlight, for its author and everyone already
+  in the thread who can still open the paper; links into the reader at the
+  highlight.
+- **membership**: being added to a library or project.
+- **integrity**: a paper in your library newly marked retracted, or a
+  published version found for a preprint (once per finding).
+
+Events call `notify.notify()` inside their own transaction. The bell in
+the top bar polls the unread count every minute (and when the tab becomes
+visible), lists recent notifications, and marks them read on click.
+
+**Delivery** beyond the app is per member, on channels they add, each
+instant or a daily/weekly digest (at most one message per period, only
+unread items, only when something is new):
+
+- **email**: always to the account's own address, through the SMTP server
+  an admin configures (Settings › Notification delivery). With no mail
+  server configured, email channels can't be added.
+- **ntfy**: a topic URL on ntfy.sh or a self-hosted ntfy server, published
+  as JSON (UTF-8 safe), with an optional access token for protected topics.
+- **webhook**: a JSON POST carrying `text` (Slack, Mattermost, Matrix
+  hookshot), `content` (Discord), and a structured `items` list for Home
+  Assistant, n8n and similar.
+
+A home server usually has no mail server, so push channels are the
+zero-setup path, and the in-app bell needs nothing at all. Because ntfy and
+webhook channels make the server POST to a member-chosen URL (including
+local-network hosts), they are admin-only unless `notify_push_members` is
+on, and all of them stop with `notify_push_enabled`. A scheduler thread
+(`notify_poll_seconds`) delivers and prunes notifications older than
+`notify_retention_days`. A failed delivery is recorded on the channel
+(`last_error`, shown in Settings) and retried next period. Links in
+messages need the `public_url` setting; without it, messages carry none.
+"Test" sends a sample through a channel as a background job.
+
 ## Zotero import
 
 Two entry points, one importer:
@@ -507,6 +585,9 @@ across both entry points.
 | `paper_published_updates` | detected peer-reviewed version of an arXiv paper: DOI/venue/year, status pending/accepted/dismissed |
 | `paper_citation_metrics` | cached OpenAlex cited-by count per paper, checked_at |
 | `shares` | public read-only links: token sha256, scope (library/collection/project), target id, downloads flag, optional expiry, view counter |
+| `notifications` | one row per notification per member: kind, title, body, SPA link, collapse key + count, read_at; pruned after `notify_retention_days` |
+| `notification_channels` | a member's delivery targets: kind (email/ntfy/webhook), URL, token, cadence, enabled, last sent, last error |
+| `removed_files` | hashes of PDFs whose papers were deleted from a library, so scans and syncs skip them; cleared when the file is added again on purpose |
 | `session_infos` | one row per sign-in session (`auth_tokens` row): started, last used (refreshed at most once a minute), User-Agent; removed with its token |
 
 Papers are deduplicated within a library by file sha256; DOI/arXiv id are the
@@ -678,6 +759,15 @@ GET  /api/me/sessions          own sign-in sessions (current flagged)
 DELETE /api/me/sessions/{id}   revoke one session
 POST /api/me/sessions/revoke-others   sign out everywhere else
 GET/PUT /api/me/prefs          per-user preferences (PUT is partial)
+GET  /api/me/people            accounts to pick when adding members (all, or only
+                               co-members when `member_directory` is off; admins: all)
+GET  /api/me/notifications     my notifications + unread count (?unread_only, limit)
+GET  /api/me/notifications/unread   unread count (the bell polls this)
+POST /api/me/notifications/read     mark {ids} or {all} read
+DELETE /api/me/notifications/{id}
+GET/POST /api/me/notification-channels     my delivery channels; what the server allows
+PATCH/DELETE /api/me/notification-channels/{id}   cadence, enabled, URL, token
+POST /api/me/notification-channels/{id}/test      202 job: send a test message
 GET  /api/me/reading           continue-reading list across libraries
 POST /api/users                admin: create user
 
@@ -711,6 +801,8 @@ GET  /api/libraries/{id}/notes/export.md     my notes as a review document
 
 GET    /api/papers/{id}
 PATCH  /api/papers/{id}                      editor: fix metadata
+DELETE /api/papers/{id}                      editor: delete with everything attached
+POST   /api/papers/bulk                      one action over many papers (all or nothing)
 GET    /api/papers/{id}/file                 stream the PDF
 POST   /api/papers/{id}/file                 editor: attach the PDF to a fileless entry
 POST   /api/papers/{id}/audio                editor: narrate with TTS (202 job)
@@ -738,7 +830,8 @@ GET  /api/projects/{id}/reading-order        papers ranked for the caller to rea
 POST /api/projects/{id}/citations/refresh    editor: fetch references from S2 (job)
 GET  /api/projects/{id}/suggestions?status_filter=
 POST /api/projects/{id}/suggestions          agents: propose papers (idempotent)
-POST /api/projects/{id}/suggestions/{sid}/status
+POST /api/projects/{id}/suggestions/{sid}/status   accept/dismiss; {library_id} adds new papers there
+POST /api/projects/{id}/suggestions/bulk     accept/dismiss many at once
 POST /api/projects/{id}/refresh              discovery refresh job (arXiv, OpenAlex, feeds)
 
 GET/POST/DELETE /api/projects/{id}/feeds     RSS/Atom subscriptions → inbox
@@ -786,6 +879,7 @@ live sync, Zotero import (data directory or uploaded zip, with collections
 and tags), Zotero-connector capture relay, add-by-identifier with
 open-access PDF fetch (arXiv/Unpaywall) and publisher-API metadata
 fallbacks (Elsevier/Springer/IEEE), fileless entries with attach-PDF-later,
+paper deletion and bulk editing of library, project and inbox lists,
 GROBID reference extraction, full-text search with snippets, citation
 graphs (zoomable, with automatic topic clusters) and
 per-paper connections, direct PDF upload with drag-and-drop,
@@ -873,6 +967,11 @@ many cite them and added by identifier in one click).
   entry number; author–year markers resolve only on a unique
   surname + year match, and superscript markers are not linked
   (`GET /api/papers/{id}/bibliography/lookup`).
+
+- Notifications: an in-app bell (new inbox papers, replies on highlights,
+  being added to a library or project, retractions and published
+  versions), per-kind muting, and delivery to email (admin SMTP), ntfy or
+  webhooks, instantly or as daily/weekly digests.
 
 - Project discovery as a background job, plus a server scheduler that
   refreshes stale project inboxes without anyone opening them

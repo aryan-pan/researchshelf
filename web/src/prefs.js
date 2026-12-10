@@ -23,6 +23,7 @@ export const DEFAULT_PREFS = {
   search_include_external: true,
   library_sort: 'added_desc',
   library_default_filter: 'all',
+  muted_notifications: [],
 }
 
 export const prefs = ref({ ...DEFAULT_PREFS })

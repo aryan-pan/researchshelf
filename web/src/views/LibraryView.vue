@@ -4,6 +4,8 @@ import { useRoute, useRouter } from 'vue-router'
 import { api, apiForm, currentUser, downloadText, pollJob, reportError } from '../api.js'
 import { prefs } from '../prefs.js'
 import CitationGraph from '../components/CitationGraph.vue'
+import PersonPicker from '../components/PersonPicker.vue'
+import BulkBar from '../components/BulkBar.vue'
 import LibraryInsights from '../components/LibraryInsights.vue'
 import Modal from '../components/Modal.vue'
 import PaperList from '../components/PaperList.vue'
@@ -178,6 +180,113 @@ async function load() {
       else trackJob(job)
     }
   }
+}
+
+// ---------- selection & bulk actions ----------
+const selecting = ref(false)
+const selected = ref([])
+const bulkBusy = ref(false)
+const bulkNote = ref('')
+const bulkTags = ref('')
+const showBulkTags = ref(false)
+const myProjects = ref([])
+
+watch(papers, (list) => {
+  // Keep only selections that are still visible after a filter or reload.
+  const visible = new Set(list.map((p) => p.id))
+  selected.value = selected.value.filter((id) => visible.has(id))
+})
+
+async function startSelecting() {
+  selecting.value = true
+  selected.value = []
+  bulkNote.value = ''
+  if (!myProjects.value.length) {
+    try {
+      const projects = await api('/api/projects')
+      myProjects.value = projects.filter((p) => ['editor', 'owner'].includes(p.my_role))
+    } catch {
+      myProjects.value = []
+    }
+  }
+}
+
+function stopSelecting() {
+  selecting.value = false
+  selected.value = []
+  showBulkTags.value = false
+}
+
+async function bulk(body, describe) {
+  const count = selected.value.length
+  if (!count) return
+  bulkBusy.value = true
+  bulkNote.value = ''
+  try {
+    await api('/api/papers/bulk', { method: 'POST', body: { paper_ids: selected.value, ...body } })
+    bulkNote.value = describe(count)
+    if (body.action === 'delete') selected.value = []
+    await refreshAfterJob()
+  } catch (e) {
+    bulkNote.value = e.message
+  } finally {
+    bulkBusy.value = false
+  }
+}
+
+const plural = (n) => `${n} paper${n === 1 ? '' : 's'}`
+
+function bulkStatus(event) {
+  const status = event.target.value
+  event.target.value = ''
+  if (!status) return
+  bulk({ action: 'set_status', status }, (n) => `Marked ${plural(n)} as ${status}.`)
+}
+
+function bulkCollection(event) {
+  const id = Number(event.target.value)
+  event.target.value = ''
+  if (!id) return
+  const name = collections.value.find((c) => c.id === id)?.name
+  bulk({ action: 'add_to_collection', collection_id: id }, (n) => `Added ${plural(n)} to ${name}.`)
+}
+
+function bulkRemoveFromCollection() {
+  const collection = selectedCollection.value
+  if (!collection) return
+  bulk(
+    { action: 'remove_from_collection', collection_id: collection.id },
+    (n) => `Removed ${plural(n)} from ${collection.name}.`,
+  )
+}
+
+function bulkProject(event) {
+  const id = Number(event.target.value)
+  event.target.value = ''
+  if (!id) return
+  const name = myProjects.value.find((p) => p.id === id)?.name
+  bulk({ action: 'add_to_project', project_id: id }, (n) => `Added ${plural(n)} to ${name}.`)
+}
+
+function bulkTagsApply(action) {
+  const tags = bulkTags.value.split(',').map((t) => t.trim()).filter(Boolean)
+  if (!tags.length) return
+  bulk({ action, tags }, (n) =>
+    action === 'add_tags' ? `Tagged ${plural(n)}.` : `Removed tags from ${plural(n)}.`,
+  ).then(() => {
+    bulkTags.value = ''
+    showBulkTags.value = false
+  })
+}
+
+function bulkDelete() {
+  const n = selected.value.length
+  const ok = window.confirm(
+    `Delete ${plural(n)} from ${library.value.name}? Their highlights, notes and tags ` +
+      'go too, for everyone. PDFs uploaded to the server are deleted; files in a folder ' +
+      "you chose stay on disk and won't be re-imported. This can't be undone.",
+  )
+  if (ok) bulk({ action: 'delete' }, (count) => `Deleted ${plural(count)}.`)
 }
 
 async function refreshAfterJob() {
@@ -865,6 +974,10 @@ function timeAgo(iso) {
             v-if="canEdit" class="btn btn-ghost btn-icon" title="Manage collections"
             aria-label="Manage collections" @click="showCollections = true"
           >🗂</button>
+          <button
+            v-if="viewMode === 'list' && papers.length && !selecting" class="btn select-btn"
+            @click="startSelecting"
+          >☑ Select</button>
           <div class="chips view-toggle" role="tablist" aria-label="View">
             <button class="chip" :class="{ active: viewMode === 'list' }" @click="setViewMode('list')">☰ List</button>
             <button class="chip" :class="{ active: viewMode === 'graph' }" @click="setViewMode('graph')">⌬ Graph</button>
@@ -890,7 +1003,44 @@ function timeAgo(iso) {
         </div>
 
         <template v-if="viewMode === 'list'">
-          <PaperList v-if="papers.length" :papers="sortedPapers" />
+          <PaperList
+            v-if="papers.length" v-model:selected="selected"
+            :papers="sortedPapers" :selecting="selecting"
+          />
+          <BulkBar
+            v-if="selecting && papers.length" :count="selected.length" :total="papers.length"
+            :busy="bulkBusy" noun="paper"
+            @select-all="selected = sortedPapers.map((p) => p.id)" @clear="selected = []"
+            @done="stopSelecting"
+          >
+            <select aria-label="Mark selected as" @change="bulkStatus">
+              <option value="">Mark as…</option>
+              <option value="unread">Unread</option>
+              <option value="reading">Reading</option>
+              <option value="read">Read</option>
+            </select>
+            <template v-if="canEdit">
+              <button type="button" class="btn" @click="showBulkTags = !showBulkTags">Tags…</button>
+              <select v-if="collections.length" aria-label="Add selected to collection" @change="bulkCollection">
+                <option value="">Add to collection…</option>
+                <option v-for="c in collections" :key="c.id" :value="c.id">{{ c.name }}</option>
+              </select>
+              <button v-if="selectedCollection" type="button" class="btn" @click="bulkRemoveFromCollection">
+                Remove from {{ selectedCollection.name }}
+              </button>
+            </template>
+            <select v-if="myProjects.length" aria-label="Add selected to project" @change="bulkProject">
+              <option value="">Add to project…</option>
+              <option v-for="p in myProjects" :key="p.id" :value="p.id">{{ p.name }}</option>
+            </select>
+            <button v-if="canEdit" type="button" class="btn btn-danger" @click="bulkDelete">Delete</button>
+            <form v-if="showBulkTags" class="bulk-tags" @submit.prevent="bulkTagsApply('add_tags')">
+              <input v-model="bulkTags" placeholder="tag, another tag" aria-label="Tags" />
+              <button class="btn btn-primary">Add</button>
+              <button type="button" class="btn" @click="bulkTagsApply('remove_tags')">Remove</button>
+            </form>
+          </BulkBar>
+          <p v-if="bulkNote" class="small muted bulk-note" role="status">{{ bulkNote }}</p>
           <div v-else class="empty card">
             <span class="glyph">🔍</span>
             <template v-if="query || statusFilter">Nothing matches this filter.</template>
@@ -1237,7 +1387,7 @@ function timeAgo(iso) {
       <form class="member-form" @submit.prevent="addMember">
         <label for="member-email">Add or update a member</label>
         <div class="member-row">
-          <input id="member-email" v-model="memberForm.email" type="email" required placeholder="colleague@lab.edu" />
+          <PersonPicker id="member-email" v-model="memberForm.email" />
           <select v-model="memberForm.role" aria-label="Role">
             <option value="viewer">viewer</option>
             <option value="editor">editor</option>
@@ -1252,6 +1402,9 @@ function timeAgo(iso) {
 </template>
 
 <style scoped>
+.bulk-tags { display: flex; gap: 6px; flex-basis: 100%; }
+.bulk-tags input { flex: 1; min-width: 140px; }
+.bulk-note { margin-top: 8px; }
 .page-head {
   display: flex;
   flex-wrap: wrap;

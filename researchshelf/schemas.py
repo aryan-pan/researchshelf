@@ -55,6 +55,14 @@ class JobOut(BaseModel):
     finished_at: str | None = None
 
 
+class PersonOut(BaseModel):
+    id: int
+    name: str
+    email: str
+
+    model_config = {"from_attributes": True}
+
+
 class MemberOut(BaseModel):
     user: UserOut
     role: Role
@@ -415,6 +423,8 @@ class Prefs(BaseModel):
         "added_desc", "added_asc", "title", "author", "year_desc", "year_asc"
     ] = "added_desc"
     library_default_filter: Literal["all", "unread", "reading", "read"] = "all"
+    # Notifications: kinds this member never wants, in-app or delivered
+    muted_notifications: list[Literal["inbox", "reply", "membership", "integrity"]] = []
 
 
 # Generated from the settings registry, so the API can't drift from it:
@@ -649,6 +659,37 @@ class SuggestionBatchResult(BaseModel):
 
 class SuggestionStatusIn(BaseModel):
     status: SuggestionStatus
+    # Where an accepted paper that isn't in any of the caller's libraries yet
+    # gets added. Without it, accepting only links papers already on a shelf.
+    library_id: int | None = None
+
+
+class SuggestionBulkIn(BaseModel):
+    suggestion_ids: list[int] = Field(min_length=1, max_length=1000)
+    status: SuggestionStatus
+    library_id: int | None = None
+
+
+class SuggestionBulkResult(BaseModel):
+    """`linked`: already on one of the caller's shelves; `added`: new entries
+    in `library_name`; `not_filed`: accepted with nowhere to add them."""
+
+    count: int
+    linked: int = 0
+    added: int = 0
+    not_filed: int = 0
+    library_name: str | None = None
+    pdf_job: JobOut | None = None
+
+
+class SuggestionDecision(SuggestionOut):
+    """An accepted suggestion: whether it was linked from a library or newly
+    added to one, and the job fetching its open-access PDF, if any."""
+
+    outcome: Literal["linked", "added", "none"] = "none"
+    library_id: int | None = None
+    library_name: str | None = None
+    pdf_job: JobOut | None = None
 
 
 class PaperPatch(BaseModel):
@@ -659,6 +700,32 @@ class PaperPatch(BaseModel):
     doi: str | None = None
     arxiv_id: str | None = None
     abstract: str | None = None
+
+
+class PaperBulkIn(BaseModel):
+    """One action applied to many papers at once. All papers must allow it,
+    or nothing changes."""
+
+    paper_ids: list[int] = Field(min_length=1, max_length=2000)
+    action: Literal[
+        "delete",
+        "set_status",
+        "add_tags",
+        "remove_tags",
+        "add_to_collection",
+        "remove_from_collection",
+        "add_to_project",
+        "remove_from_project",
+    ]
+    status: ReadingStatus | None = None
+    tags: list[str] = []
+    collection_id: int | None = None
+    project_id: int | None = None
+
+
+class PaperBulkResult(BaseModel):
+    action: str
+    count: int
 
 
 class ReadingStateIn(BaseModel):
@@ -1087,3 +1154,74 @@ class AutomationOut(BaseModel):
     sync_poll_seconds: int
     watches: list[AutomationRun]
     syncs: list[AutomationRun]
+
+
+class NotificationOut(BaseModel):
+    id: int
+    kind: str
+    title: str
+    body: str
+    link: str
+    count: int
+    created_at: datetime
+    read_at: datetime | None
+
+    model_config = {"from_attributes": True}
+
+
+class NotificationList(BaseModel):
+    unread: int
+    items: list[NotificationOut]
+
+
+class UnreadCount(BaseModel):
+    unread: int
+
+
+class NotificationsRead(BaseModel):
+    """Mark the given notifications read, or every one with ``all``."""
+
+    ids: list[int] = []
+    all: bool = False
+
+
+class ChannelIn(BaseModel):
+    kind: Literal["email", "ntfy", "webhook"]
+    target: str = Field(default="", max_length=500)
+    secret: str = Field(default="", max_length=500)
+    cadence: Literal["instant", "daily", "weekly"] = "instant"
+
+
+class ChannelPatch(BaseModel):
+    target: str | None = Field(default=None, max_length=500)
+    secret: str | None = Field(default=None, max_length=500)
+    cadence: Literal["instant", "daily", "weekly"] | None = None
+    enabled: bool | None = None
+
+
+class ChannelOut(BaseModel):
+    id: int
+    kind: str
+    target: str
+    has_secret: bool
+    cadence: str
+    enabled: bool
+    created_at: datetime
+    last_sent_at: datetime | None
+    last_error: str
+
+
+class NotificationKind(BaseModel):
+    id: str
+    label: str
+
+
+class ChannelsOverview(BaseModel):
+    """A member's channels and what this server lets them add."""
+
+    channels: list[ChannelOut]
+    kinds: list[NotificationKind]
+    email_available: bool
+    email_address: str
+    push_allowed: bool
+    links_included: bool

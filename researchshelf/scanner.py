@@ -11,6 +11,7 @@ from . import fts
 from .config import Settings
 from .metadata import enrich_from_crossref, extract_local
 from .models import Library, Paper
+from .removal import removed_hashes
 
 logger = logging.getLogger(__name__)
 
@@ -35,7 +36,7 @@ def scan_library(db: Session, library: Library, settings: Settings) -> dict:
 
     known_hashes = set(
         db.scalars(select(Paper.file_sha256).where(Paper.library_id == library.id)).all()
-    )
+    ) | removed_hashes(db, library.id)
     added, skipped, errors = 0, 0, []
     indexed_now: set[int] = set()
 

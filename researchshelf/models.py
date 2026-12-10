@@ -672,3 +672,61 @@ class SessionInfo(Base):
     created_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     last_used_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     user_agent: Mapped[str] = mapped_column(String(255), default="")
+
+
+class Notification(Base):
+    """Something a member should hear about: new inbox papers, a reply on a
+    highlight, being added to a library or project, an integrity finding.
+    Shown in the in-app inbox and delivered to the member's channels.
+    ``key`` collapses repeats (one unread "new papers" entry per project
+    whose count grows instead of a new row each refresh)."""
+
+    __tablename__ = "notifications"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    kind: Mapped[str] = mapped_column(String(32))
+    title: Mapped[str] = mapped_column(String(300))
+    body: Mapped[str] = mapped_column(Text, default="")
+    link: Mapped[str] = mapped_column(String(500), default="")
+    key: Mapped[str | None] = mapped_column(String(120), nullable=True, index=True)
+    count: Mapped[int] = mapped_column(Integer, default=1)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
+    read_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+
+class NotificationChannel(Base):
+    """Where a member's notifications are delivered beyond the in-app inbox:
+    ``email`` (always their account address, through the server's SMTP),
+    ``ntfy`` (a topic URL on ntfy.sh or a self-hosted ntfy/Gotify-style
+    server) or ``webhook`` (a JSON POST, Slack/Discord/Matrix-compatible).
+    ``cadence`` is instant, daily or weekly; a digest sends at most one
+    message per period, and only when something new arrived."""
+
+    __tablename__ = "notification_channels"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    kind: Mapped[str] = mapped_column(String(16))
+    target: Mapped[str] = mapped_column(String(500), default="")
+    secret: Mapped[str] = mapped_column(String(500), default="")
+    cadence: Mapped[str] = mapped_column(String(16), default="instant")
+    enabled: Mapped[bool] = mapped_column(default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    last_sent_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    last_error: Mapped[str] = mapped_column(Text, default="")
+
+
+class RemovedFile(Base):
+    """A PDF whose paper was deleted from a library. Folder scans, watch
+    folders and Zotero syncs skip these hashes so the paper doesn't come back
+    on its own; adding the same file deliberately (upload, attach, fetch)
+    clears the entry."""
+
+    __tablename__ = "removed_files"
+    __table_args__ = (UniqueConstraint("library_id", "file_sha256"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    library_id: Mapped[int] = mapped_column(ForeignKey("libraries.id"), index=True)
+    file_sha256: Mapped[str] = mapped_column(String(64))
+    removed_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)

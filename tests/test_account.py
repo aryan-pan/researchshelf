@@ -384,3 +384,27 @@ def test_logout_ends_only_this_session(client: TestClient, admin_token: str):
     assert client.get("/api/me", headers=auth(other)).status_code == 200
     assert client.post("/api/auth/logout", headers=auth(key)).status_code == 204
     assert client.get("/api/me", headers=auth(key)).status_code == 200
+
+
+def test_people_lists_accounts_to_add_unless_the_directory_is_off(
+    client: TestClient, admin_token: str
+):
+    from test_api import create_member
+
+    alice = create_member(client, admin_token, "alice@lab.edu")
+    create_member(client, admin_token, "bob@lab.edu")
+    emails = [p["email"] for p in client.get("/api/me/people", headers=auth(alice)).json()]
+    assert "bob@lab.edu" in emails and "alice@lab.edu" not in emails
+
+    client.put("/api/server-settings", json={"member_directory": False}, headers=auth(admin_token))
+    assert client.get("/api/me/people", headers=auth(alice)).json() == []
+    library = client.post("/api/libraries", json={"name": "Shared"}, headers=auth(admin_token))
+    client.post(
+        f"/api/libraries/{library.json()['id']}/members",
+        json={"email": "alice@lab.edu", "role": "viewer"},
+        headers=auth(admin_token),
+    )
+    emails = [p["email"] for p in client.get("/api/me/people", headers=auth(alice)).json()]
+    assert emails == ["admin@lab.edu"]
+    admin_view = [p["email"] for p in client.get("/api/me/people", headers=auth(admin_token)).json()]
+    assert {"alice@lab.edu", "bob@lab.edu"} <= set(admin_view)

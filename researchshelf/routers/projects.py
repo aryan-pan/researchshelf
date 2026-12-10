@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 from ..bibtex import scoped_bibtex
 from ..citations import build_graph, refresh_papers
 from ..claims import claims_markdown, delete_project_claims
+from ..config import Settings
 from ..deps import (
     accessible_library_ids,
     accessible_project_ids,
@@ -14,11 +15,14 @@ from ..deps import (
     get_db,
     get_library_with_role,
     get_project_with_role,
+    get_settings_dep,
     project_role,
 )
 from ..gaps import citation_gaps
 from ..inbox import insert_suggestions, refresh_project_inbox
+from ..ingest import attach_pdf, create_fileless
 from ..models import (
+    Library,
     LibraryMember,
     Manuscript,
     Note,
@@ -35,7 +39,9 @@ from ..models import (
     SuggestionStatus,
     User,
 )
+from ..notify import notify
 from ..reading_order import reading_order
+from ..resolver import open_access_pdf
 from ..schemas import (
     CitationGapOut,
     CitationRefreshReport,
@@ -51,11 +57,20 @@ from ..schemas import (
     ProjectPatch,
     ReadingOrderOut,
     SuggestionBatchResult,
+    SuggestionBulkIn,
+    SuggestionBulkResult,
+    SuggestionDecision,
     SuggestionIn,
     SuggestionOut,
     SuggestionStatusIn,
 )
-from ..server_settings import discovery_enabled, get_int
+from ..server_settings import (
+    all_settings,
+    conf_value,
+    discovery_enabled,
+    effective_settings,
+    get_int,
+)
 from .libraries import _tags_for_papers
 
 router = APIRouter(prefix="/api/projects", tags=["projects"])
@@ -268,6 +283,13 @@ def upsert_member(
     if member is None:
         member = ProjectMember(project_id=project.id, user_id=target.id, role=req.role)
         db.add(member)
+        notify(
+            db, [target.id], "membership",
+            f"{user.name} added you to the project {project.name}",
+            f"You can {'edit' if req.role != Role.viewer else 'view'} its papers, inbox and drafts.",
+            f"/projects/{project.id}",
+            actor_id=user.id,
+        )
     else:
         member.role = req.role
     db.commit()
@@ -402,33 +424,185 @@ def post_suggestions(
     return insert_suggestions(db, project, incoming)
 
 
-@router.post("/{project_id}/suggestions/{suggestion_id}/status", response_model=SuggestionOut)
+@router.post(
+    "/{project_id}/suggestions/{suggestion_id}/status", response_model=SuggestionDecision
+)
 def set_suggestion_status(
     project_id: int,
     suggestion_id: int,
     req: SuggestionStatusIn,
+    request: Request,
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
+    settings: Settings = Depends(get_settings_dep),
 ):
+    """Accept or dismiss an inbox suggestion. Accepting files the paper into
+    the project: a copy already in one of the caller's libraries is linked;
+    otherwise, with `library_id`, it is added to that library from the
+    suggestion's metadata and its open-access PDF, if any, is fetched in a
+    background job."""
     project = _get_project(db, user, project_id, Role.editor)
     suggestion = db.get(ProjectSuggestion, suggestion_id)
     if suggestion is None or suggestion.project_id != project.id:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Suggestion not found")
-    suggestion.status = req.status
-    if req.status == SuggestionStatus.accepted and suggestion.paper_id is None:
-        suggestion.paper_id = _match_library_paper(db, user, suggestion)
-        if suggestion.paper_id:
-            exists = db.scalar(
-                select(ProjectPaper).where(
-                    ProjectPaper.project_id == project.id,
-                    ProjectPaper.paper_id == suggestion.paper_id,
-                )
-            )
-            if not exists:
-                db.add(ProjectPaper(project_id=project.id, paper_id=suggestion.paper_id))
+    target = _accept_target(db, user, req)
+    outcome, added = _decide(db, user, project, suggestion, req.status, target)
     db.commit()
     db.refresh(suggestion)
-    return suggestion
+
+    paper = db.get(Paper, suggestion.paper_id) if suggestion.paper_id else None
+    decision = SuggestionDecision.model_validate(suggestion).model_copy(
+        update={
+            "outcome": outcome,
+            "library_id": paper.library_id if paper else None,
+            "library_name": paper.library.name if paper else None,
+        }
+    )
+    if added is not None and (added.doi or added.arxiv_id):
+        decision.pdf_job = _start_pdf_fetch(request, db, settings, [added])
+    return decision
+
+
+@router.post("/{project_id}/suggestions/bulk", response_model=SuggestionBulkResult)
+def decide_suggestions(
+    project_id: int,
+    req: SuggestionBulkIn,
+    request: Request,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+    settings: Settings = Depends(get_settings_dep),
+):
+    """Accept or dismiss many suggestions at once, with the same rules as one.
+    Every id must be a suggestion in this project, or nothing changes."""
+    project = _get_project(db, user, project_id, Role.editor)
+    ids = list(dict.fromkeys(req.suggestion_ids))
+    found = {
+        s.id: s
+        for s in db.scalars(
+            select(ProjectSuggestion).where(
+                ProjectSuggestion.id.in_(ids), ProjectSuggestion.project_id == project.id
+            )
+        )
+    }
+    if len(found) != len(ids):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Some suggestions were not found")
+    target = _accept_target(db, user, req)
+    counts = {"linked": 0, "added": 0, "none": 0}
+    added_papers: list[Paper] = []
+    for sid in ids:
+        outcome, added = _decide(db, user, project, found[sid], req.status, target)
+        counts[outcome] += 1
+        if added is not None:
+            added_papers.append(added)
+    db.commit()
+    fetchable = [p for p in added_papers if p.doi or p.arxiv_id]
+    return SuggestionBulkResult(
+        count=len(ids),
+        linked=counts["linked"] if req.status == SuggestionStatus.accepted else 0,
+        added=counts["added"],
+        not_filed=counts["none"] if req.status == SuggestionStatus.accepted else 0,
+        library_name=target.name if target is not None else None,
+        pdf_job=_start_pdf_fetch(request, db, settings, fetchable) if fetchable else None,
+    )
+
+
+def _accept_target(db: Session, user: User, req) -> Library | None:
+    if req.status == SuggestionStatus.accepted and req.library_id is not None:
+        return get_library_with_role(db, user, req.library_id, Role.editor)
+    return None
+
+
+def _decide(
+    db: Session,
+    user: User,
+    project: Project,
+    suggestion: ProjectSuggestion,
+    new_status: SuggestionStatus,
+    target: Library | None,
+) -> tuple[str, Paper | None]:
+    """Apply one accept/dismiss. Returns the outcome (linked / added / none)
+    and the paper created, if any."""
+    suggestion.status = new_status
+    if new_status != SuggestionStatus.accepted:
+        return "none", None
+    outcome = "none"
+    added: Paper | None = None
+    if suggestion.paper_id is None:
+        suggestion.paper_id = _match_library_paper(db, user, suggestion)
+    if suggestion.paper_id is not None:
+        outcome = "linked"
+    elif target is not None:
+        added = create_fileless(db, target, _suggestion_meta(suggestion), source="inbox")
+        if added is not None:
+            suggestion.paper_id = added.id
+            outcome = "added"
+    if suggestion.paper_id is not None:
+        _link_into_project(db, project, suggestion.paper_id)
+    return outcome, added
+
+
+def _suggestion_meta(suggestion: ProjectSuggestion) -> dict:
+    return {
+        "title": suggestion.title,
+        "authors": suggestion.authors,
+        "year": suggestion.year,
+        "venue": suggestion.venue,
+        "doi": suggestion.doi,
+        "arxiv_id": suggestion.arxiv_id,
+        "abstract": suggestion.abstract,
+    }
+
+
+def _link_into_project(db: Session, project: Project, paper_id: int) -> None:
+    exists = db.scalar(
+        select(ProjectPaper).where(
+            ProjectPaper.project_id == project.id, ProjectPaper.paper_id == paper_id
+        )
+    )
+    if not exists:
+        db.add(ProjectPaper(project_id=project.id, paper_id=paper_id))
+
+
+def _start_pdf_fetch(
+    request: Request, db: Session, settings: Settings, papers: list[Paper]
+) -> JobOut | None:
+    """Fetch accepted papers' open-access PDFs in the background. Finding
+    none is an ordinary outcome: the paper stays in the library without one.
+    One paper reports {attached, reason}; several report a list of those."""
+    if not papers or not conf_value(all_settings(db), "open_access_download_enabled"):
+        return None
+    paper_ids = [p.id for p in papers]
+
+    def fetch_one(job_db: Session, paper_id: int) -> dict:
+        current = job_db.get(Paper, paper_id)
+        if current is None or current.file_path:
+            return {"paper_id": paper_id, "attached": False, "reason": "gone"}
+        url, content = open_access_pdf(
+            current.doi,
+            current.arxiv_id,
+            effective_settings(job_db, settings),
+            all_settings(job_db),
+        )
+        if content is None:
+            reason = "none_found" if url is None else "download_failed"
+            return {"paper_id": paper_id, "attached": False, "reason": reason}
+        if attach_pdf(job_db, current, content, f"{current.title[:80]}.pdf") is None:
+            return {"paper_id": paper_id, "attached": False, "reason": "duplicate"}
+        job_db.commit()
+        return {"paper_id": paper_id, "attached": True}
+
+    def work(job_db: Session) -> dict:
+        results = [fetch_one(job_db, pid) for pid in paper_ids]
+        if len(results) == 1:
+            one = dict(results[0])
+            one.pop("paper_id")
+            return one
+        return {
+            "results": results,
+            "attached_count": sum(r["attached"] for r in results),
+        }
+
+    return JobOut(**request.app.state.jobs.start("inbox-pdf", papers[0].library_id, work))
 
 
 def _match_library_paper(db: Session, user: User, suggestion: ProjectSuggestion) -> int | None:
@@ -468,10 +642,10 @@ def refresh_project(
     SuggestionBatchResult. Adds nothing when the admin has disabled
     discovery."""
     project = _get_project(db, user, project_id, Role.editor)
-    project_id = project.id
+    project_id, user_id = project.id, user.id
 
     def work(job_db: Session) -> dict:
-        return refresh_project_inbox(job_db, project_id).model_dump()
+        return refresh_project_inbox(job_db, project_id, actor_id=user_id).model_dump()
 
     return request.app.state.jobs.start("discovery-refresh", 0, work, user_id=user.id)
 

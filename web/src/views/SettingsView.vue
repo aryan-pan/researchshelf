@@ -5,6 +5,7 @@ import { api, currentUser } from '../api.js'
 import AdvancedPage from './settings/AdvancedPage.vue'
 import AgentsPage from './settings/AgentsPage.vue'
 import ApiKeysPage from './settings/ApiKeysPage.vue'
+import NotificationsPage from './settings/NotificationsPage.vue'
 import OverviewPage from './settings/OverviewPage.vue'
 import PasswordPage from './settings/PasswordPage.vue'
 import PrefsPage from './settings/PrefsPage.vue'
@@ -26,6 +27,7 @@ const ACCOUNT_COMPONENTS = {
   profile: ProfilePage,
   password: PasswordPage,
   sessions: SessionsPage,
+  notifications: NotificationsPage,
   'api-keys': ApiKeysPage,
   agents: AgentsPage,
   workspaces: WorkspacesPage,

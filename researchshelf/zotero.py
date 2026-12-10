@@ -20,6 +20,7 @@ from sqlalchemy.orm import Session
 from . import fts
 from .ingest import set_paper_tags
 from .models import Collection, CollectionPaper, Library, Note, Paper
+from .removal import removed_hashes
 
 ARXIV_RE = re.compile(r"ar[xX]iv[:./\s]+(\d{4}\.\d{4,5})", re.IGNORECASE)
 YEAR_RE = re.compile(r"\b(19|20)\d{2}\b")
@@ -56,7 +57,7 @@ def import_zotero(
 
     library_root = Path(library.folder_path).resolve()
     dest_root = library_root / "zotero"
-    known_hashes = set(
+    known_hashes = removed_hashes(db, library.id) | set(
         db.scalars(select(Paper.file_sha256).where(Paper.library_id == library.id)).all()
     )
 
