@@ -347,6 +347,43 @@ class ZoteroImportReport(BaseModel):
     collections_created: int
 
 
+class NoticeOut(BaseModel):
+    """A Retraction Watch notice about a paper (from the local copy)."""
+
+    nature: str
+    date: str | None = None
+    reasons: list[str] = []
+    url: str | None = None
+
+
+class ScholarlyOut(BaseModel):
+    """Cached open data about one work, and where it sits on the caller's
+    shelf. ``pending`` names the sources a refresh would ask."""
+
+    doi: str | None = None
+    arxiv_id: str | None = None
+    cited_by_count: int | None = None
+    fwci: float | None = None
+    percentile: float | None = None
+    top_1_percent: bool = False
+    top_10_percent: bool = False
+    is_retracted: bool = False
+    oa_url: str | None = None
+    topic: str | None = None
+    field: str | None = None
+    tldr: str | None = None
+    influential_citations: int | None = None
+    fetched_at: datetime | None = None
+    pending: list[str] = []
+    paper_id: int | None = None
+    cited_by_yours: int = 0
+
+
+class ScholarlyRefresh(BaseModel):
+    doi: str | None = Field(None, max_length=255)
+    arxiv_id: str | None = Field(None, max_length=64)
+
+
 class PaperOut(BaseModel):
     id: int
     library_id: int
@@ -364,6 +401,8 @@ class PaperOut(BaseModel):
     retracted: bool = False
     retraction_source_url: str | None = None
     retraction_checked_at: datetime | None = None
+    retraction_source: str | None = None
+    notices: list[NoticeOut] = []
     cited_by_count: int | None = None
     cited_by_checked_at: datetime | None = None
     item_type: str = "article"
@@ -529,6 +568,7 @@ class SearchResult(BaseModel):
     abstract: str | None = None
     url: str | None = None
     source: str
+    retracted: bool = False
 
 
 class MineHit(BaseModel):
@@ -541,6 +581,7 @@ class MineHit(BaseModel):
     subtitle: str = ""
     snippet: str = ""
     path: str
+    retracted: bool = False
 
 
 class ServerInfo(BaseModel):
@@ -703,6 +744,7 @@ class SuggestionOut(SuggestionIn):
     status: SuggestionStatus
     paper_id: int | None
     created_at: datetime
+    retracted: bool = False
 
     model_config = {"from_attributes": True}
 
@@ -1164,6 +1206,8 @@ class ExternalServiceOut(BaseModel):
     enabled: bool
     configured: bool
     remote: bool | None = None
+    # Live usage, for services metered per day (OpenAlex).
+    note: str | None = None
 
 
 class AdminShareCreator(BaseModel):
@@ -1493,6 +1537,7 @@ class ScreeningRecord(BaseModel):
     doi: str | None
     abstract: str | None
     has_pdf: bool
+    retracted: bool = False
     status: str
     final: str | None
     final_reason: str
