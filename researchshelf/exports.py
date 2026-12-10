@@ -3,8 +3,11 @@ citation-tool world (Zotero, pandoc, citeproc, EndNote) speaks."""
 
 import json
 
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
 from .bibtex import _citekey
-from .models import Paper
+from .models import Annotation, AnnotationComment, Library, Note, Paper, User
 
 
 def _split_name(name: str) -> dict:
@@ -62,3 +65,51 @@ def paper_to_ris(paper: Paper) -> str:
 
 def library_to_ris(papers: list[Paper]) -> str:
     return "\n\n".join(paper_to_ris(p) for p in papers) + "\n"
+
+
+def notes_markdown(db: Session, user: User, library: Library) -> str:
+    """The user's notes and highlights (with their comment threads) across
+    one library, as a single literature-review Markdown document."""
+    notes = dict(
+        db.execute(
+            select(Note.paper_id, Note.content_md).where(
+                Note.user_id == user.id, Note.content_md != ""
+            )
+        ).all()
+    )
+    highlights: dict[int, list[Annotation]] = {}
+    for annotation in db.scalars(
+        select(Annotation)
+        .join(Paper, Annotation.paper_id == Paper.id)
+        .where(Paper.library_id == library.id, Annotation.user_id == user.id)
+        .order_by(Annotation.page, Annotation.id)
+    ):
+        highlights.setdefault(annotation.paper_id, []).append(annotation)
+
+    papers = db.scalars(
+        select(Paper)
+        .where(Paper.library_id == library.id)
+        .order_by(Paper.year.desc().nulls_last(), Paper.title)
+    ).all()
+    sections = [f"# Notes — {library.name}\n"]
+    for paper in papers:
+        note_md = notes.get(paper.id, "").strip()
+        marks = highlights.get(paper.id, [])
+        if not note_md and not marks:
+            continue
+        authors = ", ".join(paper.authors)
+        heading = f"## {paper.title}" + (f" ({paper.year})" if paper.year else "")
+        meta = " — ".join(part for part in (authors, paper.venue, paper.doi) if part)
+        sections.append(f"{heading}\n\n{meta}\n")
+        if note_md:
+            sections.append(f"{note_md}\n")
+        for mark in marks:
+            if mark.quote.strip():
+                sections.append(f"> {mark.quote.strip()} (p.{mark.page})\n")
+            for comment in db.scalars(
+                select(AnnotationComment)
+                .where(AnnotationComment.annotation_id == mark.id)
+                .order_by(AnnotationComment.created_at)
+            ):
+                sections.append(f"- **{comment.user.name}:** {comment.content}\n")
+    return "\n".join(sections)

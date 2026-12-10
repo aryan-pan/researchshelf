@@ -540,8 +540,18 @@ messages need the `public_url` setting; without it, messages carry none.
 
 ## Zotero import
 
-Two entry points, one importer:
+Three entry points, one importer:
 
+- **Folder upload from the browser** (the default in the UI): the member
+  picks their Zotero data folder with the browser's folder picker; the page
+  sends only `zotero.sqlite` and the PDFs under `storage/<KEY>/` (no
+  caches, no prefs) in batches of ≤50 files / 40 MB to a staging folder
+  under `<data_dir>/uploads/` (`POST .../import/zotero-folder` → upload id,
+  `POST .../{upload_id}/files` with a `paths` field per file, then
+  `POST .../{upload_id}/finish` → import job). Paths are checked against
+  `zotero.sqlite | storage/<8-char key>/<name>.pdf` and confined to the
+  staging folder; a staging folder belongs to whoever started it, on that
+  library only, and is removed after the import or within a day.
 - `POST /api/libraries/{id}/import/zotero` reads a Zotero **data directory**
   in place — `zotero.sqlite` plus `storage/` — the same on-disk data that
   Zotero itself and tools like [zotsite](https://github.com/plandes/zotsite)
@@ -556,7 +566,40 @@ importing user's private notes (HTML converted to text), and the collection
 hierarchy is preserved and browsable as a filter in the library view. The
 database is snapshotted before reading, so a running Zotero holding its
 lock is fine. Everything dedupes by file sha256, making re-imports no-ops —
-across both entry points.
+across every entry point.
+
+## Reference-file import
+
+`POST /api/libraries/{id}/import/references` takes a **BibTeX**, **RIS** or
+**CSL-JSON** file — the exports of Mendeley, EndNote, Paperpile, JabRef,
+Zotero and hand-kept `.bib` files — and files its entries as metadata-only
+papers (`metadata_source` `import-bibtex|ris|csl-json`), as a background
+job. The BibTeX reader (`refimport.py`, no dependency) handles `@string`
+macros and `#` concatenation, nested braces, month macros, LaTeX accents
+and `{Protected}` words; arXiv ids come only from fields that hold one
+(`eprint`, `arxivid`) or name arXiv explicitly, so a DOI is never misread.
+Keywords become tags; `annote`/`N1` notes become the importer's private
+note. Entries already in the library by DOI, arXiv id or normalized title
+are skipped, so importing the same file twice adds nothing.
+
+## Getting data out
+
+- **Personal export** (Settings › Your data; `POST /api/me/export`, a job):
+  one zip with, for every library the member belongs to, BibTeX and
+  CSL-JSON (the library's own citekeys), their notes and highlights as
+  Markdown and JSON (highlights with their whole threads), optionally the
+  PDFs; every project's brief; every manuscript they own with its files;
+  and their profile and preferences. Kept under `<data_dir>/exports/` for a
+  week, replaced by the next export, downloadable only by its owner.
+- **Server backups** (Settings › Backups; `/api/admin/backups`): a zip
+  holding a consistent SQLite snapshot (the online backup API, safe while
+  serving), the manuscript project files, restore steps, and — with
+  `backup_include_files` — the managed library folders. Taken every
+  `backup_interval_hours` (24 by default; 0 = off) and on demand, the
+  newest `backup_keep` kept, written to `backup_dir` (default
+  `<data_dir>/backups/`; point it at a second disk or a NAS mount).
+  Libraries in admin-chosen folders are never copied: their files stay
+  where they are and are found again by path after a restore.
 
 ## Data model
 
@@ -761,6 +804,10 @@ POST /api/me/sessions/revoke-others   sign out everywhere else
 GET/PUT /api/me/prefs          per-user preferences (PUT is partial)
 GET  /api/me/people            accounts to pick when adding members (all, or only
                                co-members when `member_directory` is off; admins: all)
+GET/POST/DELETE /api/me/export      my data export: status / build (job) / discard
+GET  /api/me/export/file       download it
+GET/POST /api/admin/backups    admin: list / back up now (job)
+GET/DELETE /api/admin/backups/{name}   admin: download / delete one
 GET  /api/me/notifications     my notifications + unread count (?unread_only, limit)
 GET  /api/me/notifications/unread   unread count (the bell polls this)
 POST /api/me/notifications/read     mark {ids} or {all} read
@@ -787,6 +834,11 @@ GET  /api/libraries/{id}/graph               citation graph across the library
 POST /api/libraries/{id}/citations/refresh   editor: fetch references from S2 (job)
 POST /api/libraries/{id}/import/zotero       editor + server admin: import a Zotero data dir path
 POST /api/libraries/{id}/import/zotero-archive  editor: import an uploaded zip
+POST /api/libraries/{id}/import/zotero-folder   editor: start a browser folder upload
+POST /api/libraries/{id}/import/zotero-folder/{u}/files   one batch (files + paths)
+POST /api/libraries/{id}/import/zotero-folder/{u}/finish  202 job: import
+DELETE /api/libraries/{id}/import/zotero-folder/{u}       cancel
+POST /api/libraries/{id}/import/references   editor: BibTeX / RIS / CSL-JSON (job)
 GET/POST /api/libraries/{id}/searches        my saved searches (DELETE .../{sid})
 GET  /api/libraries/{id}/export.bib          always-current BibTeX
 GET  /api/libraries/{id}/export.csl.json     CSL-JSON (pandoc/citeproc)
@@ -967,6 +1019,10 @@ many cite them and added by identifier in one click).
   entry number; author–year markers resolve only on a unique
   surname + year match, and superscript markers are not linked
   (`GET /api/papers/{id}/bibliography/lookup`).
+
+- Imports and exports: pick the Zotero folder in the browser (no zip),
+  BibTeX/RIS/CSL-JSON import (Mendeley, EndNote, Paperpile, JabRef),
+  "download all my data", and automatic server backups.
 
 - Notifications: an in-app bell (new inbox papers, replies on highlights,
   being added to a library or project, retractions and published

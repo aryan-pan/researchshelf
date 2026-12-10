@@ -35,12 +35,17 @@ primitive — not an add-on.
   attached later with one click
 - **Attachments on entries**, Zotero-style: supplements, slides, data, code
   archives — any file type, per paper
-- **Zotero import**: point it at your Zotero data directory (server admins), or upload a zip
-  of it from the browser — no export step. PDFs, metadata, your Zotero
+- **Zotero import**: choose your Zotero data folder in the browser — no
+  export or zip step — or point the server at it (admins). PDFs, metadata, your Zotero
   notes, and the collection hierarchy all come along, and collections are
   filterable in the library view
 - **Full-text search inside the PDFs** (SQLite FTS5) with match snippets —
   "which paper mentioned X?" is one search box away, alongside metadata search
+- **Import BibTeX, RIS or CSL-JSON** from Mendeley, EndNote, Paperpile,
+  JabRef or a hand-kept `.bib`; keywords become tags, notes come along
+- **Your data is yours**: download everything you've put in as one zip,
+  and the server backs itself up daily (database + manuscripts, optionally
+  PDFs) to a folder of your choice
 - **Saved searches**: keep any query + filter combination as a named chip
   and jump back to it in one click
 - **Tags** with one-click filtering (imported from Zotero too)

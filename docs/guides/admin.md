@@ -45,3 +45,15 @@ page generates ready-to-paste commands with a fresh key filled in.
   project files (`manuscripts/`), managed library folders (`libraries/`).
   Database migrations are additive-only: upgrading the package never
   requires touching your data.
+
+## Backups
+
+The server backs itself up every 24 hours by default (Settings ›
+Backups): a consistent copy of the database plus manuscript files,
+zipped with restore steps inside, the newest 7 kept. Turn on **Include
+library PDFs** to also copy managed library folders, and point **Backup
+folder** (Advanced) at a second disk or NAS mount so a failed disk doesn't
+take the backups with it. **Back up now** takes one immediately; each can
+be downloaded from the same page. To restore: stop the server, unzip a
+backup into an empty data directory, and start it with
+`RESEARCHSHELF_DATA_DIR` pointing there.

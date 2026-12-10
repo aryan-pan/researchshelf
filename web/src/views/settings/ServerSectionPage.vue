@@ -1,6 +1,7 @@
 <script setup>
 import { computed } from 'vue'
 import { server } from './serverStore.js'
+import BackupsPanel from './BackupsPanel.vue'
 import ExternalServices from './ExternalServices.vue'
 import JobsAutomation from './JobsAutomation.vue'
 import SaveBar from './SaveBar.vue'
@@ -46,6 +47,7 @@ const status = computed(() => (server.setup?.items || []).filter((i) => i.sectio
 
     <ShareLinks v-if="sectionId === 'sharing'" />
     <JobsAutomation v-if="sectionId === 'jobs'" />
+    <BackupsPanel v-if="sectionId === 'backups'" />
 
     <SaveBar :keys="keys" />
   </div>

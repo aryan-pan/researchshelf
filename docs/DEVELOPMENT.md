@@ -57,11 +57,13 @@ HTTP clients of that same API and run on other machines.
 | `llm.py` | Writing-assistant client: providers (ollama / openai_compatible), `readiness`, `is_remote` (disclosure), key masking; `_post_json` is the one network call |
 | `drafting.py` | Grounded related-work drafts: paper selection via `papers_with_citekeys`, the caller's own notes/highlights as context, post-generation citation grounding |
 | `richtext.py` | Rich-text (Markdown) manuscripts: mode table helpers, Markdown parse, Markdown→LaTeX, .docx render (optional `python-docx`) |
+| `refimport.py` | Reference-file import: BibTeX (dependency-free parser, LaTeX → text), RIS, CSL-JSON → `RefEntry`; `import_entries` files them as fileless papers (DOI/arXiv/normalized-title dedupe, tags, notes) |
+| `backup.py` | Personal data export zip (`export_user_data`) and server backups (SQLite online-backup snapshot + manuscript files, optional managed library folders; schedule and retention) |
 | `zotero.py` | Zotero data-dir import (sqlite snapshot, storage/, notes, collections, tags) |
 | `connector.py` | Zotero browser-connector relay CLI (port 23119 protocol → REST API) |
 | `mcp_server.py` | MCP server CLI (FastMCP tools → REST API) |
 | `bibliography.py` | A paper's own reference section → cached entries (`PaperBibliography`, job-built, keyed to the PDF hash); in-text marker → entry mapping (numbered; unique surname+year); entry → work via `match_keys`, scoped to the caller's libraries |
-| `routers/` | `auth`, `libraries` (+`collections_router`), `papers` (+`attachments_router`), `annotations`, `projects`, `manuscripts`, `me`, `notifications`, `admin` |
+| `routers/` | `auth`, `libraries` (+`collections_router`), `papers` (+`attachments_router`), `annotations`, `projects`, `manuscripts`, `me`, `notifications`, `data` (exports, backups), `admin` |
 
 ## Frontend map (`web/src/`)
 

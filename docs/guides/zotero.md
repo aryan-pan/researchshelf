@@ -5,14 +5,18 @@ integration points, from one-off to always-on.
 
 ## One-time import
 
-Two ways, both from **Library → Import Zotero**:
+From **Library → Import**:
 
-- **Upload a zip** of your Zotero data folder — the folder containing
-  `zotero.sqlite` and `storage/`, usually `~/Zotero` (Linux/macOS) or
-  `C:\Users\you\Zotero` (Windows). Works when Zotero lives on a
-  different machine than the server.
-- **Server path** — if the Zotero folder is on (or mounted into) the
-  server, just enter its path.
+- **Choose Zotero folder** — pick your Zotero data folder, the one
+  containing `zotero.sqlite` and `storage/` (in Zotero: Settings →
+  Advanced → Files and Folders → Show Data Directory; usually `~/Zotero`
+  on Linux/macOS or `C:\Users\you\Zotero` on Windows). Nothing to zip:
+  the page uploads just the database and your PDFs, with progress, and the
+  import starts when they're in. Works from any computer.
+- **A zip** of that folder, under "Other ways to import", if you already
+  have one.
+- **Server path** (admins) — if the Zotero folder is on (or mounted into)
+  the server, just enter its path.
 
 PDFs, metadata, your Zotero notes, tags, and the collection hierarchy
 all come along. Zotero can stay running — the database is snapshotted
