@@ -139,3 +139,20 @@ make a new one.
 Links retire themselves along with the access behind them: delete the
 collection, library, or project and its links stop working, as they do
 if you lose owner rights or your account is removed.
+
+## For you: authors, citations, recommendations
+
+**✦ For you** in the top bar is your personal feed:
+
+- **Follow authors** — search by name in the sidebar (or click an author
+  under a paper's title) and follow the right person; their new papers
+  appear in your feed.
+- **Watch for citations** — the 🔔 button on a paper's page (it needs a DOI
+  or arXiv id) tells you when new work cites it.
+- **Recommended** — papers related to what you've been reading lately.
+
+Anything already in your libraries is left out. Add an item to a library
+with one click, or dismiss it for good. The feed refreshes in the
+background (daily by default) and the bell tells you when something new
+arrives; **Check now** refreshes it immediately. This uses OpenAlex, and an
+admin can turn it off under Settings → Server → Privacy.
