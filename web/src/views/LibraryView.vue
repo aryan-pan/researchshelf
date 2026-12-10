@@ -4,6 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { api, apiForm, currentUser, downloadText, pollJob, reportError } from '../api.js'
 import { prefs } from '../prefs.js'
 import CitationGraph from '../components/CitationGraph.vue'
+import PersonPicker from '../components/PersonPicker.vue'
 import LibraryInsights from '../components/LibraryInsights.vue'
 import Modal from '../components/Modal.vue'
 import PaperList from '../components/PaperList.vue'
@@ -1237,7 +1238,7 @@ function timeAgo(iso) {
       <form class="member-form" @submit.prevent="addMember">
         <label for="member-email">Add or update a member</label>
         <div class="member-row">
-          <input id="member-email" v-model="memberForm.email" type="email" required placeholder="colleague@lab.edu" />
+          <PersonPicker id="member-email" v-model="memberForm.email" />
           <select v-model="memberForm.role" aria-label="Role">
             <option value="viewer">viewer</option>
             <option value="editor">editor</option>

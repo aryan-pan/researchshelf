@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 from ..bibtex import scoped_bibtex
 from ..citations import build_graph, refresh_papers
 from ..claims import claims_markdown, delete_project_claims
+from ..config import Settings
 from ..deps import (
     accessible_library_ids,
     accessible_project_ids,
@@ -14,10 +15,12 @@ from ..deps import (
     get_db,
     get_library_with_role,
     get_project_with_role,
+    get_settings_dep,
     project_role,
 )
 from ..gaps import citation_gaps
 from ..inbox import insert_suggestions, refresh_project_inbox
+from ..ingest import attach_pdf, create_fileless
 from ..models import (
     LibraryMember,
     Manuscript,
@@ -37,6 +40,7 @@ from ..models import (
 )
 from ..notify import notify
 from ..reading_order import reading_order
+from ..resolver import open_access_pdf
 from ..schemas import (
     CitationGapOut,
     CitationRefreshReport,
@@ -52,11 +56,18 @@ from ..schemas import (
     ProjectPatch,
     ReadingOrderOut,
     SuggestionBatchResult,
+    SuggestionDecision,
     SuggestionIn,
     SuggestionOut,
     SuggestionStatusIn,
 )
-from ..server_settings import discovery_enabled, get_int
+from ..server_settings import (
+    all_settings,
+    conf_value,
+    discovery_enabled,
+    effective_settings,
+    get_int,
+)
 from .libraries import _tags_for_papers
 
 router = APIRouter(prefix="/api/projects", tags=["projects"])
@@ -410,33 +421,111 @@ def post_suggestions(
     return insert_suggestions(db, project, incoming)
 
 
-@router.post("/{project_id}/suggestions/{suggestion_id}/status", response_model=SuggestionOut)
+@router.post(
+    "/{project_id}/suggestions/{suggestion_id}/status", response_model=SuggestionDecision
+)
 def set_suggestion_status(
     project_id: int,
     suggestion_id: int,
     req: SuggestionStatusIn,
+    request: Request,
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
+    settings: Settings = Depends(get_settings_dep),
 ):
+    """Accept or dismiss an inbox suggestion. Accepting files the paper into
+    the project: a copy already in one of the caller's libraries is linked;
+    otherwise, with `library_id`, it is added to that library from the
+    suggestion's metadata and its open-access PDF, if any, is fetched in a
+    background job."""
     project = _get_project(db, user, project_id, Role.editor)
     suggestion = db.get(ProjectSuggestion, suggestion_id)
     if suggestion is None or suggestion.project_id != project.id:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Suggestion not found")
+    target = None
+    if req.status == SuggestionStatus.accepted and req.library_id is not None:
+        target = get_library_with_role(db, user, req.library_id, Role.editor)
+
     suggestion.status = req.status
-    if req.status == SuggestionStatus.accepted and suggestion.paper_id is None:
-        suggestion.paper_id = _match_library_paper(db, user, suggestion)
-        if suggestion.paper_id:
-            exists = db.scalar(
-                select(ProjectPaper).where(
-                    ProjectPaper.project_id == project.id,
-                    ProjectPaper.paper_id == suggestion.paper_id,
-                )
-            )
-            if not exists:
-                db.add(ProjectPaper(project_id=project.id, paper_id=suggestion.paper_id))
+    outcome = "none"
+    added: Paper | None = None
+    if req.status == SuggestionStatus.accepted:
+        if suggestion.paper_id is None:
+            suggestion.paper_id = _match_library_paper(db, user, suggestion)
+        if suggestion.paper_id is not None:
+            outcome = "linked"
+        elif target is not None:
+            added = create_fileless(db, target, _suggestion_meta(suggestion), source="inbox")
+            if added is not None:
+                suggestion.paper_id = added.id
+                outcome = "added"
+        if suggestion.paper_id is not None:
+            _link_into_project(db, project, suggestion.paper_id)
     db.commit()
     db.refresh(suggestion)
-    return suggestion
+
+    paper = db.get(Paper, suggestion.paper_id) if suggestion.paper_id else None
+    decision = SuggestionDecision.model_validate(suggestion).model_copy(
+        update={
+            "outcome": outcome,
+            "library_id": paper.library_id if paper else None,
+            "library_name": paper.library.name if paper else None,
+        }
+    )
+    if added is not None and (added.doi or added.arxiv_id):
+        decision.pdf_job = _start_pdf_fetch(request, db, settings, added)
+    return decision
+
+
+def _suggestion_meta(suggestion: ProjectSuggestion) -> dict:
+    return {
+        "title": suggestion.title,
+        "authors": suggestion.authors,
+        "year": suggestion.year,
+        "venue": suggestion.venue,
+        "doi": suggestion.doi,
+        "arxiv_id": suggestion.arxiv_id,
+        "abstract": suggestion.abstract,
+    }
+
+
+def _link_into_project(db: Session, project: Project, paper_id: int) -> None:
+    exists = db.scalar(
+        select(ProjectPaper).where(
+            ProjectPaper.project_id == project.id, ProjectPaper.paper_id == paper_id
+        )
+    )
+    if not exists:
+        db.add(ProjectPaper(project_id=project.id, paper_id=paper_id))
+
+
+def _start_pdf_fetch(
+    request: Request, db: Session, settings: Settings, paper: Paper
+) -> JobOut | None:
+    """Fetch an accepted paper's open-access PDF in the background. Finding
+    none is an ordinary outcome: the paper stays in the library without one."""
+    if not conf_value(all_settings(db), "open_access_download_enabled"):
+        return None
+    paper_id = paper.id
+
+    def work(job_db: Session) -> dict:
+        current = job_db.get(Paper, paper_id)
+        if current is None or current.file_path:
+            return {"attached": False, "reason": "gone"}
+        url, content = open_access_pdf(
+            current.doi,
+            current.arxiv_id,
+            effective_settings(job_db, settings),
+            all_settings(job_db),
+        )
+        if content is None:
+            return {"attached": False, "reason": "none_found" if url is None else "download_failed"}
+        if attach_pdf(job_db, current, content, f"{current.title[:80]}.pdf") is None:
+            return {"attached": False, "reason": "duplicate"}
+        job_db.commit()
+        return {"attached": True, "paper_id": paper_id}
+
+    return JobOut(**request.app.state.jobs.start("inbox-pdf", paper.library_id, work))
 
 
 def _match_library_paper(db: Session, user: User, suggestion: ProjectSuggestion) -> int | None:

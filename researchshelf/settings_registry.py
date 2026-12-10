@@ -183,6 +183,13 @@ SETTINGS: tuple[Setting, ...] = (
         env="RESEARCHSHELF_TOKEN_TTL_DAYS", env_attr="token_ttl_days",
     ),
     Setting(
+        "member_directory", "bool", "1", "general", "Members can pick any account",
+        "When adding someone to a library or project, members choose from every "
+        "account's name and email. Off: they see only people they already share "
+        "a library or project with, and type anyone else's email. Admins always "
+        "see everyone.",
+    ),
+    Setting(
         "public_url", "url", "", "general", "Server address",
         "The address members open ResearchShelf at, such as "
         "https://shelf.your-lab.edu. Used for links inside notification emails "
