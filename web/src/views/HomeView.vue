@@ -59,6 +59,7 @@ const showNewProject = ref(false)
 const showNewManuscript = ref(false)
 const manuscripts = ref([])
 const form = ref({})
+const domainChoices = ref([])
 const formError = ref('')
 const busy = ref(false)
 const loadError = ref('')
@@ -104,7 +105,13 @@ function openModal(which) {
   form.value = {}
   formError.value = ''
   if (which === 'library') showNewLibrary.value = true
-  else showNewProject.value = true
+  else {
+    form.value = { domain: 'general' }
+    showNewProject.value = true
+    if (!domainChoices.value.length) {
+      api('/api/project-domains').then((d) => (domainChoices.value = d)).catch(() => {})
+    }
+  }
 }
 
 async function createLibrary(createFolder = false) {
@@ -140,11 +147,19 @@ async function createProject() {
   busy.value = true
   formError.value = ''
   try {
-    await api('/api/projects', {
+    const created = await api('/api/projects', {
       method: 'POST',
       body: { name: form.value.name, keywords: form.value.keywords || '', description_md: form.value.description_md || '' },
     })
+    const domain = domainChoices.value.find((d) => d.id === form.value.domain)
+    if (domain && domain.id !== 'general') {
+      await api(`/api/projects/${created.id}/domain`, { method: 'PUT', body: { domain: domain.id } })
+    }
     showNewProject.value = false
+    if (domain?.review_first) {
+      router.push(`/projects/${created.id}?tab=review`)
+      return
+    }
     await load()
   } catch (e) {
     formError.value = e.message
@@ -331,7 +346,17 @@ async function createProject() {
         <div>
           <label for="proj-keywords">Keywords</label>
           <input id="proj-keywords" v-model="form.keywords" placeholder="sparse attention, linear transformers" />
-          <p class="muted small hint">Comma-separated. The project inbox watches arXiv for these.</p>
+          <p class="muted small hint">Comma-separated. The project inbox watches new papers for these.</p>
+        </div>
+        <div>
+          <label for="proj-domain">Field</label>
+          <select id="proj-domain" v-model="form.domain">
+            <option v-for="d in domainChoices" :key="d.id" :value="d.id">{{ d.label }}</option>
+          </select>
+          <p class="muted small hint">
+            Picks the inbox's sources (PubMed for biomedical and psychology), suggested
+            matrix columns and screening reasons. Every tool works for every field.
+          </p>
         </div>
         <div>
           <label for="proj-brief">Brief</label>
