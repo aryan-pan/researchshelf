@@ -1,14 +1,26 @@
+import re
 import shutil
+from pathlib import Path
 
-from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile, status
+from fastapi import (
+    APIRouter,
+    Depends,
+    File,
+    HTTPException,
+    Request,
+    Response,
+    UploadFile,
+    status,
+)
 from fastapi.responses import FileResponse, PlainTextResponse
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from .. import citestyles, drafting, llm
+from .. import bundle, citestyles, drafting, llm, overlap, templates
 from .. import manuscript_history as history
 from ..config import Settings
 from ..deps import (
+    accessible_library_ids,
     accessible_project_ids,
     get_current_user,
     get_db,
@@ -47,6 +59,7 @@ from ..richtext import (
     set_mode,
 )
 from ..schemas import (
+    BundleCheck,
     CitationSuggestionsOut,
     CitationSuggestRequest,
     DraftingStatus,
@@ -142,7 +155,10 @@ def create_manuscript(
         owner_id=user.id,
         project_id=req.project_id,
         name=name,
-        content=RICH_TEMPLATE if rich else TEMPLATE % name.replace("\\", ""),
+        content=RICH_TEMPLATE if rich else (
+            TEMPLATE % name.replace("\\", "") if req.template not in templates.BY_ID
+            or req.template == "article" else templates.render(req.template, name)
+        ),
     )
     db.add(manuscript)
     db.commit()
@@ -162,6 +178,13 @@ def create_manuscript(
     detail.engine = detect_engine(get_str(db, "latex_engine"))
     detail.docx_available = docx_available()
     return detail
+
+
+@router.get("/templates")
+def list_templates(db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    """Starter documents for new LaTeX manuscripts, each marked available
+    when the server's LaTeX engine can compile it."""
+    return templates.listing(detect_engine(get_str(db, "latex_engine")))
 
 
 @router.get("/citekeys", response_model=dict[int, str])
@@ -258,6 +281,7 @@ def delete_manuscript(
     base.with_suffix(".pdf").unlink(missing_ok=True)
     base.with_suffix(".log").unlink(missing_ok=True)
     base.with_suffix(".docx").unlink(missing_ok=True)
+    base.with_suffix(".bbl").unlink(missing_ok=True)
     shutil.rmtree(files_dir(settings.data_dir, manuscript.id), ignore_errors=True)
     clear_mode(db, manuscript.id)
     citestyles.clear_style(db, manuscript.id)
@@ -399,6 +423,77 @@ def compile_endpoint(
         )
 
     return request.app.state.jobs.start("latex", 0, work, user_id=user.id)
+
+
+def _bundle_files(db: Session, user: User, manuscript: Manuscript, data_dir: Path,
+                  strip: bool) -> tuple[str, dict[str, bytes]]:
+    if get_mode(db, manuscript.id) == MODE_RICH:
+        style = citestyles.style_of(db, manuscript.id)
+        tex = markdown_to_latex(manuscript.content, manuscript.name, style.natbib, style.numeric)
+    else:
+        tex = manuscript.content
+    if strip:
+        tex = bundle.strip_comments(tex)
+    own_bib = (files_dir(data_dir, manuscript.id) / "references.bib").is_file()
+    files = bundle.contents(tex, data_dir, manuscript.id,
+                            "" if own_bib else build_bibliography(db, user), own_bib)
+    return tex, files
+
+
+@router.get("/{manuscript_id}/bundle", response_model=BundleCheck)
+def bundle_check(
+    manuscript_id: int,
+    strip: bool = True,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+    settings: Settings = Depends(get_settings_dep),
+):
+    """What a submission bundle would hold, and what arXiv or a journal's
+    system would object to."""
+    manuscript = _get_manuscript(db, user, manuscript_id)
+    tex, files = _bundle_files(db, user, manuscript, settings.data_dir, strip)
+    return BundleCheck(
+        files=[{"name": n, "size": len(b)} for n, b in sorted(files.items())],
+        warnings=bundle.check(tex, files),
+    )
+
+
+@router.get("/{manuscript_id}/bundle.zip")
+def bundle_zip(
+    manuscript_id: int,
+    strip: bool = True,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+    settings: Settings = Depends(get_settings_dep),
+):
+    """The source as a flat zip for arXiv or a journal: main.tex (comments
+    stripped unless strip=false), the bibliography, the last compile's
+    main.bbl, and the manuscript's files."""
+    manuscript = _get_manuscript(db, user, manuscript_id)
+    _, files = _bundle_files(db, user, manuscript, settings.data_dir, strip)
+    slug = re.sub(r"[^A-Za-z0-9]+", "-", manuscript.name).strip("-").lower()[:60] or "manuscript"
+    return Response(bundle.zip_bytes(files), media_type="application/zip", headers={
+        "Content-Disposition": f'attachment; filename="{slug}-source.zip"'})
+
+
+@router.post("/{manuscript_id}/overlap", response_model=JobOut, status_code=202)
+def overlap_check(
+    manuscript_id: int,
+    request: Request,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """Passages the manuscript shares word for word with papers in the
+    caller's libraries, from the full-text index. A background job."""
+    manuscript = _get_manuscript(db, user, manuscript_id)
+    latex_mode = get_mode(db, manuscript.id) != MODE_RICH
+    libraries = accessible_library_ids(db, user)
+
+    def work(job_db: Session) -> dict:
+        job_manuscript = job_db.get(Manuscript, manuscript.id)
+        return overlap.check(job_db, job_manuscript.content, latex_mode, libraries)
+
+    return request.app.state.jobs.start("overlap", 0, work, user_id=user.id)
 
 
 @router.get("/{manuscript_id}/latex", response_class=PlainTextResponse)

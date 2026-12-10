@@ -588,6 +588,32 @@ LaTeX errors are a normal outcome delivered in the job report's log tail,
 not a job failure, and missing packages/files are parsed out of the log
 into `missing_files` so the UI can name them with install guidance.
 
+### Starting points and submitting
+
+A LaTeX manuscript can start from a venue's document class instead of the
+plain article (`templates.py`): a thesis or report with chapters, IEEE
+(IEEEtran), ACM (acmart), Elsevier (elsarticle), APS/AIP (REVTeX), AMS
+(amsart), Beamer slides and a tikzposter poster, each with the
+bibliography style the venue expects and a cite that resolves against the
+generated `references.bib`. The choice appears in the New manuscript
+dialog only once LaTeX is picked; templates whose class the server's TeX
+Live lacks are listed as not installed (tectonic fetches any class).
+
+The **Check draft** dialog ends with two submission tools:
+
+- **Overlap with your libraries** (a job): the draft's prose, markup and
+  math removed, is compared on 8-word shingles with the full-text index of
+  the caller's libraries; candidates come from phrase probes into FTS5, so
+  the cost stays bounded. Each source shows its share of the draft and the
+  shared passages, before a journal's similarity check finds them.
+- **Submission source**: a flat zip of `main.tex` (rich text converted;
+  comments stripped by default because arXiv publishes the source), the
+  bibliography, the last successful compile's `main.bbl` (kept as
+  `manuscripts/ms-{id}.bbl`, since arXiv doesn't run BibTeX) and the
+  manuscript's files, with preflight warnings for missing figures and
+  inputs, folder paths in a flat bundle, an absent `.bbl`, awkward file
+  names and arXiv's 50 MB limit.
+
 ### Rich-text mode
 
 The same editor surface without the TeX: a Markdown document with a
@@ -1491,12 +1517,16 @@ GET  /api/public/shares/{token}              no auth: the shared reading list
 GET  /api/public/shares/{token}/export.bib   no auth: that list as BibTeX
 GET  /api/public/shares/{token}/papers/{pid}/file   no auth: PDF, if allowed
 
-GET/POST /api/manuscripts                    my manuscripts (mode: rich|latex)
+GET/POST /api/manuscripts                    my manuscripts (mode: rich|latex, template)
+GET  /api/manuscripts/templates              starter documents, each marked available
 GET/PATCH/DELETE /api/manuscripts/{id}
 POST /api/manuscripts/{id}/compile           202 job → PDF; errors land in the log
 GET  /api/manuscripts/{id}/pdf               compiled PDF
 GET  /api/manuscripts/{id}/log               last compile log
 GET  /api/manuscripts/{id}/latex             the LaTeX a rich-text draft compiles to
+GET  /api/manuscripts/{id}/bundle            submission bundle: files + preflight warnings
+GET  /api/manuscripts/{id}/bundle.zip        flat source zip (strip=false keeps comments)
+POST /api/manuscripts/{id}/overlap           202 job → passages shared with your libraries
 POST /api/manuscripts/{id}/docx              202 job → Word export (docx extra)
 GET  /api/manuscripts/{id}/docx              download the Word export
 GET  /api/manuscripts/citekeys               paper id → citekey map
@@ -1639,6 +1669,11 @@ many cite them and added by identifier in one click).
   worker, papers saved for offline reading (PDF, highlights, reading
   state), and browser push notifications as a delivery channel (VAPID,
   end-to-end encrypted payloads, known push services only).
+
+- Publishing: journal, thesis, slide and poster starting points for
+  LaTeX manuscripts; an arXiv/journal source bundle with preflight checks
+  and the compiled bibliography; an overlap check against the full text
+  of your libraries.
 
 - Team tools in projects, hidden until used: a task board, milestones
   with supervisor sign-off, a reading group (journal club) with RSVPs,

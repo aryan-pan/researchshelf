@@ -53,6 +53,9 @@ HTTP clients of that same API and run on other machines.
 | `annotated_pdf.py` | Embeds shared highlights as standard PDF annotations (pypdf; top-left fractions → bottom-up points) |
 | `tts.py` | Narration: text cleanup, sentence chunking, providers (kokoro/openai/elevenlabs), transcript sidecar |
 | `latex.py` | Manuscript compile: engine detection (tectonic+bwrap/latexmk/pdflatex), generated `references.bib`, confined scratch-dir compile (TeX Live paranoid env, tectonic in a bwrap sandbox) |
+| `templates.py` | Starter LaTeX documents (article, thesis, IEEE, ACM, Elsevier, REVTeX, AMS, Beamer, tikzposter), with availability by installed class |
+| `bundle.py` | Submission bundle: comment stripping, the flat file set (main.tex, bibliography, compiled `ms-{id}.bbl`, manuscript files), preflight warnings, zip |
+| `overlap.py` | Overlap check: manuscript prose → 8-word shingles compared with the FTS text of the caller's libraries (FTS5 phrase probes pick candidates) |
 | `manuscript_audit.py` | Pre-submission audit: LaTeX cite-key parsing, unresolved keys, cited retractions/supersessions, uncited project papers |
 | `llm.py` | AI client: providers (ollama / openai_compatible / openai / anthropic, plus a member's chatgpt plan), `for_user` (lays a member's own connection over the server settings as `member_ai_*`), `chat_config`, `readiness`, `is_remote` (disclosure), key masking, `embed` (always the server's endpoint); `_post_json` and `_anthropic_message` (official SDK) are the network calls |
 | `chatgpt.py` | A member's ChatGPT plan: Sign in with ChatGPT (PKCE, agent registration, pasted loopback callback), token refresh and revocation, model list, Responses API streaming; `_post_form`, `_get_json`, `_stream` are the network calls |

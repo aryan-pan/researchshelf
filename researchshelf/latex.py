@@ -333,6 +333,9 @@ def compile_manuscript(
         )
         if ok:
             shutil.copyfile(pdf, dest_dir / f"ms-{manuscript.id}.pdf")
+            bbl = Path(tmp) / "main.bbl"
+            if bbl.is_file():
+                shutil.copyfile(bbl, dest_dir / f"ms-{manuscript.id}.bbl")
             manuscript.compiled_at = datetime.now(timezone.utc)
             db.commit()
 
