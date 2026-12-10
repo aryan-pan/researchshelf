@@ -61,6 +61,9 @@ primitive — not an add-on.
 - **Run the lab in a project**, when you need it: a task board, thesis
   milestones with supervisor sign-off, a journal club with RSVPs, and a
   wiki for onboarding reading lists and how-tos
+- **See how a paper is cited**: the sentences where your other papers
+  cite it, labelled supporting, contrasting or mentioning
+- **Save any web page** (or the paper on it) with a browser button
 - **Read comfortably**: a reflowable text view with dyslexia-friendly
   options, a cited paper side by side, and equations or tables copied out
   of the PDF as LaTeX or CSV

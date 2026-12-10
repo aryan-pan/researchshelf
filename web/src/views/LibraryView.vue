@@ -6,6 +6,7 @@ import { prefs } from '../prefs.js'
 import { itemTypes, loadItemTypes, typeInfo } from '../itemTypes.js'
 import { loadSemanticStatus, semanticStatus } from '../semantic.js'
 import ItemFields from '../components/ItemFields.vue'
+import { clipBookmarklet } from '../clip.js'
 import CitationGraph from '../components/CitationGraph.vue'
 import PersonPicker from '../components/PersonPicker.vue'
 import BulkBar from '../components/BulkBar.vue'
@@ -58,6 +59,7 @@ const fetchQuery = ref('')
 const fetchBusy = ref(false)
 const fetchError = ref('')
 const fetchedPaper = ref(null)
+const bookmarklet = clipBookmarklet(window.location.origin)
 const fetchOfferFileless = ref(false)
 const showExport = ref(false)
 const showDuplicates = ref(false)
@@ -1341,6 +1343,21 @@ function timeAgo(iso) {
           </div>
         </form>
       </details>
+      <details class="manual-entry">
+        <summary>Save from any web page with a browser button</summary>
+        <p class="muted small">
+          Drag this button to your browser's bookmarks bar:
+          <a class="btn bookmarklet" :href="bookmarklet" @click.prevent>＋ ResearchShelf</a>
+        </p>
+        <p class="muted small">
+          On a paper's page (a journal, arXiv, PubMed) it adds the paper with its
+          open-access PDF; on any other page — a blog post, documentation, a news
+          article — it saves the page with its text as a searchable snapshot, and
+          what you selected as your note. It sends the page from your browser; this
+          server fetches nothing. Sites that log you in (paywalled PDFs) are better
+          served by the Zotero connector relay.
+        </p>
+      </details>
     </Modal>
 
     <Modal v-if="showImport" title="Import" @close="showImport = false">
@@ -1763,6 +1780,7 @@ function timeAgo(iso) {
 .member-row { display: flex; gap: 8px; }
 .member-row select { width: 110px; flex: none; }
 .type-select { width: auto; max-width: 11rem; }
+.bookmarklet { cursor: grab; margin-left: 4px; }
 .manual-entry { margin-top: 1rem; border-top: 1px solid var(--border); padding-top: 0.75rem; }
 .manual-entry summary { cursor: pointer; color: var(--text-2); }
 .manual-entry .import-form { margin-top: 0.75rem; }
