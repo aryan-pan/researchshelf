@@ -180,15 +180,30 @@ Agents can also supply reference lists (`PUT /api/papers/{id}/references`),
 which feed the citation graphs — the same ingestion path the GROBID pass
 uses.
 
-`researchshelf-mcp` (the `mcp` extra) wraps this contract as an **MCP
-server** — a thin stdio client over the REST API, the same shape as the
-connector relay: it runs where the agent runs, authenticates with an API
-key, and touches no database. Tools:
+The **MCP server** wraps this contract as tools, a thin client over the
+REST API that touches no database. It runs two ways:
+
+- **Served at `/mcp`** (Streamable HTTP, stateless, JSON responses). Each
+  request must carry an API key or sign-in token as `Authorization: Bearer`
+  (401 otherwise); every tool call is made with that token in process, so
+  the agent sees and does exactly what the key's owner can. Links the tools
+  return use `public_url`, or the address the request came to. Admins can
+  turn it off (`mcp_http_enabled`, on by default); the REST API is
+  unaffected.
+- **`researchshelf-mcp`**, a stdio program run where the agent runs, for
+  clients that only start local programs.
+
+Tools:
 
 - finding: `list_libraries`, `search_papers` (metadata + full text with
   snippets), `search_everything`, `semantic_search`, `similar_papers`,
   `get_paper`, `get_paper_summary`, `ask_papers` (follows the job to its
-  cited answer);
+  answer; verified quotes come with reader links), `read_paper_text` (the
+  extracted text by page, in chunks), `get_paper_facts` (FWCI, percentile,
+  TL;DR, open-access link, retraction and correction notices; fetched if
+  missing), `link_to_passage` (a reader link to exact words);
+- editing, all in the library's edit history: `update_paper`,
+  `batch_edit_papers`, `list_edit_history`, `undo_edit`;
 - reading: `list_highlights`, `comment_on_highlight`, `read_note`/
   `write_note`, `set_reading_status`, `set_paper_tags`,
   `get_paper_references`/`set_paper_references`, `add_flashcards`;
@@ -1858,6 +1873,10 @@ many cite them and added by identifier in one click).
   worker, papers saved for offline reading (PDF, highlights, reading
   state), and browser push notifications as a delivery channel (VAPID,
   end-to-end encrypted payloads, known push services only).
+
+- Agent tools served at `/mcp` (Streamable HTTP with an API key, nothing
+  to install), plus tools to read a paper's text, get its metrics and
+  notices, link to exact passages, and edit metadata undoably.
 
 - Trust and reversibility: quote-level grounding in Ask (verified quotes,
   unverified claims marked, "Not found" instead of a guess), quote anchors

@@ -5,6 +5,7 @@ from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import create_engine, event
 from sqlalchemy.orm import sessionmaker
+from starlette.routing import Route
 
 from . import (
     __version__,
@@ -12,6 +13,7 @@ from . import (
     backup,
     fts,
     inbox,
+    mcp_http,
     notify,
     retractionwatch,
     semantic,
@@ -86,7 +88,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     Base.metadata.create_all(engine)
     fts.ensure_fts(engine)
 
-    app = FastAPI(title="ResearchShelf", version=__version__)
+    app = FastAPI(title="ResearchShelf", version=__version__, lifespan=mcp_http.lifespan)
     app.state.settings = settings
     app.state.sessionmaker = sessionmaker(bind=engine, expire_on_commit=False)
     server_settings.bind(app.state.sessionmaker)
@@ -141,6 +143,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(anchors_router.router)
     app.include_router(journal_router.router)
     app.include_router(sso_router.router)
+
+    app.state.mcp, mcp_endpoint = mcp_http.build(app)
+    if mcp_endpoint is not None:
+        app.router.routes.append(Route(mcp_http.PATH, endpoint=mcp_endpoint))
 
     @app.get("/api/health", tags=["meta"])
     def health() -> dict:

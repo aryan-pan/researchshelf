@@ -280,3 +280,90 @@ async def test_research_tools(mcp_setup, monkeypatch):
 @pytest.fixture
 def anyio_backend():
     return "asyncio"
+
+
+@pytest.mark.anyio
+async def test_reading_linking_editing_and_undo(mcp_setup, monkeypatch):
+    mcp, server, headers, library_id = mcp_setup
+    [paper] = server.get(f"/api/libraries/{library_id}/papers", headers=headers).json()
+
+    text = unwrap(await mcp.call_tool("read_paper_text", {"paper_id": paper["id"]}))
+    assert "--- page 1 ---" in text["text"] and "quadratic cost" in text["text"]
+    assert text["next_page"] is None
+
+    linked = unwrap(await mcp.call_tool(
+        "link_to_passage", {"paper_id": paper["id"], "quote": "LSH attention reduces the"}))
+    assert linked["page"] == 1
+    assert linked["link"].startswith(f"http://testserver/papers/{paper['id']}/read?anchor=")
+    with pytest.raises(Exception, match="isn't in this paper"):
+        await mcp.call_tool("link_to_passage",
+                            {"paper_id": paper["id"], "quote": "nothing like this at all"})
+
+    unwrap(await mcp.call_tool("update_paper", {"paper_id": paper["id"], "venue": "ICLR",
+                                                "year": 2020}))
+    unwrap(await mcp.call_tool("batch_edit_papers", {
+        "library_id": library_id, "paper_ids": [paper["id"]], "add_tags": ["efficient"]}))
+    history = unwrap(await mcp.call_tool("list_edit_history", {"library_id": library_id}))
+    assert [h["kind"] for h in history] == ["batch", "edit"]
+    unwrap(await mcp.call_tool("undo_edit", {"library_id": library_id}))
+    unwrap(await mcp.call_tool("undo_edit", {"library_id": library_id,
+                                             "operation_id": history[1]["id"]}))
+    fresh = server.get(f"/api/papers/{paper['id']}", headers=headers).json()
+    assert fresh["venue"] is None and fresh["year"] is None
+    assert server.get(f"/api/papers/{paper['id']}/tags", headers=headers).json() == []
+
+    facts = unwrap(await mcp.call_tool("get_paper_facts", {"paper_id": paper["id"]}))
+    assert facts["retracted"] is False and "No DOI" in facts["note"]
+
+
+def _rpc(client, headers, method, params=None, rid=1):
+    resp = client.post("/mcp", headers={
+        **headers, "Accept": "application/json, text/event-stream",
+    }, json={"jsonrpc": "2.0", "id": rid, "method": method, "params": params or {}})
+    return resp
+
+
+def test_the_server_serves_the_tools_at_mcp(tmp_path: Path):
+    app = create_app(Settings(data_dir=tmp_path / "data", crossref_enabled=False))
+    with TestClient(app) as client:
+        client.post("/api/auth/register",
+                    json={"email": "a@lab.edu", "name": "A", "password": "secret123"})
+        token = client.post("/api/auth/login", json={
+            "email": "a@lab.edu", "password": "secret123"}).json()["token"]
+        key = client.post("/api/keys", json={"name": "agent"},
+                          headers={"Authorization": f"Bearer {token}"}).json()["token"]
+        auth = {"Authorization": f"Bearer {key}"}
+
+        assert _rpc(client, {}, "tools/list").status_code == 401
+        assert _rpc(client, {"Authorization": "Bearer nope"}, "tools/list").status_code == 401
+
+        init = _rpc(client, auth, "initialize", {
+            "protocolVersion": "2025-06-18", "capabilities": {},
+            "clientInfo": {"name": "test", "version": "1"}})
+        assert init.status_code == 200, init.text
+        assert init.json()["result"]["serverInfo"]["name"] == "researchshelf"
+        tools = {t["name"] for t in _rpc(client, auth, "tools/list").json()["result"]["tools"]}
+        assert {"read_paper_text", "ask_papers", "undo_edit", "link_to_passage"} <= tools
+
+        folder = tmp_path / "papers"
+        make_text_pdf(folder / "a.pdf", "Reformer", "LSH attention reduces the quadratic cost.")
+        library = client.post("/api/libraries", json={"name": "L", "folder_path": str(folder)},
+                              headers=auth).json()
+        from conftest import wait_job
+        wait_job(client, key, client.post(f"/api/libraries/{library['id']}/scan",
+                                          headers=auth).json())
+        call = _rpc(client, auth, "tools/call", {"name": "list_libraries", "arguments": {}})
+        assert call.json()["result"]["structuredContent"]["result"][0]["name"] == "L"
+
+        [paper] = client.get(f"/api/libraries/{library['id']}/papers", headers=auth).json()
+        client.put("/api/server-settings", json={"public_url": "https://shelf.example.org"},
+                   headers={"Authorization": f"Bearer {token}"})
+        linked = _rpc(client, auth, "tools/call", {"name": "link_to_passage", "arguments": {
+            "paper_id": paper["id"], "quote": "reduces the quadratic cost"}}).json()
+        result = json.loads(linked["result"]["content"][0]["text"])
+        assert result["link"].startswith(
+            f"https://shelf.example.org/papers/{paper['id']}/read?anchor=")
+
+        client.put("/api/server-settings", json={"mcp_http_enabled": False},
+                   headers={"Authorization": f"Bearer {token}"})
+        assert _rpc(client, auth, "tools/list").status_code == 404
