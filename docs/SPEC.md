@@ -45,7 +45,8 @@ things Zotero can't do well:
 
 - **Users**: the first registered user becomes admin; after that, admins
   create accounts (self-registration is off by default, toggleable in
-  server settings).
+  server settings), or people sign in through the institution's identity
+  provider (below).
 - **Libraries**: each library maps to one folder on disk and has members.
 - **Roles** per library:
   - `viewer` — read papers, search, export, keep private reading state/notes.
@@ -58,6 +59,40 @@ things Zotero can't do well:
   notes never appear in it.
 - **Projects are personal** to their creator today; shared projects are on
   the roadmap.
+
+### Single sign-on (OpenID Connect)
+
+With `sso_enabled`, an issuer URL and a client ID (plus a secret for
+confidential clients), the sign-in page shows a button that runs the
+OpenID Connect authorization-code flow with PKCE, `state` and `nonce`
+against Keycloak, Authentik, Google Workspace, Microsoft Entra ID, Okta
+or any compliant provider. The redirect address to register is
+`<public_url>/api/auth/sso/callback`.
+
+- The provider's discovery document is cached for an hour and must name
+  the configured issuer. The ID token's signature is checked against its
+  JWKS (RS256 or ES256; anything else is refused), along with issuer,
+  audience, expiry and nonce.
+- Accounts are found by provider identity (`oidc_identities`: issuer +
+  subject), so a changed email at the provider still finds the same
+  account; a first sign-in links to the account with the same verified
+  email, or creates one when `sso_create_accounts` is on.
+  `sso_allowed_domains` limits which email domains may sign in this way.
+  An unverified email is refused.
+- A login attempt (`oidc_logins`) lives ten minutes and works once. The
+  callback never puts a token in a URL: it redirects to the sign-in page
+  with a one-time code that page trades for a session
+  (`POST /api/auth/sso/exchange`), which then works like any other
+  sign-in (sessions list, expiry, sign-out).
+- Password sign-in keeps working alongside, so an admin is never locked
+  out by a misconfigured provider. Errors return to the sign-in page in
+  plain words.
+
+```
+GET  /api/auth/sso/start?next=/path          redirect to the provider
+GET  /api/auth/sso/callback                  the provider's redirect back
+POST /api/auth/sso/exchange                  one-time code → session token
+```
 
 ### Public share links
 
@@ -148,11 +183,25 @@ uses.
 `researchshelf-mcp` (the `mcp` extra) wraps this contract as an **MCP
 server** — a thin stdio client over the REST API, the same shape as the
 connector relay: it runs where the agent runs, authenticates with an API
-key, and touches no database. Tools: `list_libraries`, `search_papers`
-(metadata + full text with snippets), `get_paper`,
-`get_paper_references`/`set_paper_references`, `read_note`/`write_note`,
-`list_projects`, `get_project_brief`, `suggest_papers`,
-`add_paper_by_identifier`, and `create_paper_entry`. API error messages
+key, and touches no database. Tools:
+
+- finding: `list_libraries`, `search_papers` (metadata + full text with
+  snippets), `search_everything`, `semantic_search`, `similar_papers`,
+  `get_paper`, `get_paper_summary`, `ask_papers` (follows the job to its
+  cited answer);
+- reading: `list_highlights`, `comment_on_highlight`, `read_note`/
+  `write_note`, `set_reading_status`, `set_paper_tags`,
+  `get_paper_references`/`set_paper_references`, `add_flashcards`;
+- projects: `list_projects`, `get_project_brief`, `get_reading_order`,
+  `list_project_inbox`, `suggest_papers`, `add_paper_to_project`,
+  `get_citation_gaps`, `list_claims`/`add_claim`/`add_claim_evidence`,
+  `get_literature_matrix`/`set_matrix_cell`, `list_notebook`/
+  `add_notebook_entry`;
+- writing: `list_manuscripts`, `get_manuscript`, `update_manuscript`
+  (the old text stays in version history), `suggest_citations`,
+  `audit_manuscript`;
+- adding and keeping up: `add_paper_by_identifier`, `create_paper_entry`,
+  `get_for_you`. API error messages
 (like the resolver's no-OA-PDF guidance) are surfaced as tool errors, since
 agents act on the text they see. The REST contract stays simple enough to
 use without it.
@@ -947,6 +996,8 @@ the personal data export as `notebook.md`.
 | `shares` | public read-only links: token sha256, scope (library/collection/project), target id, downloads flag, optional expiry, view counter |
 | `notifications` | one row per notification per member: kind, title, body, SPA link, collapse key + count, read_at; pruned after `notify_retention_days` |
 | `notification_channels` | a member's delivery targets: kind (email/ntfy/webhook/browser), URL or push endpoint, token or subscription keys, cadence, enabled, last sent, last error |
+| `oidc_identities` | an account's identity at the sign-on provider (issuer + subject, unique) |
+| `oidc_logins` | sign-on attempts in flight (state, nonce, PKCE verifier) and one-time exchange codes; ten-minute lifetime |
 | `vapid_keys` | the server's Web Push signing key (one row, made on first use) |
 | `removed_files` | hashes of PDFs whose papers were deleted from a library, so scans and syncs skip them; cleared when the file is added again on purpose |
 | `paper_chunks` / `paper_vectors` | derived: page-tagged passages (with embeddings when on) and one normalized vector per paper and model; removed with the paper |
@@ -1382,6 +1433,12 @@ many cite them and added by identifier in one click).
   surname + year match, and superscript markers are not linked
   (`GET /api/papers/{id}/bibliography/lookup`).
 
+- Single sign-on with OpenID Connect (PKCE, signed ID tokens checked
+  against the provider's keys, account creation and domain limits), and
+  an MCP server that covers the whole product: semantic search and
+  cited answers, highlights, claims, the literature matrix, the notebook,
+  manuscripts, flashcards and the For you feed.
+
 - Installable app and offline reading: a web app manifest and service
   worker, papers saved for offline reading (PDF, highlights, reading
   state), and browser push notifications as a delivery channel (VAPID,
@@ -1442,8 +1499,8 @@ many cite them and added by identifier in one click).
 More discovery sources (Crossref).
 
 **Later — collaboration**
-Reading groups with shared annotation threads; OIDC/SSO for
-institutional deployments.
+Reading groups with shared annotation threads; SAML for institutions
+without OpenID Connect.
 
 ## Stack
 
