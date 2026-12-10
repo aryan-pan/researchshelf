@@ -29,6 +29,17 @@ const addableKinds = computed(() => {
   return kinds
 })
 
+const unavailable = computed(() => {
+  const o = overview.value
+  if (!o) return ''
+  const missing = []
+  if (!o.email_available) missing.push('Email')
+  if (!o.push_allowed) missing.push('ntfy and webhooks')
+  if (!missing.length) return ''
+  const what = missing.join(' and ')
+  return props.isAdmin ? `${what}: not set up.` : `${what}: ask an admin to set up.`
+})
+
 onMounted(load)
 
 async function load() {
@@ -118,11 +129,7 @@ async function test(channel) {
 
 <template>
   <section class="card block">
-    <h2 class="block-title">What you hear about</h2>
-    <p class="muted small intro">
-      Notifications appear under the bell at the top of every page. Switch off
-      anything you don't want, in the app or anywhere else.
-    </p>
+    <h2 class="block-title">Notify me about</h2>
     <p v-if="!overview" class="muted small">Loading…</p>
     <div v-else>
       <div v-for="k in overview.kinds" :key="k.id" class="kind-row">
@@ -136,13 +143,9 @@ async function test(channel) {
   </section>
 
   <section v-if="overview" class="card block">
-    <h2 class="block-title">Delivery</h2>
+    <h2 class="block-title">Also send to</h2>
     <p class="muted small intro">
-      Also send notifications outside the app — right away, or as a daily or
-      weekly digest of whatever you haven't already read.
-      <template v-if="!overview.links_included">
-        Messages won't include links until an admin sets the server address.
-      </template>
+      Email, ntfy or a webhook — right away, or as a digest of what's unread.
     </p>
     <p v-if="message" class="success small" role="status">{{ message }}</p>
     <p v-if="error" class="error-text small" role="alert">{{ error }}</p>
@@ -173,7 +176,6 @@ async function test(channel) {
         </div>
       </li>
     </ul>
-    <p v-else class="muted small">Only in the app for now.</p>
 
     <form v-if="addableKinds.length" class="add-form" @submit.prevent="addChannel()">
       <div class="add-row">
@@ -200,23 +202,20 @@ async function test(channel) {
       </div>
       <p class="muted small help">
         <template v-if="draft.kind === 'ntfy'">
-          Install the ntfy app, subscribe to a hard-to-guess topic, and paste its
-          URL. Works with ntfy.sh or your own ntfy server.
+          Subscribe to a hard-to-guess topic in the ntfy app and paste its URL.
         </template>
         <template v-else-if="draft.kind === 'webhook'">
-          A JSON POST with <code>text</code> (Slack, Mattermost, Matrix hookshot),
-          <code>content</code> (Discord) and a structured <code>items</code> list
-          for Home Assistant, n8n and the like.
+          Posts JSON that Slack, Discord, Matrix and Home Assistant understand.
         </template>
         <template v-else>Email always goes to your account address.</template>
       </p>
     </form>
-    <p v-if="!overview.email_available" class="muted small help">
-      Email isn't available: {{ props.isAdmin ? 'set up a mail server' : 'an admin needs to set up a mail server' }}
-      in <router-link v-if="props.isAdmin" to="/settings/delivery">Server › Notification delivery</router-link><template v-else>server settings</template>.
+    <p v-if="unavailable" class="muted small help">
+      {{ unavailable }}
+      <router-link v-if="props.isAdmin" to="/settings/delivery">Set up delivery</router-link>
     </p>
-    <p v-if="!overview.push_allowed" class="muted small help">
-      ntfy and webhook channels aren't enabled for your account{{ props.isAdmin ? '' : ' — ask an admin' }}.
+    <p v-if="overview.channels.length && !overview.links_included" class="muted small help">
+      Messages have no links until the server address is set.
     </p>
   </section>
 </template>

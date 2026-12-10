@@ -112,6 +112,30 @@ def _download_pdf(
         return None
 
 
+def open_access_pdf(
+    doi: str | None, arxiv_id: str | None, settings: Settings, server_conf: dict[str, str]
+) -> tuple[str | None, bytes | None]:
+    """Find and download a legal open-access PDF (arXiv, else Unpaywall).
+    Returns the URL tried and the bytes, either of which may be None; nothing
+    is fetched when open-access downloads are off."""
+    if not conf_value(server_conf, "open_access_download_enabled"):
+        return None, None
+    pdf_url = None
+    if arxiv_id:
+        pdf_url = f"https://arxiv.org/pdf/{arxiv_id}"
+    elif doi:
+        contact_email = server_conf.get("contact_email", "")
+        pdf_url = _unpaywall_pdf_url(doi, contact_email, settings.crossref_timeout)
+    if not pdf_url:
+        return None, None
+    content = _download_pdf(
+        pdf_url,
+        timeout=conf_value(server_conf, "download_timeout"),
+        max_bytes=conf_value(server_conf, "max_download_mb") * 1024 * 1024,
+    )
+    return pdf_url, content
+
+
 def resolve_and_add(
     db: Session,
     library: Library,
@@ -147,21 +171,8 @@ def resolve_and_add(
             meta["abstract"] = publisher_meta["abstract"]
 
     downloads = conf_value(server_conf, "open_access_download_enabled")
-    pdf_url = None
-    if downloads and (arxiv_id or meta.get("arxiv_id")):
-        pdf_url = f"https://arxiv.org/pdf/{arxiv_id or meta['arxiv_id']}"
-    elif downloads and doi:
-        contact_email = server_conf.get("contact_email", "")
-        pdf_url = _unpaywall_pdf_url(doi, contact_email, settings.crossref_timeout)
-
-    content = (
-        _download_pdf(
-            pdf_url,
-            timeout=conf_value(server_conf, "download_timeout"),
-            max_bytes=conf_value(server_conf, "max_download_mb") * 1024 * 1024,
-        )
-        if pdf_url
-        else None
+    pdf_url, content = open_access_pdf(
+        doi, arxiv_id or meta.get("arxiv_id"), settings, server_conf
     )
     if content is None:
         if not allow_fileless:

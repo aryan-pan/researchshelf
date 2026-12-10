@@ -1,10 +1,11 @@
 <script setup>
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { api, downloadText, pollJob, reportError } from '../api.js'
+import { api, apiForm, downloadText, pollJob, reportError } from '../api.js'
 import { prefs } from '../prefs.js'
 import CitationGaps from '../components/CitationGaps.vue'
 import CitationGraph from '../components/CitationGraph.vue'
+import PersonPicker from '../components/PersonPicker.vue'
 import ClaimLedger from '../components/ClaimLedger.vue'
 import Modal from '../components/Modal.vue'
 import PaperList from '../components/PaperList.vue'
@@ -58,6 +59,29 @@ const showBrief = ref(false)
 const briefText = ref('')
 const briefCopied = ref(false)
 
+// Where accepted inbox papers go when they aren't on a shelf yet,
+// remembered per project in this browser.
+const shelves = ref([])
+const acceptKey = `rs_accept_library_${props.id}`
+const acceptLibrary = ref(readStored(acceptKey))
+const acceptNote = ref(null)
+watch(acceptLibrary, (id) => {
+  try {
+    if (id != null) localStorage.setItem(acceptKey, String(id))
+  } catch {
+    // Storage can be unavailable; the choice just isn't remembered.
+  }
+})
+
+function readStored(key) {
+  try {
+    const value = Number(localStorage.getItem(key))
+    return Number.isFinite(value) && value > 0 ? value : null
+  } catch {
+    return null
+  }
+}
+
 const members = ref([])
 const showCollaborators = ref(false)
 const newMember = ref({ email: '', role: 'editor' })
@@ -97,8 +121,9 @@ async function load() {
     api(`/api/projects/${props.id}/suggestions`),
     api(`/api/projects/${props.id}/feeds`),
     api('/api/manuscripts'),
+    api('/api/libraries'),
   ])
-  const [proj, projPapers, pending, projFeeds, allManuscripts] = results
+  const [proj, projPapers, pending, projFeeds, allManuscripts, libraries] = results
   if (proj.status === 'rejected') {
     loadError.value = proj.reason.message
     return
@@ -107,6 +132,12 @@ async function load() {
   if (projPapers.status === 'fulfilled') papers.value = projPapers.value
   if (pending.status === 'fulfilled') suggestions.value = pending.value
   if (projFeeds.status === 'fulfilled') feeds.value = projFeeds.value
+  if (libraries.status === 'fulfilled') {
+    shelves.value = libraries.value.filter((l) => ['editor', 'owner'].includes(l.my_role))
+    if (!shelves.value.some((l) => l.id === acceptLibrary.value)) {
+      acceptLibrary.value = shelves.value[0]?.id ?? null
+    }
+  }
   if (allManuscripts.status === 'fulfilled') {
     manuscripts.value = allManuscripts.value.filter((m) => m.project_id === Number(props.id))
   }
@@ -223,18 +254,74 @@ async function fetchCitations() {
 
 async function decide(suggestion, status) {
   try {
-    await api(`/api/projects/${props.id}/suggestions/${suggestion.id}/status`, {
+    const body = { status }
+    if (status === 'accepted' && acceptLibrary.value != null) body.library_id = acceptLibrary.value
+    const decision = await api(`/api/projects/${props.id}/suggestions/${suggestion.id}/status`, {
       method: 'POST',
-      body: { status },
+      body,
     })
     suggestions.value = suggestions.value.filter((s) => s.id !== suggestion.id)
     if (status === 'accepted') {
       graph.value = null
       papers.value = await api(`/api/projects/${props.id}/papers`)
+      reportAccepted(suggestion, decision)
     }
   } catch (e) {
     reportError(e, status === 'accepted' ? "Couldn't accept the suggestion" : "Couldn't dismiss the suggestion")
   }
+}
+
+const PDF_MISSING = {
+  none_found: 'no open-access copy found',
+  download_failed: "the open-access copy couldn't be downloaded",
+  duplicate: 'that PDF is already another paper in the library',
+  gone: 'the paper was removed',
+}
+const uploading = ref(false)
+const uploadError = ref('')
+
+async function uploadAcceptedPdf(event) {
+  const file = event.target.files?.[0]
+  event.target.value = ''
+  const note = acceptNote.value
+  if (!file || !note?.paperId) return
+  uploading.value = true
+  uploadError.value = ''
+  try {
+    const form = new FormData()
+    form.append('file', file)
+    await apiForm(`/api/papers/${note.paperId}/file`, form)
+    if (acceptNote.value?.paperId === note.paperId) acceptNote.value = { ...note, pdf: 'uploaded' }
+  } catch (e) {
+    uploadError.value = e.message
+  } finally {
+    uploading.value = false
+  }
+}
+
+const pdfMissing = computed(() => {
+  const note = acceptNote.value
+  return note?.outcome === 'added' && note.pdf !== 'fetching' && !['attached', 'uploaded', 'gone'].includes(note.pdf)
+})
+
+async function reportAccepted(suggestion, decision) {
+  uploadError.value = ''
+  const note = {
+    title: suggestion.title,
+    paperId: decision.paper_id,
+    library: decision.library_name,
+    outcome: decision.outcome,
+    pdf: decision.pdf_job ? 'fetching' : null,
+  }
+  acceptNote.value = note
+  if (!decision.pdf_job) return
+  try {
+    const report = await pollJob(decision.pdf_job, 1500)
+    note.pdf = report.attached ? 'attached' : report.reason || 'none_found'
+  } catch {
+    note.pdf = 'download_failed'
+  }
+  if (acceptNote.value?.paperId === note.paperId) acceptNote.value = { ...note }
 }
 
 function openGraphPaper(id) {
@@ -502,6 +589,46 @@ async function removeMember(member) {
         </button>
       </div>
 
+      <div v-if="canEdit && suggestions.length" class="accept-target small">
+        <template v-if="shelves.length > 1">
+          <label for="accept-library">Accepted papers go to</label>
+          <select id="accept-library" v-model="acceptLibrary">
+            <option v-for="l in shelves" :key="l.id" :value="l.id">{{ l.name }}</option>
+          </select>
+        </template>
+        <span v-else-if="shelves.length === 1" class="muted">
+          Accepted papers go to <strong>{{ shelves[0].name }}</strong>.
+        </span>
+        <span v-else class="muted">
+          Accepting only links papers already in your libraries.
+          <router-link to="/">Create a library</router-link> to add new ones.
+        </span>
+      </div>
+      <p v-if="acceptNote" class="accept-note small" role="status">
+        <template v-if="acceptNote.outcome === 'linked'">
+          “{{ acceptNote.title }}” was already in {{ acceptNote.library }} — linked to this project.
+        </template>
+        <template v-else-if="acceptNote.outcome === 'added'">
+          Added “{{ acceptNote.title }}” to {{ acceptNote.library }}<template
+            v-if="acceptNote.pdf === 'fetching'"> — looking for an open-access PDF…</template><template
+            v-else-if="acceptNote.pdf === 'attached'"> with its open-access PDF.</template><template
+            v-else-if="acceptNote.pdf === 'uploaded'"> with your PDF.</template><template
+            v-else-if="acceptNote.pdf"> without a PDF ({{ PDF_MISSING[acceptNote.pdf] || PDF_MISSING.none_found }}).</template><template
+            v-else> without a PDF.</template>
+        </template>
+        <template v-else>
+          Accepted “{{ acceptNote.title }}”, but it isn't in any of your libraries, so it wasn't added anywhere.
+        </template>
+        <label v-if="pdfMissing" class="btn small-upload" :class="{ disabled: uploading }">
+          {{ uploading ? 'Uploading…' : 'Upload PDF' }}
+          <input type="file" accept="application/pdf,.pdf" class="file-hidden"
+                 :disabled="uploading" @change="uploadAcceptedPdf" />
+        </label>
+        <router-link v-if="acceptNote.paperId" :to="`/papers/${acceptNote.paperId}`">Open paper</router-link>
+        <span v-if="uploadError" class="error-text">{{ uploadError }}</span>
+        <button class="btn btn-ghost btn-icon" aria-label="Dismiss" @click="acceptNote = null">✕</button>
+      </p>
+
       <ul v-if="visibleSuggestions.length" class="suggestion-list">
         <li v-for="s in visibleSuggestions" :key="s.id" class="card suggestion">
           <div class="suggestion-body">
@@ -575,7 +702,7 @@ async function removeMember(member) {
         </li>
       </ul>
       <form class="share-form" @submit.prevent="addMember">
-        <input v-model="newMember.email" type="email" required placeholder="collaborator@lab.edu" />
+        <PersonPicker v-model="newMember.email" :exclude="members.map((m) => m.user.email)" />
         <select v-model="newMember.role" aria-label="Role">
           <option value="viewer">Viewer</option>
           <option value="editor">Editor</option>
@@ -748,6 +875,22 @@ async function removeMember(member) {
 .feed-form { display: flex; gap: 8px; }
 .feed-form input { flex: 1; }
 
+.file-hidden { position: absolute; width: 1px; height: 1px; opacity: 0; overflow: hidden; }
+.small-upload { position: relative; padding: 4px 10px; font-size: 13px; cursor: pointer; }
+.small-upload.disabled { opacity: 0.6; pointer-events: none; }
+.accept-target { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 0 0 10px; }
+.accept-target select { width: auto; }
+.accept-note {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin: 0 0 12px;
+  padding: 8px 6px 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+}
 .suggestion-list { list-style: none; padding: 0; display: flex; flex-direction: column; gap: 10px; }
 .suggestion {
   display: flex;

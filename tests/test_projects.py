@@ -428,3 +428,87 @@ def test_refresh_is_a_job_for_editors_only(client: TestClient, admin_token: str)
     job = client.post(f"/api/projects/{project['id']}/refresh", headers=auth(admin_token))
     assert job.status_code == 202
     assert job.json()["kind"] == "discovery-refresh"
+
+
+def _suggest(client, token, project_id, item):
+    client.post(f"/api/projects/{project_id}/suggestions", json=[item], headers=auth(token))
+    pending = client.get(f"/api/projects/{project_id}/suggestions", headers=auth(token)).json()
+    return next(s for s in pending if s["title"] == item["title"])
+
+
+def test_accepting_a_new_paper_adds_it_to_the_chosen_library(
+    client: TestClient, admin_token: str, monkeypatch
+):
+    """Accepting a paper that isn't on any shelf used to only mark it accepted,
+    so it vanished from the inbox without landing anywhere."""
+    from researchshelf import resolver
+
+    library = client.post(
+        "/api/libraries", json={"name": "Inbox catches"}, headers=auth(admin_token)
+    ).json()
+    project = client.post("/api/projects", json={"name": "Sparse"}, headers=auth(admin_token)).json()
+    s = _suggest(client, admin_token, project["id"], {
+        "title": "Sparse Attention at Scale", "arxiv_id": "2406.00002",
+        "authors": ["Ada Lovelace"], "year": 2024, "abstract": "We scale it.", "source": "arxiv",
+    })
+    monkeypatch.setattr(resolver, "_download_pdf", lambda *a, **k: b"%PDF-1.4\n%%EOF\n")
+
+    resp = client.post(
+        f"/api/projects/{project['id']}/suggestions/{s['id']}/status",
+        json={"status": "accepted", "library_id": library["id"]},
+        headers=auth(admin_token),
+    )
+    assert resp.status_code == 200, resp.text
+    decision = resp.json()
+    assert decision["outcome"] == "added"
+    assert decision["library_name"] == "Inbox catches"
+    paper = client.get(f"/api/papers/{decision['paper_id']}", headers=auth(admin_token)).json()
+    assert paper["library_id"] == library["id"]
+    assert paper["title"] == "Sparse Attention at Scale"
+    assert paper["abstract"] == "We scale it."
+    in_project = client.get(f"/api/projects/{project['id']}/papers", headers=auth(admin_token))
+    assert [p["id"] for p in in_project.json()] == [decision["paper_id"]]
+
+    report = wait_job(client, admin_token, decision["pdf_job"])
+    assert report["attached"] is True
+    paper = client.get(f"/api/papers/{decision['paper_id']}", headers=auth(admin_token)).json()
+    assert paper["file_path"].endswith(".pdf")
+
+
+def test_accepting_without_an_open_access_pdf_keeps_the_entry(
+    client: TestClient, admin_token: str
+):
+    library = client.post("/api/libraries", json={"name": "L"}, headers=auth(admin_token)).json()
+    project = client.post("/api/projects", json={"name": "P"}, headers=auth(admin_token)).json()
+    s = _suggest(client, admin_token, project["id"], {
+        "title": "Paywalled Result", "doi": "10.5555/paywalled", "source": "openalex",
+    })
+    decision = client.post(
+        f"/api/projects/{project['id']}/suggestions/{s['id']}/status",
+        json={"status": "accepted", "library_id": library["id"]},
+        headers=auth(admin_token),
+    ).json()
+    assert decision["outcome"] == "added"
+    assert wait_job(client, admin_token, decision["pdf_job"]) == {
+        "attached": False, "reason": "none_found",
+    }
+    assert client.get(
+        f"/api/papers/{decision['paper_id']}", headers=auth(admin_token)
+    ).status_code == 200
+
+
+def test_accepting_into_a_library_you_cannot_edit_is_refused(
+    client: TestClient, admin_token: str
+):
+    member = create_member(client, admin_token, "inbox@lab.edu")
+    theirs = client.post("/api/libraries", json={"name": "Admin only"}, headers=auth(admin_token))
+    project = client.post("/api/projects", json={"name": "Mine"}, headers=auth(member)).json()
+    s = _suggest(client, member, project["id"], {"title": "Some Paper", "source": "rss"})
+    resp = client.post(
+        f"/api/projects/{project['id']}/suggestions/{s['id']}/status",
+        json={"status": "accepted", "library_id": theirs.json()["id"]},
+        headers=auth(member),
+    )
+    assert resp.status_code == 404
+    still = client.get(f"/api/projects/{project['id']}/suggestions", headers=auth(member)).json()
+    assert any(x["id"] == s["id"] for x in still), "a refused accept must not consume the suggestion"

@@ -34,10 +34,10 @@ from .settings_registry import default_value
 logger = logging.getLogger(__name__)
 
 KINDS: dict[str, str] = {
-    "inbox": "New papers in a project inbox",
-    "reply": "Comments on your highlights and threads",
+    "inbox": "New inbox papers",
+    "reply": "Replies to my highlights and comments",
     "membership": "Being added to a library or project",
-    "integrity": "Retractions and published versions in your libraries",
+    "integrity": "Retractions and published versions",
 }
 CHANNEL_KINDS = ("email", "ntfy", "webhook")
 CADENCES = {"instant": None, "daily": timedelta(days=1), "weekly": timedelta(days=7)}

@@ -118,8 +118,14 @@ Suggestions arrive from two sources:
 
 Deduplication is by DOI / arXiv id against both existing suggestions and
 papers already in the project, which makes posting idempotent. Accepting a
-suggestion that matches a paper already in an accessible library links and
-files it into the project automatically.
+suggestion files it into the project: a copy already in one of the
+accepter's libraries is linked; otherwise, given a `library_id` the accepter
+can edit, the paper is added there from the suggestion's own metadata and a
+background job (`inbox-pdf`) fetches its legal open-access PDF when there is
+one (respecting `open_access_download_enabled`). The response
+(`SuggestionDecision`) says which happened (`linked` / `added` / `none`),
+names the library, and carries the PDF job. The inbox remembers the chosen
+library per project in the browser.
 
 ### Agent contract
 
@@ -725,6 +731,8 @@ GET  /api/me/sessions          own sign-in sessions (current flagged)
 DELETE /api/me/sessions/{id}   revoke one session
 POST /api/me/sessions/revoke-others   sign out everywhere else
 GET/PUT /api/me/prefs          per-user preferences (PUT is partial)
+GET  /api/me/people            accounts to pick when adding members (all, or only
+                               co-members when `member_directory` is off; admins: all)
 GET  /api/me/notifications     my notifications + unread count (?unread_only, limit)
 GET  /api/me/notifications/unread   unread count (the bell polls this)
 POST /api/me/notifications/read     mark {ids} or {all} read
@@ -792,7 +800,7 @@ GET  /api/projects/{id}/reading-order        papers ranked for the caller to rea
 POST /api/projects/{id}/citations/refresh    editor: fetch references from S2 (job)
 GET  /api/projects/{id}/suggestions?status_filter=
 POST /api/projects/{id}/suggestions          agents: propose papers (idempotent)
-POST /api/projects/{id}/suggestions/{sid}/status
+POST /api/projects/{id}/suggestions/{sid}/status   accept/dismiss; {library_id} adds new papers there
 POST /api/projects/{id}/refresh              discovery refresh job (arXiv, OpenAlex, feeds)
 
 GET/POST/DELETE /api/projects/{id}/feeds     RSS/Atom subscriptions → inbox

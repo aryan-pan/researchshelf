@@ -55,6 +55,14 @@ class JobOut(BaseModel):
     finished_at: str | None = None
 
 
+class PersonOut(BaseModel):
+    id: int
+    name: str
+    email: str
+
+    model_config = {"from_attributes": True}
+
+
 class MemberOut(BaseModel):
     user: UserOut
     role: Role
@@ -651,6 +659,19 @@ class SuggestionBatchResult(BaseModel):
 
 class SuggestionStatusIn(BaseModel):
     status: SuggestionStatus
+    # Where an accepted paper that isn't in any of the caller's libraries yet
+    # gets added. Without it, accepting only links papers already on a shelf.
+    library_id: int | None = None
+
+
+class SuggestionDecision(SuggestionOut):
+    """An accepted suggestion: whether it was linked from a library or newly
+    added to one, and the job fetching its open-access PDF, if any."""
+
+    outcome: Literal["linked", "added", "none"] = "none"
+    library_id: int | None = None
+    library_name: str | None = None
+    pdf_job: JobOut | None = None
 
 
 class PaperPatch(BaseModel):
