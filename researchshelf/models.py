@@ -715,3 +715,18 @@ class NotificationChannel(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     last_sent_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     last_error: Mapped[str] = mapped_column(Text, default="")
+
+
+class RemovedFile(Base):
+    """A PDF whose paper was deleted from a library. Folder scans, watch
+    folders and Zotero syncs skip these hashes so the paper doesn't come back
+    on its own; adding the same file deliberately (upload, attach, fetch)
+    clears the entry."""
+
+    __tablename__ = "removed_files"
+    __table_args__ = (UniqueConstraint("library_id", "file_sha256"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    library_id: Mapped[int] = mapped_column(ForeignKey("libraries.id"), index=True)
+    file_sha256: Mapped[str] = mapped_column(String(64))
+    removed_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)

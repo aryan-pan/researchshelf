@@ -46,6 +46,7 @@ HTTP clients of that same API and run on other machines.
 | `suggest.py` | Inline citation suggestions for the editor: passage → salient terms, ranked on relevance + co-citation + engagement, each with a reason |
 | `integrity.py` | Research integrity sweeps: retraction watch (Crossref `update-to`), preprint→published detection (Crossref title search), external cited-by counts (OpenAlex) |
 | `grobid.py` | GROBID `processReferences` + TEI parsing |
+| `removal.py` | Paper deletion: `delete_paper` (every row that describes a paper, derived files, managed-library files) and the `removed_files` record scans and syncs skip (`removed_hashes`; `forget_removal` when a file is added on purpose). New tables that reference papers must be cleaned up here and in `dedupe._merge_one` |
 | `dedupe.py` | Duplicate grouping (union-find over DOI/arXiv/normalized title) + merge (re-points all FKs) |
 | `bibtex.py` | BibTeX generation; `_citekey` is THE citekey algorithm (deterministic given iteration order) |
 | `exports.py` | CSL-JSON and RIS export |

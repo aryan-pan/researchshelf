@@ -13,6 +13,7 @@ from . import fts
 from .config import Settings
 from .metadata import enrich_from_crossref, extract_local
 from .models import Library, Paper, PaperTag, Tag
+from .removal import forget_removal
 
 UPLOADS_DIR = "uploads"
 ATTACHMENTS_DIR = "attachments"
@@ -114,6 +115,7 @@ def attach_pdf(
     )
     if exists:
         return None
+    forget_removal(db, paper.library_id, file_hash)
     library_root = Path(paper.library.folder_path).resolve()
     dest_root = library_root / UPLOADS_DIR
     dest_root.mkdir(parents=True, exist_ok=True)
@@ -144,6 +146,7 @@ def ingest_pdf(
     )
     if exists:
         return None
+    forget_removal(db, library.id, file_hash)
 
     library_root = Path(library.folder_path).resolve()
     dest_root = library_root / UPLOADS_DIR

@@ -1,10 +1,58 @@
 <script setup>
-defineProps({
+const props = defineProps({
   papers: { type: Array, required: true },
   // Declared emits never reach $attrs, so the parent opts in explicitly.
   removable: { type: Boolean, default: false },
+  // Selection mode: rows toggle a checkbox instead of opening the paper.
+  selecting: { type: Boolean, default: false },
+  selected: { type: Array, default: () => [] },
 })
-const emit = defineEmits(['remove'])
+const emit = defineEmits(['remove', 'update:selected'])
+
+let lastClicked = null
+
+function toggle(paper, event) {
+  const chosen = new Set(props.selected)
+  const ids = props.papers.map((p) => p.id)
+  if (event?.shiftKey && lastClicked !== null && ids.includes(lastClicked)) {
+    // Shift-click selects the whole range, like a file manager.
+    const [from, to] = [ids.indexOf(lastClicked), ids.indexOf(paper.id)].sort((a, b) => a - b)
+    const turnOn = !chosen.has(paper.id)
+    for (const id of ids.slice(from, to + 1)) {
+      if (turnOn) chosen.add(id)
+      else chosen.delete(id)
+    }
+  } else if (chosen.has(paper.id)) {
+    chosen.delete(paper.id)
+  } else {
+    chosen.add(paper.id)
+  }
+  lastClicked = paper.id
+  emit('update:selected', ids.filter((id) => chosen.has(id)))
+}
+
+function rowTag(paper) {
+  if (props.selecting) return 'div'
+  return paper.openable === false ? 'div' : 'router-link'
+}
+
+function rowAttrs(paper) {
+  if (props.selecting) {
+    return {
+      role: 'checkbox',
+      tabindex: 0,
+      'aria-checked': String(props.selected.includes(paper.id)),
+      onClick: (e) => toggle(paper, e),
+      onKeydown: (e) => {
+        if (e.key === ' ' || e.key === 'Enter') {
+          e.preventDefault()
+          toggle(paper, e)
+        }
+      },
+    }
+  }
+  return paper.openable === false ? {} : { to: `/papers/${paper.id}` }
+}
 
 function authorsLine(paper) {
   const authors = paper.authors || []
@@ -18,10 +66,12 @@ function authorsLine(paper) {
   <ul class="paper-list">
     <li v-for="paper in papers" :key="paper.id">
       <component
-        :is="paper.openable === false ? 'div' : 'router-link'"
-        v-bind="paper.openable === false ? {} : { to: `/papers/${paper.id}` }"
-        class="paper-row" :class="{ locked: paper.openable === false }"
+        :is="rowTag(paper)"
+        v-bind="rowAttrs(paper)"
+        class="paper-row"
+        :class="{ locked: paper.openable === false && !selecting, selecting, chosen: selected.includes(paper.id) }"
       >
+        <span v-if="selecting" class="check" aria-hidden="true">{{ selected.includes(paper.id) ? '✓' : '' }}</span>
         <span class="dot" :class="paper.reading_status" :title="paper.reading_status"></span>
         <span class="paper-main">
           <span class="paper-title display">{{ paper.title }}</span>
@@ -52,7 +102,7 @@ function authorsLine(paper) {
             class="badge" :title="`${paper.cited_by_count} citations (OpenAlex)`"
           >❞ {{ paper.cited_by_count }}</span>
           <button
-            v-if="removable"
+            v-if="removable && !selecting"
             class="btn btn-ghost btn-icon remove"
             title="Remove from project"
             @click.prevent="emit('remove', paper)"
@@ -90,6 +140,26 @@ function authorsLine(paper) {
   background: color-mix(in srgb, var(--surface) 60%, var(--surface-2));
 }
 
+.paper-row.selecting { cursor: pointer; user-select: none; }
+.paper-row.chosen {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--surface) 88%, var(--accent));
+}
+.paper-row:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.check {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  border: 1.5px solid var(--border-strong);
+  border-radius: 5px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 13px;
+  font-weight: 700;
+  color: #fff;
+}
+.chosen .check { background: var(--accent); border-color: var(--accent); }
 .paper-main { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
 .paper-tags { display: flex; gap: 5px; flex-wrap: wrap; margin-top: 2px; }
 .snippet {

@@ -14,6 +14,7 @@ from ..deps import (
     get_current_user,
     get_db,
     get_library_with_role,
+    get_project_with_role,
     get_settings_dep,
     resolve_token,
 )
@@ -26,6 +27,7 @@ from ..ingest import (
     unique_destination,
 )
 from ..models import (
+    Collection,
     CollectionPaper,
     Note,
     Paper,
@@ -34,6 +36,7 @@ from ..models import (
     PaperOcr,
     PaperReference,
     PaperTag,
+    ProjectPaper,
     ReadingState,
     RetractionStatus,
     Role,
@@ -41,12 +44,15 @@ from ..models import (
     Tag,
     User,
 )
+from ..removal import delete_paper
 from ..schemas import (
     JobOut,
     NoteIn,
     NoteOut,
     OcrStatusOut,
     PaperAudioOut,
+    PaperBulkIn,
+    PaperBulkResult,
     PaperFileOut,
     PaperLinks,
     PaperOcrOut,
@@ -692,3 +698,134 @@ def dismiss_published_update(
     if update is not None:
         update.status = SuggestionStatus.dismissed
         db.commit()
+
+
+@router.delete("/{paper_id}", status_code=204)
+def delete_one_paper(
+    paper_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+    settings: Settings = Depends(get_settings_dep),
+):
+    """Delete a paper with its highlights, notes, tags and derived files.
+    Library editors may delete. Files in a folder the user chose stay on
+    disk and won't be re-imported by scans."""
+    paper = _get_paper(db, user, paper_id, Role.editor)
+    delete_paper(db, paper, settings.data_dir)
+    db.commit()
+
+
+_BULK_ROLE = {
+    "delete": Role.editor,
+    "set_status": Role.viewer,
+    "add_tags": Role.editor,
+    "remove_tags": Role.editor,
+    "add_to_collection": Role.editor,
+    "remove_from_collection": Role.editor,
+    "add_to_project": Role.viewer,
+    # Project editors may drop any paper from their project, including ones
+    # from libraries they can't open.
+    "remove_from_project": None,
+}
+
+
+@router.post("/bulk", response_model=PaperBulkResult)
+def bulk_papers(
+    req: PaperBulkIn,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+    settings: Settings = Depends(get_settings_dep),
+):
+    """Apply one action to many papers in a single transaction. Every paper
+    must exist and allow the action, otherwise nothing changes (404)."""
+    ids = list(dict.fromkeys(req.paper_ids))
+    papers = {p.id: p for p in db.scalars(select(Paper).where(Paper.id.in_(ids)))}
+    if len(papers) != len(ids):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Some papers were not found")
+    checked: set[int] = set()
+    for paper in papers.values():
+        if _BULK_ROLE[req.action] is not None and paper.library_id not in checked:
+            get_library_with_role(db, user, paper.library_id, _BULK_ROLE[req.action])
+            checked.add(paper.library_id)
+    ordered = [papers[i] for i in ids]
+
+    if req.action == "delete":
+        for paper in ordered:
+            delete_paper(db, paper, settings.data_dir)
+    elif req.action == "set_status":
+        if req.status is None:
+            raise HTTPException(422, "Choose a reading status.")
+        states = {
+            s.paper_id: s
+            for s in db.scalars(
+                select(ReadingState).where(
+                    ReadingState.user_id == user.id, ReadingState.paper_id.in_(ids)
+                )
+            )
+        }
+        for paper in ordered:
+            state = states.get(paper.id)
+            if state is None:
+                db.add(ReadingState(user_id=user.id, paper_id=paper.id, status=req.status))
+            else:
+                state.status = req.status
+    elif req.action in ("add_tags", "remove_tags"):
+        wanted = [" ".join(t.split()) for t in req.tags if t.strip()]
+        if not wanted:
+            raise HTTPException(422, "Enter at least one tag.")
+        lowered = {t.lower() for t in wanted}
+        for paper in ordered:
+            current = list(
+                db.scalars(
+                    select(Tag.name)
+                    .join(PaperTag, PaperTag.tag_id == Tag.id)
+                    .where(PaperTag.paper_id == paper.id)
+                )
+            )
+            if req.action == "add_tags":
+                names = current + wanted
+            else:
+                names = [t for t in current if t.lower() not in lowered]
+            set_paper_tags(db, paper, names)
+    elif req.action in ("add_to_collection", "remove_from_collection"):
+        collection = db.get(Collection, req.collection_id) if req.collection_id else None
+        if collection is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "Collection not found")
+        get_library_with_role(db, user, collection.library_id, Role.editor)
+        if any(p.library_id != collection.library_id for p in ordered):
+            raise HTTPException(422, "A collection can only hold papers from its own library.")
+        links = {
+            link.paper_id: link
+            for link in db.scalars(
+                select(CollectionPaper).where(
+                    CollectionPaper.collection_id == collection.id,
+                    CollectionPaper.paper_id.in_(ids),
+                )
+            )
+        }
+        for paper in ordered:
+            if req.action == "add_to_collection" and paper.id not in links:
+                db.add(CollectionPaper(collection_id=collection.id, paper_id=paper.id))
+            elif req.action == "remove_from_collection" and paper.id in links:
+                db.delete(links[paper.id])
+    else:
+        if req.project_id is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "Project not found")
+        project = get_project_with_role(db, user, req.project_id, Role.editor)
+        links = {
+            link.paper_id: link
+            for link in db.scalars(
+                select(ProjectPaper).where(
+                    ProjectPaper.project_id == project.id, ProjectPaper.paper_id.in_(ids)
+                )
+            )
+        }
+        if req.action == "remove_from_project" and len(links) != len(ordered):
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "Some papers are not in this project")
+        for paper in ordered:
+            if req.action == "add_to_project" and paper.id not in links:
+                db.add(ProjectPaper(project_id=project.id, paper_id=paper.id))
+            elif req.action == "remove_from_project" and paper.id in links:
+                db.delete(links[paper.id])
+    db.commit()
+    return PaperBulkResult(action=req.action, count=len(ordered))

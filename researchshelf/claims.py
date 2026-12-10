@@ -49,6 +49,11 @@ def delete_annotation_evidence(db: Session, annotation_id: int) -> None:
         db.delete(link)
 
 
+def delete_paper_evidence(db: Session, paper_id: int) -> None:
+    for link in db.scalars(select(ClaimEvidence).where(ClaimEvidence.paper_id == paper_id)):
+        db.delete(link)
+
+
 def repoint_paper_evidence(db: Session, keep_id: int, merged_id: int) -> None:
     """Whole-paper links follow a merged duplicate to the keeper; a claim
     that already cites the keeper keeps its own link and drops the other.
