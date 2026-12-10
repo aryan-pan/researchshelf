@@ -4,6 +4,7 @@ import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from 'vu
 import { api, currentUser } from '../api.js'
 import AdvancedPage from './settings/AdvancedPage.vue'
 import AgentsPage from './settings/AgentsPage.vue'
+import AiPage from './settings/AiPage.vue'
 import DataPage from './settings/DataPage.vue'
 import ApiKeysPage from './settings/ApiKeysPage.vue'
 import NotificationsPage from './settings/NotificationsPage.vue'
@@ -29,6 +30,7 @@ const ACCOUNT_COMPONENTS = {
   password: PasswordPage,
   sessions: SessionsPage,
   notifications: NotificationsPage,
+  ai: AiPage,
   'api-keys': ApiKeysPage,
   agents: AgentsPage,
   workspaces: WorkspacesPage,
