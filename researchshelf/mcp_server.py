@@ -399,6 +399,23 @@ def build_server(
             "title": title, "body_md": body_md, "kind": kind, "project_id": project_id,
         })
 
+    @mcp.tool()
+    async def list_project_tasks(project_id: int) -> list[dict]:
+        """The project's task board: each task's title, status (todo, doing,
+        done), assignee, due date and linked paper."""
+        return await get(f"/api/projects/{project_id}/tasks")
+
+    @mcp.tool()
+    async def add_project_task(
+        project_id: int, title: str, notes: str = "", due: str = "",
+        paper_id: int | None = None,
+    ) -> dict:
+        """Add a task to the project's board (due as YYYY-MM-DD). Needs
+        editor rights on the project."""
+        return await send("POST", f"/api/projects/{project_id}/tasks", {
+            "title": title, "notes": notes, "due": due, "paper_id": paper_id,
+        })
+
     # ------------------------------------------------------------ writing
 
     @mcp.tool()
