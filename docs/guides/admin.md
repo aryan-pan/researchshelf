@@ -45,7 +45,8 @@ page generates ready-to-paste commands with a fresh key filled in.
 - **Identity**: server name (rebrands the header and sign-in page),
   open/closed self-registration.
 - **External calls**, each toggleable: Crossref enrichment, arXiv +
-  OpenAlex discovery. A **contact email** joins OpenAlex/Unpaywall
+  OpenAlex discovery, funded-award search (NIH RePORTER, NSF), ORCID
+  publication import. A **contact email** joins OpenAlex/Unpaywall
   requests for their faster "polite" pools.
 - **Integrations**: GROBID URL for offline reference extraction;
   publisher metadata API keys (Elsevier, Springer Nature, IEEE Xplore —

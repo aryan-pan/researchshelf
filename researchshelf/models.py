@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 from sqlalchemy import (
     DateTime,
     Enum,
+    Float,
     ForeignKey,
     Integer,
     LargeBinary,
@@ -1390,3 +1391,54 @@ class RobConsensus(Base):
     overall: Mapped[str | None] = mapped_column(String(20), nullable=True)
     decided_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     decided_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
+
+
+class Grant(Base):
+    """A funding application tracked in a project: funder, call, amount,
+    deadline and where it stands."""
+
+    __tablename__ = "grants"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id"), index=True)
+    title: Mapped[str] = mapped_column(String(300))
+    funder: Mapped[str] = mapped_column(String(200), default="")
+    programme: Mapped[str] = mapped_column(String(300), default="")
+    amount: Mapped[float | None] = mapped_column(Float, nullable=True)
+    currency: Mapped[str] = mapped_column(String(3), default="USD")
+    # idea | drafting | submitted | awarded | declined | withdrawn
+    status: Mapped[str] = mapped_column(String(12), default="idea")
+    deadline: Mapped[str] = mapped_column(String(10), default="")  # YYYY-MM-DD or ""
+    decision_date: Mapped[str] = mapped_column(String(10), default="")
+    lead_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    link: Mapped[str] = mapped_column(String(1000), default="")
+    notes: Mapped[str] = mapped_column(Text, default="")
+    created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
+
+
+class CalendarFeed(Base):
+    """A member's private calendar subscription: the feed URL carries a
+    secret whose hash is kept here; rotating replaces it."""
+
+    __tablename__ = "calendar_feeds"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), unique=True)
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    last_fetched_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+
+class UserOrcid(Base):
+    """A member's ORCID iD and the library their publications are filed in."""
+
+    __tablename__ = "user_orcids"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), unique=True)
+    orcid: Mapped[str] = mapped_column(String(19))
+    name: Mapped[str] = mapped_column(String(300), default="")
+    library_id: Mapped[int | None] = mapped_column(ForeignKey("libraries.id"), nullable=True)
+    imported_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
