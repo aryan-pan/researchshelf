@@ -426,12 +426,18 @@ def create_paper(
     library = get_library_with_role(db, user, library_id, Role.editor)
     if req.item_type not in itemtypes.TYPES:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Unknown item type")
+    try:
+        details = itemtypes.check_typed_fields(req.details)
+    except ValueError as exc:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_ENTITY, itemtypes.field_error("isbn", str(exc))
+        ) from exc
     paper = create_fileless(db, library, req.model_dump(), source="manual")
     if paper is None:
         raise HTTPException(409, "A paper with this DOI/arXiv id is already in the library.")
     if req.tags:
         set_paper_tags(db, paper, req.tags)
-    itemtypes.set_details(db, paper, req.item_type, req.details)
+    itemtypes.set_details(db, paper, req.item_type, details)
     db.commit()
     db.refresh(paper)
     return paper_out(db, paper)

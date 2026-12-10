@@ -603,7 +603,13 @@ type. Types arrive from every way in: Crossref's `type` when adding by DOI
 (a book DOI becomes a Book with its publisher and ISBN), arXiv adds are
 preprints, reference files and Zotero keep theirs, and Zotero items
 without a PDF (books, web pages, datasets) import as metadata-only
-entries by default. Exports follow the type: `@book`/`@incollection`/
+entries by default. An ISBN a person types (creating an entry by hand
+or editing one) is checked before anything is saved: ISBN-10 or ISBN-13,
+spaces and hyphens allowed, the check digit verified, stored as compact
+digits with a final `X` upper-cased; a bad one is a 422 on `details.isbn`
+and nothing in that request is saved. Only a changed value is checked, so
+ISBNs that imports keep as their source gave them (Zotero and publishers
+can list several) still save through unrelated edits. Exports follow the type: `@book`/`@incollection`/
 `@phdthesis`/`@mastersthesis`/`@techreport`/`@misc` with the venue in the
 field that type uses (`booktitle`, `school`, `institution`,
 `howpublished`), CSL types `book`/`chapter`/`thesis`/`dataset`/

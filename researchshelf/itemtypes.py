@@ -13,6 +13,7 @@ those formats, Zotero and Crossref use.
 """
 
 import json
+import re
 from dataclasses import dataclass
 
 from sqlalchemy import select
@@ -100,6 +101,49 @@ def clean_fields(item_type: str, values: dict) -> dict[str, str]:
             if text:
                 out[key] = text[:1000]
     return out
+
+
+_ISBN_SEPARATORS = re.compile(r"[\s\-\u2010\u2011]")
+
+
+def normalize_isbn(value: str) -> str:
+    """A typed ISBN-10 or ISBN-13 as compact digits, a final ISBN-10 ``x``
+    upper-cased. Raises ValueError with a message a person can act on."""
+    text = _ISBN_SEPARATORS.sub("", value).upper()
+    if re.fullmatch(r"\d{9}[\dX]", text):
+        total = sum((10 - i) * (10 if c == "X" else int(c)) for i, c in enumerate(text))
+        if total % 11:
+            raise ValueError("That ISBN-10's check digit doesn't match. Check for a typo.")
+        return text
+    if re.fullmatch(r"\d{13}", text):
+        if not text.startswith(("978", "979")):
+            raise ValueError("An ISBN-13 starts with 978 or 979.")
+        total = sum(int(c) * (3 if i % 2 else 1) for i, c in enumerate(text[:12]))
+        if (10 - total % 10) % 10 != int(text[12]):
+            raise ValueError("That ISBN-13's check digit doesn't match. Check for a typo.")
+        return text
+    raise ValueError(
+        "An ISBN has 10 digits (the last may be X) or 13 digits; spaces and hyphens are fine."
+    )
+
+
+def check_typed_fields(fields: dict | None, current: dict | None = None) -> dict | None:
+    """Validate and normalize fields a person typed (a manual create or edit).
+    Only a changed value is checked, so an imported value that doesn't meet
+    the rules (two ISBNs from Zotero, say) still saves through unrelated
+    edits; an empty value clears as before. Raises ValueError naming the
+    problem; nothing should be saved then."""
+    if not fields or fields.get("isbn") is None:
+        return fields
+    text = str(fields["isbn"]).strip()
+    if not text or text == str((current or {}).get("isbn", "")).strip():
+        return fields
+    return {**fields, "isbn": normalize_isbn(text)}
+
+
+def field_error(field: str, message: str) -> list[dict]:
+    """A 422 detail in FastAPI's shape, so the web client shows it on the field."""
+    return [{"loc": ["body", "details", field], "msg": message, "type": "value_error"}]
 
 
 # ---------------------------------------------------------------- storage

@@ -123,6 +123,16 @@ def patch_paper(
     details = updates.pop("details", None)
     if item_type is not None and item_type not in itemtypes.TYPES:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Unknown item type")
+    if details:
+        _, current = itemtypes.type_and_fields(
+            itemtypes.details_for(db, [paper.id]).get(paper.id)
+        )
+        try:
+            details = itemtypes.check_typed_fields(details, current)
+        except ValueError as exc:
+            raise HTTPException(
+                status.HTTP_422_UNPROCESSABLE_ENTITY, itemtypes.field_error("isbn", str(exc))
+            ) from exc
     for field, value in updates.items():
         setattr(paper, field, value)
     if item_type is not None or details:

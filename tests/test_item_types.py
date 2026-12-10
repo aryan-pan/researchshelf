@@ -257,3 +257,130 @@ def test_deleting_a_paper_removes_its_details(client: TestClient, admin_token: s
         assert db.query(PaperDetail).filter(PaperDetail.paper_id == book["id"]).count() == 0
     fresh = _create(client, admin_token, library_id, title="Next Paper")
     assert fresh["item_type"] == "article" and fresh["details"] == {}
+
+
+# ---------------------------------------------------------------- ISBNs (#58)
+
+
+def _isbn_error(resp) -> str:
+    assert resp.status_code == 422, resp.text
+    detail = resp.json()["detail"]
+    assert detail[0]["loc"][-1] == "isbn"
+    return detail[0]["msg"]
+
+
+def test_typed_isbns_are_validated_and_normalized(
+    client: TestClient, admin_token: str, tmp_path: Path
+):
+    library_id = _library(client, admin_token, tmp_path)
+    for typed, stored in (
+        ("978-0-306-40615-7", "9780306406157"),   # ISBN-13 with hyphens
+        ("0 306 40615 2", "0306406152"),          # ISBN-10 with spaces
+        ("0-8044-2957-x", "080442957X"),          # ISBN-10 ending in a lowercase x
+    ):
+        book = _create(client, admin_token, library_id, title=f"Book {typed}",
+                       item_type="book", details={"isbn": typed})
+        assert book["details"]["isbn"] == stored
+        again = client.get(f"/api/papers/{book['id']}", headers=auth(admin_token)).json()
+        assert again["details"]["isbn"] == stored
+
+    for typed, says in (
+        ("9780306406158", "check digit"),
+        ("0306406153", "check digit"),
+        ("9771234567898", "978 or 979"),
+        ("12345", "10 digits"),
+        ("97803064061X7", "10 digits"),
+    ):
+        resp = client.post(
+            f"/api/libraries/{library_id}/papers",
+            json={"title": "Typo", "item_type": "book", "details": {"isbn": typed}},
+            headers=auth(admin_token),
+        )
+        assert says in _isbn_error(resp)
+    titles = [p["title"] for p in client.get(
+        f"/api/libraries/{library_id}/papers", headers=auth(admin_token)).json()]
+    assert "Typo" not in titles
+
+
+def test_isbn_edits_keep_partial_update_semantics(
+    client: TestClient, admin_token: str, tmp_path: Path
+):
+    from test_api import create_member
+
+    library_id = _library(client, admin_token, tmp_path)
+    book = _create(client, admin_token, library_id, title="Original Title", item_type="book",
+                   details={"isbn": "9780306406157", "publisher": "Plenum"})
+
+    def patch(body, token=admin_token):
+        return client.patch(f"/api/papers/{book['id']}", json=body, headers=auth(token))
+
+    # An invalid ISBN saves nothing from the same request.
+    resp = patch({"title": "Changed Title", "details": {"isbn": "9780306406158",
+                                                         "publisher": "Elsewhere"}})
+    _isbn_error(resp)
+    current = client.get(f"/api/papers/{book['id']}", headers=auth(admin_token)).json()
+    assert current["title"] == "Original Title"
+    assert current["details"] == {"isbn": "9780306406157", "publisher": "Plenum"}
+
+    # Omitted: unchanged. Replaced: normalized. Empty: cleared.
+    assert patch({"details": {"publisher": "Plenum Press"}}).json()["details"]["isbn"] == (
+        "9780306406157"
+    )
+    assert patch({"details": {"isbn": "0-306-40615-2"}}).json()["details"]["isbn"] == "0306406152"
+    assert "isbn" not in patch({"details": {"isbn": ""}}).json()["details"]
+
+    # Library permissions are unchanged: a viewer can't edit, valid ISBN or not.
+    viewer = create_member(client, admin_token, "isbn-viewer@lab.edu")
+    client.post(f"/api/libraries/{library_id}/members",
+                json={"email": "isbn-viewer@lab.edu", "role": "viewer"}, headers=auth(admin_token))
+    assert patch({"details": {"isbn": "9780306406157"}}, token=viewer).status_code == 403
+
+
+def test_imported_isbns_are_kept_and_survive_unrelated_edits(
+    client: TestClient, admin_token: str, tmp_path: Path
+):
+    """Imports keep what the source said (Zotero and publishers can list
+    several ISBNs). Validation only applies to a value a person changes."""
+    library_id = _library(client, admin_token, tmp_path)
+    bib = rb"""
+@book{legacy2001,
+  title = {Two Printings},
+  author = {Some Author},
+  year = {2001},
+  isbn = {9780306406157 0306406152},
+}
+"""
+    resp = client.post(
+        f"/api/libraries/{library_id}/import/references",
+        files={"file": ("refs.bib", bib, "text/plain")}, headers=auth(admin_token),
+    )
+    assert wait_job(client, admin_token, resp.json())["added"] == 1
+    paper = client.get(f"/api/libraries/{library_id}/papers", headers=auth(admin_token)).json()[0]
+    legacy = paper["details"]["isbn"]
+    assert legacy == "9780306406157 0306406152"
+
+    # The paper page sends every field back on save; an untouched ISBN passes.
+    resp = client.patch(
+        f"/api/papers/{paper['id']}",
+        json={"title": "Two Printings, Revised", "details": {**paper["details"]}},
+        headers=auth(admin_token),
+    )
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["details"]["isbn"] == legacy
+    # Changing it means typing one valid ISBN.
+    resp = client.patch(f"/api/papers/{paper['id']}", json={"details": {"isbn": legacy + "1"}},
+                        headers=auth(admin_token))
+    _isbn_error(resp)
+
+
+def test_exports_keep_the_isbn(client: TestClient, admin_token: str, tmp_path: Path):
+    library_id = _library(client, admin_token, tmp_path)
+    _create(client, admin_token, library_id, title="Exported Book", authors=["A Writer"],
+            year=2000, item_type="book", details={"isbn": "978-0-306-40615-7"})
+    bib = client.get(f"/api/libraries/{library_id}/export.bib", headers=auth(admin_token)).text
+    assert "isbn = {9780306406157}" in bib
+    csl = json.loads(client.get(
+        f"/api/libraries/{library_id}/export.csl.json", headers=auth(admin_token)).text)
+    assert csl[0]["ISBN"] == "9780306406157"
+    ris = client.get(f"/api/libraries/{library_id}/export.ris", headers=auth(admin_token)).text
+    assert "SN  - 9780306406157" in ris
