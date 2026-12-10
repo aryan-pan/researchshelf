@@ -369,6 +369,26 @@ PUT  /api/annotations/{id}/image             author: the area's PNG snapshot
 GET  /api/annotations/{id}/image             the snapshot (anyone who can see the highlight)
 ```
 
+## Reader extras: text view, transcription, side by side
+
+- **Text view**: `GET /api/papers/{id}/text` returns the paper's text as
+  paragraphs per page (lines rejoined, hyphenated breaks healed), from the
+  same per-page extraction the passage index uses, falling back to OCR
+  text. It is cached under `data_dir/text/` keyed by the file's hash, so a
+  changed file is re-extracted, and removed when a duplicate is merged
+  away. Typeface, size, spacing and tint are per-member preferences
+  (`reader_text_*`).
+- **Area transcription**: `POST /api/papers/{id}/transcribe` (multipart:
+  a PNG `file` cropped in the browser from the rendered page, at most
+  5 MB, and `target` `latex` or `csv`) is a job that asks the caller's
+  model, image attached, for LaTeX or CSV only, and reports `{text}` or a
+  readable error. Images go to every provider in its own format
+  (Anthropic image blocks, OpenAI `image_url` data URLs, Ollama
+  `images`, Responses `input_image` for a ChatGPT plan).
+- **Side by side**: `/compare/{a}/{b}` shows two reader panes (iframes of
+  the reader with `?pane=1`, which hides the way back), entered from a
+  resolved citation's popover.
+
 ## AI models and “Explain this”
 
 Every AI feature (explanations, summaries, flashcards, questions, drafts)
@@ -419,6 +439,8 @@ POST   /api/me/ai/chatgpt/start          {url, redirect_uri} to open for the Cha
 POST   /api/me/ai/chatgpt/finish         {url}: the address the sign-in ended on
 GET    /api/me/ai/chatgpt/models         models my plan may use
 POST   /api/papers/{id}/explain          202 job: {text, mode, page, language} → {answer}
+GET    /api/papers/{id}/text             reflowable text: {pages: [{page, paragraphs}]}
+POST   /api/papers/{id}/transcribe       202 job: multipart {file: PNG, target: latex|csv} → {text}
 ```
 
 ## Study tools: summaries and flashcards
@@ -1546,6 +1568,11 @@ many cite them and added by identifier in one click).
 - Team tools in projects, hidden until used: a task board, milestones
   with supervisor sign-off, a reading group (journal club) with RSVPs,
   and a wiki with page history.
+
+- Reader extras: a reflowable text view with reading-comfort options
+  (typeface incl. an easier-to-read one, size, spacing, tint), equations
+  to LaTeX and tables to CSV from an area box, and reading a cited paper
+  side by side.
 
 - AI connections and Explain this: Claude and OpenAI API keys for the
   server's model, members' own Claude or OpenAI keys or ChatGPT plan

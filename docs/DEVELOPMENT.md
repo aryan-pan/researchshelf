@@ -57,6 +57,7 @@ HTTP clients of that same API and run on other machines.
 | `llm.py` | AI client: providers (ollama / openai_compatible / openai / anthropic, plus a member's chatgpt plan), `for_user` (lays a member's own connection over the server settings as `member_ai_*`), `chat_config`, `readiness`, `is_remote` (disclosure), key masking, `embed` (always the server's endpoint); `_post_json` and `_anthropic_message` (official SDK) are the network calls |
 | `chatgpt.py` | A member's ChatGPT plan: Sign in with ChatGPT (PKCE, agent registration, pasted loopback callback), token refresh and revocation, model list, Responses API streaming; `_post_form`, `_get_json`, `_stream` are the network calls |
 | `teamwork.py` | Project team tools: counts (which tools are in use), serializers with linked-paper redaction, wiki slugs and revisions, lifecycle hooks for project delete and duplicate merge |
+| `readerview.py` | Reader extras: per-page paragraphs for the text view (cached under `data_dir/text/` by file hash), area-snapshot transcription to LaTeX or CSV via `llm.complete(..., image=)` |
 | `explain.py` | “Explain this” in the reader: page-context gathering and the explain/define/simplify/translate prompts |
 | `semantic.py` | Passages (`paper_chunks`, page-tagged, rebuilt on file change), embeddings and paper vectors, cosine search/similar, retrieval for questions (semantic or BM25 fallback), grounded answers with `[n]` citation checking, background indexer |
 | `drafting.py` | Grounded related-work drafts: paper selection via `papers_with_citekeys`, the caller's own notes/highlights as context, post-generation citation grounding |
@@ -77,7 +78,7 @@ HTTP clients of that same API and run on other machines.
 | `connector.py` | Zotero browser-connector relay CLI (port 23119 protocol → REST API) |
 | `mcp_server.py` | MCP server CLI (FastMCP tools → REST API) |
 | `bibliography.py` | A paper's own reference section → cached entries (`PaperBibliography`, job-built, keyed to the PDF hash); in-text marker → entry mapping (numbered; unique surname+year); entry → work via `match_keys`, scoped to the caller's libraries |
-| `routers/` | `auth`, `libraries` (+`collections_router`), `papers` (+`attachments_router`), `annotations`, `projects`, `manuscripts`, `me`, `notifications`, `notebook`, `review` (domain, protocol, screening, PRISMA, matrix), `semantic` (search, similar, index, ask), `manuscript_history` (styles, versions, comments, submissions), `alerts` (feed, follows, citation watches), `study` (summaries, flashcards), `ai` (members' AI connections, explain), `team` (tasks, milestones, reading group, wiki), `sso` (sign-on start, callback, exchange), `data` (exports, backups), `admin` |
+| `routers/` | `auth`, `libraries` (+`collections_router`), `papers` (+`attachments_router`), `annotations`, `projects`, `manuscripts`, `me`, `notifications`, `notebook`, `review` (domain, protocol, screening, PRISMA, matrix), `semantic` (search, similar, index, ask), `manuscript_history` (styles, versions, comments, submissions), `alerts` (feed, follows, citation watches), `study` (summaries, flashcards), `ai` (members' AI connections, explain), `team` (tasks, milestones, reading group, wiki), `reader` (text view, area transcription), `sso` (sign-on start, callback, exchange), `data` (exports, backups), `admin` |
 
 ## Frontend map (`web/src/`)
 
@@ -99,7 +100,7 @@ HTTP clients of that same API and run on other machines.
   tokens (`var(--surface)`, `--text-2`, `--accent`, …).
 - `router.js` — routes; `meta: { bare: true }` hides the app chrome
   (login, reader, manuscript editor).
-- `views/` — one file per screen: Home, Library, Paper, Reader, Project,
+- `views/` — one file per screen: Home, Library, Paper, Reader (+ Compare, two reader panes), Project,
   Manuscript, Notebook, Alerts (For you), Study, Settings, Login. `components/` — Modal, PaperList,
   CitationGraph (zoom/pan view; clustering, layout and label placement
   are pure functions in `components/graph/layout.js`), CitationGaps,
