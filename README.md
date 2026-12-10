@@ -44,6 +44,8 @@ primitive — not an add-on.
 - **Systematic reviews in any project**: protocol, blind two-reviewer
   screening with conflicts and agreement, PRISMA diagram, a literature
   matrix, and field presets (PubMed for biomedical and psychology)
+- **Install it like an app**: add it to your phone or desktop, save papers
+  to read offline, and get notifications from your browser
 - **Study what you read**: box a figure or equation as an area
   highlight, get a structured summary of a paper, and turn highlights
   into flashcards reviewed with spaced repetition (exports to Anki)
