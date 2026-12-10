@@ -436,6 +436,8 @@ class Prefs(BaseModel):
     reader_text_font: Literal["serif", "sans", "readable"] = "serif"
     reader_text_spacing: Literal["normal", "wide"] = "normal"
     reader_text_tint: Literal["none", "sepia", "blue", "green"] = "none"
+    # Papers to finish a week; 0 = no goal (nothing shown).
+    reading_goal_per_week: int = Field(default=0, ge=0, le=50)
     # Manuscript editor
     editor_default_mode: Literal["rich", "latex"] = "rich"
     editor_font_size: Literal["small", "default", "large", "x-large"] = "default"
@@ -1297,8 +1299,21 @@ class ZoteroUploadBatch(BaseModel):
     received: int
 
 
+class ReadingWeek(BaseModel):
+    week_start: str
+    read: int
+
+
+class ReadingGoalOut(BaseModel):
+    goal: int
+    read_this_week: int
+    weeks: list[ReadingWeek]
+
+
 class ExportRequest(BaseModel):
     include_pdfs: bool = False
+    # Also write vault/: Markdown notes for Obsidian or Logseq.
+    vault: bool = False
 
 
 class ExportInfo(BaseModel):
