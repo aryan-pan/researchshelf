@@ -6,12 +6,12 @@ import io
 from pathlib import Path
 
 from pypdf import PdfReader, PdfWriter
-from pypdf.annotations import Highlight
+from pypdf.annotations import Highlight, Rectangle
 from pypdf.generic import ArrayObject, FloatObject, NameObject, TextStringObject
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from .models import Annotation, AnnotationComment, Paper
+from .models import Annotation, AnnotationArea, AnnotationComment, Paper
 
 COLOR_HEX = {"yellow": "facc15", "green": "4ade80", "blue": "60a5fa", "pink": "f472b6"}
 
@@ -22,6 +22,12 @@ def annotated_pdf(db: Session, paper: Paper, pdf_path: Path) -> bytes:
         .where(Annotation.paper_id == paper.id)
         .order_by(Annotation.page, Annotation.id)
     ).all()
+
+    areas = set(db.scalars(
+        select(AnnotationArea.annotation_id).where(
+            AnnotationArea.annotation_id.in_([a.id for a in annotations])
+        )
+    )) if annotations else set()
 
     reader = PdfReader(pdf_path)
     writer = PdfWriter()
@@ -59,12 +65,16 @@ def annotated_pdf(db: Session, paper: Paper, pdf_path: Path) -> bytes:
         note_lines = [f"{c.user.name}: {c.content}" for c in comments]
         contents = "\n".join(note_lines)
 
-        highlight = Highlight(
-            rect=(x0, y0, x1, y1),
-            quad_points=ArrayObject(FloatObject(v) for v in quads),
-            highlight_color=COLOR_HEX.get(annotation.color, "facc15"),
-            printing=True,
-        )
+        color = COLOR_HEX.get(annotation.color, "facc15")
+        if annotation.id in areas:
+            highlight = Rectangle(rect=(x0, y0, x1, y1), border_color=color)
+        else:
+            highlight = Highlight(
+                rect=(x0, y0, x1, y1),
+                quad_points=ArrayObject(FloatObject(v) for v in quads),
+                highlight_color=color,
+                printing=True,
+            )
         highlight[NameObject("/T")] = TextStringObject(annotation.user.name)
         if contents:
             highlight[NameObject("/Contents")] = TextStringObject(contents)

@@ -7,6 +7,9 @@ import { prefs } from '../prefs.js'
 import ItemFields from '../components/ItemFields.vue'
 import NotebookCards from '../components/NotebookCards.vue'
 import AskPanel from '../components/AskPanel.vue'
+import PaperSummary from '../components/PaperSummary.vue'
+import PaperFlashcards from '../components/PaperFlashcards.vue'
+import { loadSemanticStatus, semanticStatus } from '../semantic.js'
 import { loadItemTypes, typeInfo, typeLabel } from '../itemTypes.js'
 
 const props = defineProps({ id: String })
@@ -440,6 +443,7 @@ onMounted(loadItemTypes)
 const backlinks = ref([])
 const similar = ref([])
 const alertsOn = ref(false)
+loadSemanticStatus()
 const citationWatch = ref(null)
 onMounted(async () => {
   const status = await api('/api/me/alerts/status').catch(() => null)
@@ -790,6 +794,9 @@ async function saveEdit() {
         placeholder="Markdown. Private to you — exports into your library-wide notes document."
       />
     </section>
+
+    <PaperSummary :paper-id="paper.id" :can-edit="canEdit" />
+    <PaperFlashcards :paper-id="paper.id" :llm-ready="!!semanticStatus?.ask_ready" />
 
     <section class="card block">
       <div class="block-head">

@@ -176,9 +176,9 @@ export function saveBlob(blob, filename) {
   setTimeout(() => URL.revokeObjectURL(link.href), 1000)
 }
 
-export async function apiForm(path, formData) {
+export async function apiForm(path, formData, method = 'POST') {
   const resp = await fetch(path, {
-    method: 'POST',
+    method,
     headers: { Authorization: `Bearer ${token.value}` },
     body: formData,
   })

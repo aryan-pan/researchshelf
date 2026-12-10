@@ -44,6 +44,9 @@ primitive — not an add-on.
 - **Systematic reviews in any project**: protocol, blind two-reviewer
   screening with conflicts and agreement, PRISMA diagram, a literature
   matrix, and field presets (PubMed for biomedical and psychology)
+- **Study what you read**: box a figure or equation as an area
+  highlight, get a structured summary of a paper, and turn highlights
+  into flashcards reviewed with spaced repetition (exports to Anki)
 - **For you**: follow authors, get alerts when new work cites your papers,
   and recommendations from what you read — anything already on your
   shelf left out
