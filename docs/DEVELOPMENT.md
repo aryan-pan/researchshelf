@@ -57,6 +57,8 @@ HTTP clients of that same API and run on other machines.
 | `llm.py` | Writing-assistant client: providers (ollama / openai_compatible), `readiness`, `is_remote` (disclosure), key masking, `embed` (embedding model on the same endpoint); `_post_json` is the one network call |
 | `semantic.py` | Passages (`paper_chunks`, page-tagged, rebuilt on file change), embeddings and paper vectors, cosine search/similar, retrieval for questions (semantic or BM25 fallback), grounded answers with `[n]` citation checking, background indexer |
 | `drafting.py` | Grounded related-work drafts: paper selection via `papers_with_citekeys`, the caller's own notes/highlights as context, post-generation citation grounding |
+| `citestyles.py` | Citation styles (author-year default, APA, Chicago, Harvard, IEEE, Vancouver): in-text labels, reference entries, numeric ordering, natbib `.bst`; per-manuscript style row |
+| `manuscript_history.py` | Manuscript versions (session folding, pruning, named/sent versions, restore), submission status changes and timeline, reviewer-point splitting, the response-to-reviewers letter, manuscript-delete cleanup |
 | `richtext.py` | Rich-text (Markdown) manuscripts: mode table helpers, Markdown parse, Markdown→LaTeX, .docx render (optional `python-docx`) |
 | `itemtypes.py` | THE item-type table (book, chapter, thesis, dataset, …): labels, venue label and fields per type, mappings to/from BibTeX, CSL-JSON, RIS, Zotero and Crossref; `paper_details` storage (`set_details`, `details_for`, `decorate` for outputs) |
 | `domains.py` | Project field presets (`DOMAINS`): discovery sources, suggested matrix columns, exclusion reasons, citation style, review-first |
@@ -68,7 +70,7 @@ HTTP clients of that same API and run on other machines.
 | `connector.py` | Zotero browser-connector relay CLI (port 23119 protocol → REST API) |
 | `mcp_server.py` | MCP server CLI (FastMCP tools → REST API) |
 | `bibliography.py` | A paper's own reference section → cached entries (`PaperBibliography`, job-built, keyed to the PDF hash); in-text marker → entry mapping (numbered; unique surname+year); entry → work via `match_keys`, scoped to the caller's libraries |
-| `routers/` | `auth`, `libraries` (+`collections_router`), `papers` (+`attachments_router`), `annotations`, `projects`, `manuscripts`, `me`, `notifications`, `notebook`, `review` (domain, protocol, screening, PRISMA, matrix), `semantic` (search, similar, index, ask), `data` (exports, backups), `admin` |
+| `routers/` | `auth`, `libraries` (+`collections_router`), `papers` (+`attachments_router`), `annotations`, `projects`, `manuscripts`, `me`, `notifications`, `notebook`, `review` (domain, protocol, screening, PRISMA, matrix), `semantic` (search, similar, index, ask), `manuscript_history` (styles, versions, comments, submissions), `data` (exports, backups), `admin` |
 
 ## Frontend map (`web/src/`)
 

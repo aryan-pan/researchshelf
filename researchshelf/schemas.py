@@ -182,6 +182,7 @@ class ManuscriptDetail(ManuscriptOut):
     content: str
     engine: str | None = None  # LaTeX engine available on the server, if any
     docx_available: bool = False  # optional python-docx extra installed
+    role: Literal["viewer", "editor", "owner"] = "owner"  # the caller's access
 
 
 class ManuscriptFileOut(BaseModel):
@@ -429,7 +430,7 @@ class Prefs(BaseModel):
     library_default_filter: Literal["all", "unread", "reading", "read"] = "all"
     # Notifications: kinds this member never wants, in-app or delivered
     muted_notifications: list[
-        Literal["inbox", "reply", "membership", "integrity", "notebook"]
+        Literal["inbox", "reply", "membership", "integrity", "notebook", "manuscript"]
     ] = []
 
 
@@ -1540,3 +1541,160 @@ class SemanticHit(BaseModel):
     library_id: int
     score: float
     passage: str = ""
+
+
+class CitationStyleOut(BaseModel):
+    key: str
+    label: str
+    numeric: bool
+    example: str
+    open: str
+    close: str
+    separator: str
+
+
+class ManuscriptCitations(BaseModel):
+    """In-text labels in the manuscript's citation style. Numeric styles
+    number keys in order of first citation, which the editor recomputes as
+    the text changes; ``labels`` then holds the saved text's numbering."""
+
+    style: str
+    numeric: bool
+    open: str
+    close: str
+    separator: str
+    labels: dict[str, str]
+
+
+class StyleIn(BaseModel):
+    style: str
+
+
+class VersionOut(BaseModel):
+    id: int
+    kind: str
+    label: str
+    author_name: str
+    created_at: datetime
+    updated_at: datetime
+    words: int
+    submitted_to: str = ""
+
+
+class VersionDetail(VersionOut):
+    content: str
+
+
+class VersionCreate(BaseModel):
+    label: str = Field(min_length=1, max_length=200)
+
+
+class VersionPatch(BaseModel):
+    label: str = Field(max_length=200)
+
+
+class CommentIn(BaseModel):
+    body: str = Field(min_length=1, max_length=20000)
+    quote: str = Field(default="", max_length=2000)
+    parent_id: int | None = None
+
+
+class CommentPatch(BaseModel):
+    body: str | None = Field(default=None, min_length=1, max_length=20000)
+    resolved: bool | None = None
+
+
+class CommentOut(BaseModel):
+    id: int
+    parent_id: int | None
+    author_id: int
+    author_name: str
+    quote: str
+    body: str
+    created_at: datetime
+    updated_at: datetime
+    resolved_at: datetime | None
+    resolved_by_name: str = ""
+    can_edit: bool
+    can_resolve: bool
+    replies: list["CommentOut"] = []
+
+
+SubmissionStatus = Literal[
+    "planned", "submitted", "under_review", "revision", "resubmitted", "accepted",
+    "rejected", "withdrawn", "published",
+]
+
+
+class SubmissionIn(BaseModel):
+    venue: str = Field(min_length=1, max_length=300)
+    status: SubmissionStatus = "planned"
+    submitted_on: str = Field(default="", pattern=r"^(\d{4}-\d{2}-\d{2})?$")
+    reference: str = Field(default="", max_length=200)
+    url: str = Field(default="", max_length=1000)
+    notes: str = Field(default="", max_length=20000)
+
+
+class SubmissionPatch(BaseModel):
+    venue: str | None = Field(default=None, min_length=1, max_length=300)
+    status: SubmissionStatus | None = None
+    status_on: str = Field(default="", pattern=r"^(\d{4}-\d{2}-\d{2})?$")
+    status_note: str = Field(default="", max_length=2000)
+    submitted_on: str | None = Field(default=None, pattern=r"^(\d{4}-\d{2}-\d{2})?$")
+    decision_on: str | None = Field(default=None, pattern=r"^(\d{4}-\d{2}-\d{2})?$")
+    reference: str | None = Field(default=None, max_length=200)
+    url: str | None = Field(default=None, max_length=1000)
+    notes: str | None = Field(default=None, max_length=20000)
+
+
+class SubmissionEventOut(BaseModel):
+    status: str
+    on: str
+    note: str
+    user_name: str
+
+
+class ReviewerPointIn(BaseModel):
+    comment: str = Field(min_length=1, max_length=50000)
+    reviewer: str = Field(default="Reviewer 1", min_length=1, max_length=100)
+    round: int = Field(default=1, ge=1, le=20)
+    split: bool = False
+
+
+class ReviewerPointPatch(BaseModel):
+    comment: str | None = Field(default=None, min_length=1, max_length=50000)
+    response: str | None = Field(default=None, max_length=50000)
+    status: Literal["open", "addressed", "declined"] | None = None
+    reviewer: str | None = Field(default=None, min_length=1, max_length=100)
+    round: int | None = Field(default=None, ge=1, le=20)
+    position: int | None = None
+
+
+class ReviewerPointOut(BaseModel):
+    model_config = {"from_attributes": True}
+
+    id: int
+    round: int
+    reviewer: str
+    position: int
+    comment: str
+    response: str
+    status: str
+
+
+class SubmissionOut(BaseModel):
+    id: int
+    venue: str
+    status: str
+    status_label: str
+    submitted_on: str
+    decision_on: str
+    reference: str
+    url: str
+    notes: str
+    version_id: int | None
+    version_label: str
+    created_at: datetime
+    updated_at: datetime
+    events: list[SubmissionEventOut]
+    points: list[ReviewerPointOut]
