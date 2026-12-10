@@ -22,6 +22,7 @@ from ..gaps import citation_gaps
 from ..inbox import insert_suggestions, refresh_project_inbox
 from ..ingest import attach_pdf, create_fileless
 from ..models import (
+    Library,
     LibraryMember,
     Manuscript,
     Note,
@@ -56,6 +57,8 @@ from ..schemas import (
     ProjectPatch,
     ReadingOrderOut,
     SuggestionBatchResult,
+    SuggestionBulkIn,
+    SuggestionBulkResult,
     SuggestionDecision,
     SuggestionIn,
     SuggestionOut,
@@ -442,25 +445,8 @@ def set_suggestion_status(
     suggestion = db.get(ProjectSuggestion, suggestion_id)
     if suggestion is None or suggestion.project_id != project.id:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Suggestion not found")
-    target = None
-    if req.status == SuggestionStatus.accepted and req.library_id is not None:
-        target = get_library_with_role(db, user, req.library_id, Role.editor)
-
-    suggestion.status = req.status
-    outcome = "none"
-    added: Paper | None = None
-    if req.status == SuggestionStatus.accepted:
-        if suggestion.paper_id is None:
-            suggestion.paper_id = _match_library_paper(db, user, suggestion)
-        if suggestion.paper_id is not None:
-            outcome = "linked"
-        elif target is not None:
-            added = create_fileless(db, target, _suggestion_meta(suggestion), source="inbox")
-            if added is not None:
-                suggestion.paper_id = added.id
-                outcome = "added"
-        if suggestion.paper_id is not None:
-            _link_into_project(db, project, suggestion.paper_id)
+    target = _accept_target(db, user, req)
+    outcome, added = _decide(db, user, project, suggestion, req.status, target)
     db.commit()
     db.refresh(suggestion)
 
@@ -473,8 +459,86 @@ def set_suggestion_status(
         }
     )
     if added is not None and (added.doi or added.arxiv_id):
-        decision.pdf_job = _start_pdf_fetch(request, db, settings, added)
+        decision.pdf_job = _start_pdf_fetch(request, db, settings, [added])
     return decision
+
+
+@router.post("/{project_id}/suggestions/bulk", response_model=SuggestionBulkResult)
+def decide_suggestions(
+    project_id: int,
+    req: SuggestionBulkIn,
+    request: Request,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+    settings: Settings = Depends(get_settings_dep),
+):
+    """Accept or dismiss many suggestions at once, with the same rules as one.
+    Every id must be a suggestion in this project, or nothing changes."""
+    project = _get_project(db, user, project_id, Role.editor)
+    ids = list(dict.fromkeys(req.suggestion_ids))
+    found = {
+        s.id: s
+        for s in db.scalars(
+            select(ProjectSuggestion).where(
+                ProjectSuggestion.id.in_(ids), ProjectSuggestion.project_id == project.id
+            )
+        )
+    }
+    if len(found) != len(ids):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Some suggestions were not found")
+    target = _accept_target(db, user, req)
+    counts = {"linked": 0, "added": 0, "none": 0}
+    added_papers: list[Paper] = []
+    for sid in ids:
+        outcome, added = _decide(db, user, project, found[sid], req.status, target)
+        counts[outcome] += 1
+        if added is not None:
+            added_papers.append(added)
+    db.commit()
+    fetchable = [p for p in added_papers if p.doi or p.arxiv_id]
+    return SuggestionBulkResult(
+        count=len(ids),
+        linked=counts["linked"] if req.status == SuggestionStatus.accepted else 0,
+        added=counts["added"],
+        not_filed=counts["none"] if req.status == SuggestionStatus.accepted else 0,
+        library_name=target.name if target is not None else None,
+        pdf_job=_start_pdf_fetch(request, db, settings, fetchable) if fetchable else None,
+    )
+
+
+def _accept_target(db: Session, user: User, req) -> Library | None:
+    if req.status == SuggestionStatus.accepted and req.library_id is not None:
+        return get_library_with_role(db, user, req.library_id, Role.editor)
+    return None
+
+
+def _decide(
+    db: Session,
+    user: User,
+    project: Project,
+    suggestion: ProjectSuggestion,
+    new_status: SuggestionStatus,
+    target: Library | None,
+) -> tuple[str, Paper | None]:
+    """Apply one accept/dismiss. Returns the outcome (linked / added / none)
+    and the paper created, if any."""
+    suggestion.status = new_status
+    if new_status != SuggestionStatus.accepted:
+        return "none", None
+    outcome = "none"
+    added: Paper | None = None
+    if suggestion.paper_id is None:
+        suggestion.paper_id = _match_library_paper(db, user, suggestion)
+    if suggestion.paper_id is not None:
+        outcome = "linked"
+    elif target is not None:
+        added = create_fileless(db, target, _suggestion_meta(suggestion), source="inbox")
+        if added is not None:
+            suggestion.paper_id = added.id
+            outcome = "added"
+    if suggestion.paper_id is not None:
+        _link_into_project(db, project, suggestion.paper_id)
+    return outcome, added
 
 
 def _suggestion_meta(suggestion: ProjectSuggestion) -> dict:
@@ -500,18 +564,19 @@ def _link_into_project(db: Session, project: Project, paper_id: int) -> None:
 
 
 def _start_pdf_fetch(
-    request: Request, db: Session, settings: Settings, paper: Paper
+    request: Request, db: Session, settings: Settings, papers: list[Paper]
 ) -> JobOut | None:
-    """Fetch an accepted paper's open-access PDF in the background. Finding
-    none is an ordinary outcome: the paper stays in the library without one."""
-    if not conf_value(all_settings(db), "open_access_download_enabled"):
+    """Fetch accepted papers' open-access PDFs in the background. Finding
+    none is an ordinary outcome: the paper stays in the library without one.
+    One paper reports {attached, reason}; several report a list of those."""
+    if not papers or not conf_value(all_settings(db), "open_access_download_enabled"):
         return None
-    paper_id = paper.id
+    paper_ids = [p.id for p in papers]
 
-    def work(job_db: Session) -> dict:
+    def fetch_one(job_db: Session, paper_id: int) -> dict:
         current = job_db.get(Paper, paper_id)
         if current is None or current.file_path:
-            return {"attached": False, "reason": "gone"}
+            return {"paper_id": paper_id, "attached": False, "reason": "gone"}
         url, content = open_access_pdf(
             current.doi,
             current.arxiv_id,
@@ -519,13 +584,25 @@ def _start_pdf_fetch(
             all_settings(job_db),
         )
         if content is None:
-            return {"attached": False, "reason": "none_found" if url is None else "download_failed"}
+            reason = "none_found" if url is None else "download_failed"
+            return {"paper_id": paper_id, "attached": False, "reason": reason}
         if attach_pdf(job_db, current, content, f"{current.title[:80]}.pdf") is None:
-            return {"attached": False, "reason": "duplicate"}
+            return {"paper_id": paper_id, "attached": False, "reason": "duplicate"}
         job_db.commit()
-        return {"attached": True, "paper_id": paper_id}
+        return {"paper_id": paper_id, "attached": True}
 
-    return JobOut(**request.app.state.jobs.start("inbox-pdf", paper.library_id, work))
+    def work(job_db: Session) -> dict:
+        results = [fetch_one(job_db, pid) for pid in paper_ids]
+        if len(results) == 1:
+            one = dict(results[0])
+            one.pop("paper_id")
+            return one
+        return {
+            "results": results,
+            "attached_count": sum(r["attached"] for r in results),
+        }
+
+    return JobOut(**request.app.state.jobs.start("inbox-pdf", papers[0].library_id, work))
 
 
 def _match_library_paper(db: Session, user: User, suggestion: ProjectSuggestion) -> int | None:

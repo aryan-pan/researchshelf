@@ -386,6 +386,33 @@ syntax — and full-text hits carry a match snippet in the response.
   stored references against its library (cites / cited-by / external count),
   the list-form complement of the citation graph.
 
+## Deleting and bulk editing
+
+- **Deleting a paper** (`DELETE /api/papers/{id}`, library editors) removes
+  it with everything that describes it: highlights and their threads,
+  notes, reading states, tags, collection and project links, references,
+  claim evidence, integrity findings, narration and OCR output, and
+  notifications that link to it. Inbox suggestions that pointed at it are
+  unlinked. In a managed library the PDF and attachments are deleted; in a
+  folder the user chose, files stay on disk untouched, and their hashes go
+  into `removed_files` so folder scans, watch folders and Zotero syncs don't
+  re-import them. Uploading or attaching the same file again clears that
+  entry.
+- **Bulk actions** (`POST /api/papers/bulk`): one action over many papers
+  in a single transaction: `delete`, `set_status` (the caller's own reading
+  status), `add_tags` / `remove_tags`, `add_to_collection` /
+  `remove_from_collection`, `add_to_project` / `remove_from_project`. Every
+  paper must exist and allow the action or nothing changes. A project
+  editor may remove papers from their project even from libraries they
+  can't open, but only papers that are in that project.
+- **Inbox decisions in bulk** (`POST /api/projects/{id}/suggestions/bulk`)
+  accept or dismiss many suggestions with the same rules as one, and fetch
+  the accepted papers' open-access PDFs in a single job.
+- **In the web UI**, library, project and inbox lists have a Select mode:
+  click or Space to pick, Shift-click for a range, Select all, and a bar
+  that sticks to the bottom of the screen with the actions. Accepting with
+  no library to add papers to asks to create one first.
+
 ## Citation graphs
 
 References are stored per paper as raw DOI/arXiv identifiers and resolved to
@@ -560,6 +587,7 @@ across both entry points.
 | `shares` | public read-only links: token sha256, scope (library/collection/project), target id, downloads flag, optional expiry, view counter |
 | `notifications` | one row per notification per member: kind, title, body, SPA link, collapse key + count, read_at; pruned after `notify_retention_days` |
 | `notification_channels` | a member's delivery targets: kind (email/ntfy/webhook), URL, token, cadence, enabled, last sent, last error |
+| `removed_files` | hashes of PDFs whose papers were deleted from a library, so scans and syncs skip them; cleared when the file is added again on purpose |
 | `session_infos` | one row per sign-in session (`auth_tokens` row): started, last used (refreshed at most once a minute), User-Agent; removed with its token |
 
 Papers are deduplicated within a library by file sha256; DOI/arXiv id are the
@@ -773,6 +801,8 @@ GET  /api/libraries/{id}/notes/export.md     my notes as a review document
 
 GET    /api/papers/{id}
 PATCH  /api/papers/{id}                      editor: fix metadata
+DELETE /api/papers/{id}                      editor: delete with everything attached
+POST   /api/papers/bulk                      one action over many papers (all or nothing)
 GET    /api/papers/{id}/file                 stream the PDF
 POST   /api/papers/{id}/file                 editor: attach the PDF to a fileless entry
 POST   /api/papers/{id}/audio                editor: narrate with TTS (202 job)
@@ -801,6 +831,7 @@ POST /api/projects/{id}/citations/refresh    editor: fetch references from S2 (j
 GET  /api/projects/{id}/suggestions?status_filter=
 POST /api/projects/{id}/suggestions          agents: propose papers (idempotent)
 POST /api/projects/{id}/suggestions/{sid}/status   accept/dismiss; {library_id} adds new papers there
+POST /api/projects/{id}/suggestions/bulk     accept/dismiss many at once
 POST /api/projects/{id}/refresh              discovery refresh job (arXiv, OpenAlex, feeds)
 
 GET/POST/DELETE /api/projects/{id}/feeds     RSS/Atom subscriptions → inbox
@@ -848,6 +879,7 @@ live sync, Zotero import (data directory or uploaded zip, with collections
 and tags), Zotero-connector capture relay, add-by-identifier with
 open-access PDF fetch (arXiv/Unpaywall) and publisher-API metadata
 fallbacks (Elsevier/Springer/IEEE), fileless entries with attach-PDF-later,
+paper deletion and bulk editing of library, project and inbox lists,
 GROBID reference extraction, full-text search with snippets, citation
 graphs (zoomable, with automatic topic clusters) and
 per-paper connections, direct PDF upload with drag-and-drop,

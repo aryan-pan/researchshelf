@@ -1,5 +1,6 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { useRouter } from 'vue-router'
 import { api, apiForm, currentUser, downloadBlob, reportError, token } from '../api.js'
 import { formatSize } from '../format.js'
 import { prefs } from '../prefs.js'
@@ -57,6 +58,24 @@ const audioSrc = computed(() =>
 
 let noteTimer = null
 let savedNote = ''
+
+const router = useRouter()
+
+async function deletePaper() {
+  const ok = window.confirm(
+    `Delete “${paper.value.title}”? Its highlights, notes and tags go too, for everyone. ` +
+      'A PDF uploaded to the server is deleted; a file in a folder you chose stays on ' +
+      "disk and won't be re-imported. This can't be undone.",
+  )
+  if (!ok) return
+  try {
+    const libraryId = paper.value.library_id
+    await api(`/api/papers/${props.id}`, { method: 'DELETE' })
+    router.replace(`/libraries/${libraryId}`)
+  } catch (e) {
+    reportError(e, "Couldn't delete the paper")
+  }
+}
 
 const canEdit = computed(() =>
   library.value && (['editor', 'owner'].includes(library.value.my_role) || currentUser.value?.is_admin)
@@ -536,6 +555,7 @@ async function saveEdit() {
         title="The PDF with everyone's highlights embedded as standard annotations"
         @click="downloadBlob(`/api/papers/${id}/export.pdf`, `${paper.title.slice(0, 60)}-annotated.pdf`)"
       >⇓ Highlighted PDF</button>
+      <button v-if="canEdit" class="btn btn-ghost danger-text" @click="deletePaper">Delete</button>
     </div>
     <p v-if="pdfError" class="error-text small pdf-error">{{ pdfError }}</p>
 
@@ -742,6 +762,7 @@ async function saveEdit() {
 </template>
 
 <style scoped>
+.danger-text { color: var(--danger); }
 .paper { max-width: 760px; }
 .breadcrumb { margin-bottom: 14px; }
 .title { font-size: clamp(22px, 4.5vw, 30px); margin-bottom: 8px; text-wrap: balance; }

@@ -664,6 +664,24 @@ class SuggestionStatusIn(BaseModel):
     library_id: int | None = None
 
 
+class SuggestionBulkIn(BaseModel):
+    suggestion_ids: list[int] = Field(min_length=1, max_length=1000)
+    status: SuggestionStatus
+    library_id: int | None = None
+
+
+class SuggestionBulkResult(BaseModel):
+    """`linked`: already on one of the caller's shelves; `added`: new entries
+    in `library_name`; `not_filed`: accepted with nowhere to add them."""
+
+    count: int
+    linked: int = 0
+    added: int = 0
+    not_filed: int = 0
+    library_name: str | None = None
+    pdf_job: JobOut | None = None
+
+
 class SuggestionDecision(SuggestionOut):
     """An accepted suggestion: whether it was linked from a library or newly
     added to one, and the job fetching its open-access PDF, if any."""
@@ -682,6 +700,32 @@ class PaperPatch(BaseModel):
     doi: str | None = None
     arxiv_id: str | None = None
     abstract: str | None = None
+
+
+class PaperBulkIn(BaseModel):
+    """One action applied to many papers at once. All papers must allow it,
+    or nothing changes."""
+
+    paper_ids: list[int] = Field(min_length=1, max_length=2000)
+    action: Literal[
+        "delete",
+        "set_status",
+        "add_tags",
+        "remove_tags",
+        "add_to_collection",
+        "remove_from_collection",
+        "add_to_project",
+        "remove_from_project",
+    ]
+    status: ReadingStatus | None = None
+    tags: list[str] = []
+    collection_id: int | None = None
+    project_id: int | None = None
+
+
+class PaperBulkResult(BaseModel):
+    action: str
+    count: int
 
 
 class ReadingStateIn(BaseModel):

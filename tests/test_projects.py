@@ -512,3 +512,65 @@ def test_accepting_into_a_library_you_cannot_edit_is_refused(
     assert resp.status_code == 404
     still = client.get(f"/api/projects/{project['id']}/suggestions", headers=auth(member)).json()
     assert any(x["id"] == s["id"] for x in still), "a refused accept must not consume the suggestion"
+
+
+def test_bulk_accept_and_dismiss(client: TestClient, admin_token: str, monkeypatch):
+    from researchshelf import resolver
+
+    library = client.post("/api/libraries", json={"name": "Catch"}, headers=auth(admin_token)).json()
+    project = client.post("/api/projects", json={"name": "Bulk"}, headers=auth(admin_token)).json()
+    items = [
+        {"title": "First Bulk Paper", "arxiv_id": "2406.10001", "source": "arxiv"},
+        {"title": "Second Bulk Paper", "doi": "10.5555/bulk-2", "source": "openalex"},
+        {"title": "Third Bulk Paper", "source": "rss"},
+        {"title": "Fourth Bulk Paper", "source": "rss"},
+    ]
+    client.post(f"/api/projects/{project['id']}/suggestions", json=items, headers=auth(admin_token))
+    pending = client.get(
+        f"/api/projects/{project['id']}/suggestions", headers=auth(admin_token)
+    ).json()
+    by_title = {s["title"]: s["id"] for s in pending}
+    monkeypatch.setattr(resolver, "_download_pdf", lambda *a, **k: b"%PDF-1.4\n%%EOF\n")
+
+    resp = client.post(
+        f"/api/projects/{project['id']}/suggestions/bulk",
+        json={
+            "suggestion_ids": [by_title[t] for t in ("First Bulk Paper", "Second Bulk Paper",
+                                                     "Third Bulk Paper")],
+            "status": "accepted",
+            "library_id": library["id"],
+        },
+        headers=auth(admin_token),
+    )
+    assert resp.status_code == 200, resp.text
+    result = resp.json()
+    assert (result["count"], result["added"], result["library_name"]) == (3, 3, "Catch")
+    report = wait_job(client, admin_token, result["pdf_job"])
+    # The arXiv paper gets a PDF; the DOI paper finds none (Unpaywall is stubbed out).
+    assert report["attached_count"] == 1
+    in_project = client.get(f"/api/projects/{project['id']}/papers", headers=auth(admin_token))
+    assert len(in_project.json()) == 3
+
+    resp = client.post(
+        f"/api/projects/{project['id']}/suggestions/bulk",
+        json={"suggestion_ids": [by_title["Fourth Bulk Paper"]], "status": "dismissed"},
+        headers=auth(admin_token),
+    )
+    assert resp.json()["count"] == 1
+    assert client.get(
+        f"/api/projects/{project['id']}/suggestions", headers=auth(admin_token)
+    ).json() == []
+
+
+def test_bulk_decisions_reject_foreign_suggestions(client: TestClient, admin_token: str):
+    mine = client.post("/api/projects", json={"name": "Mine"}, headers=auth(admin_token)).json()
+    other = client.post("/api/projects", json={"name": "Other"}, headers=auth(admin_token)).json()
+    s = _suggest(client, admin_token, other["id"], {"title": "Elsewhere", "source": "rss"})
+    resp = client.post(
+        f"/api/projects/{mine['id']}/suggestions/bulk",
+        json={"suggestion_ids": [s["id"]], "status": "dismissed"},
+        headers=auth(admin_token),
+    )
+    assert resp.status_code == 404
+    still = client.get(f"/api/projects/{other['id']}/suggestions", headers=auth(admin_token))
+    assert [x["id"] for x in still.json()] == [s["id"]]
