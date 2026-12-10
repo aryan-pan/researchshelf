@@ -1,11 +1,9 @@
-from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi.responses import PlainTextResponse
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from .. import discovery
 from ..bibtex import scoped_bibtex
 from ..citations import build_graph, refresh_papers
 from ..claims import claims_markdown, delete_project_claims
@@ -19,6 +17,7 @@ from ..deps import (
     project_role,
 )
 from ..gaps import citation_gaps
+from ..inbox import insert_suggestions, refresh_project_inbox
 from ..models import (
     LibraryMember,
     Manuscript,
@@ -56,7 +55,7 @@ from ..schemas import (
     SuggestionOut,
     SuggestionStatusIn,
 )
-from ..server_settings import discovery_enabled, get_bool, get_float, get_int, get_setting
+from ..server_settings import discovery_enabled, get_int
 from .libraries import _tags_for_papers
 
 router = APIRouter(prefix="/api/projects", tags=["projects"])
@@ -100,10 +99,6 @@ def _project_out(db: Session, project: Project, user: User) -> ProjectOut:
         or 0
     ) > 0
     return out
-
-
-def _keywords(project: Project) -> list[str]:
-    return [kw.strip() for kw in project.keywords.split(",") if kw.strip()]
 
 
 @router.get("", response_model=list[ProjectOut])
@@ -378,70 +373,6 @@ def remove_project_paper(
         db.commit()
 
 
-def _existing_identifiers(
-    db: Session, project: Project
-) -> tuple[set[str], set[str], set[str]]:
-    """DOIs, arXiv ids, and URLs already present in the project's
-    suggestions or papers. URLs matter for feed items, which often carry
-    neither identifier."""
-    dois: set[str] = set()
-    arxiv_ids: set[str] = set()
-    urls: set[str] = set()
-    for doi, arxiv_id, url in db.execute(
-        select(
-            ProjectSuggestion.doi, ProjectSuggestion.arxiv_id, ProjectSuggestion.url
-        ).where(ProjectSuggestion.project_id == project.id)
-    ):
-        if doi:
-            dois.add(doi.lower())
-        if arxiv_id:
-            arxiv_ids.add(arxiv_id)
-        if url:
-            urls.add(url)
-    for doi, arxiv_id in db.execute(
-        select(Paper.doi, Paper.arxiv_id)
-        .join(ProjectPaper, ProjectPaper.paper_id == Paper.id)
-        .where(ProjectPaper.project_id == project.id)
-    ):
-        if doi:
-            dois.add(doi.lower())
-        if arxiv_id:
-            arxiv_ids.add(arxiv_id)
-    return dois, arxiv_ids, urls
-
-
-def _insert_suggestions(
-    db: Session, project: Project, incoming: list[SuggestionIn]
-) -> SuggestionBatchResult:
-    dois, arxiv_ids, urls = _existing_identifiers(db, project)
-    added = duplicates = 0
-    for item in incoming:
-        doi = item.doi.lower() if item.doi else None
-        identified = doi or item.arxiv_id
-        if (
-            (doi and doi in dois)
-            or (item.arxiv_id and item.arxiv_id in arxiv_ids)
-            or (not identified and item.url and item.url in urls)
-        ):
-            duplicates += 1
-            continue
-        suggestion = ProjectSuggestion(
-            project_id=project.id,
-            **item.model_dump(exclude={"authors"}),
-        )
-        suggestion.authors = item.authors
-        db.add(suggestion)
-        if doi:
-            dois.add(doi)
-        if item.arxiv_id:
-            arxiv_ids.add(item.arxiv_id)
-        if item.url:
-            urls.add(item.url)
-        added += 1
-    db.commit()
-    return SuggestionBatchResult(added=added, duplicates=duplicates)
-
-
 @router.get("/{project_id}/suggestions", response_model=list[SuggestionOut])
 def list_suggestions(
     project_id: int,
@@ -468,7 +399,7 @@ def post_suggestions(
     user: User = Depends(get_current_user),
 ):
     project = _get_project(db, user, project_id, Role.editor)
-    return _insert_suggestions(db, project, incoming)
+    return insert_suggestions(db, project, incoming)
 
 
 @router.post("/{project_id}/suggestions/{suggestion_id}/status", response_model=SuggestionOut)
@@ -524,43 +455,25 @@ def _match_library_paper(db: Session, user: User, suggestion: ProjectSuggestion)
     return row[0] if row else None
 
 
-@router.post("/{project_id}/refresh", response_model=SuggestionBatchResult)
+@router.post("/{project_id}/refresh", response_model=JobOut, status_code=202)
 def refresh_project(
     project_id: int,
+    request: Request,
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
     """Run built-in discovery (arXiv and OpenAlex keyword search, plus the
-    project's feeds) and file new results into the project inbox. A no-op
-    when the admin has disabled discovery."""
+    project's feeds) and file new results into the project inbox. A
+    background job scoped to the caller; poll GET /api/jobs/{id} for a
+    SuggestionBatchResult. Adds nothing when the admin has disabled
+    discovery."""
     project = _get_project(db, user, project_id, Role.editor)
-    if not discovery_enabled(db):
-        return SuggestionBatchResult(added=0, duplicates=0)
-    keywords = _keywords(project)
-    email = get_setting(db, "contact_email")
-    max_results = get_int(db, "discovery_max_results")
-    timeout = get_float(db, "external_timeout")
-    results: list[dict] = []
-    if get_bool(db, "discovery_arxiv_enabled"):
-        results += discovery.fetch_arxiv(keywords, max_results=max_results, timeout=timeout)
-    if get_bool(db, "discovery_openalex_enabled"):
-        results += discovery.fetch_openalex(
-            keywords, email, max_results=max_results, timeout=timeout
-        )
-    if get_bool(db, "discovery_feeds_enabled"):
-        for feed in db.scalars(
-            select(ProjectFeed).where(ProjectFeed.project_id == project.id)
-        ):
-            feed_title, entries = discovery.fetch_feed(feed.url, timeout=timeout)
-            if feed_title and feed.title != feed_title:
-                feed.title = feed_title
-            results += entries
-    outcome = _insert_suggestions(
-        db, project, [SuggestionIn(**item) for item in results]
-    )
-    project.last_refreshed_at = datetime.now(timezone.utc)
-    db.commit()
-    return outcome
+    project_id = project.id
+
+    def work(job_db: Session) -> dict:
+        return refresh_project_inbox(job_db, project_id).model_dump()
+
+    return request.app.state.jobs.start("discovery-refresh", 0, work, user_id=user.id)
 
 
 @router.get("/{project_id}/feeds", response_model=list[FeedOut])
@@ -583,19 +496,11 @@ def add_feed(
     user: User = Depends(get_current_user),
 ):
     """Subscribe the project inbox to an RSS/Atom feed — journal alert
-    feeds, conference pages, lab blogs. New entries arrive on refresh. While
-    the admin has disabled discovery the subscription is saved but the feed
-    is not fetched."""
+    feeds, conference pages, lab blogs. The feed is fetched by the next
+    refresh (the web UI starts one right away); its title fills in then."""
     project = _get_project(db, user, project_id, Role.editor)
-    feed_title, entries = "", []
-    if discovery_enabled(db) and get_bool(db, "discovery_feeds_enabled"):
-        feed_title, entries = discovery.fetch_feed(
-            req.url, timeout=get_float(db, "external_timeout")
-        )
-    feed = ProjectFeed(project_id=project.id, url=req.url, title=feed_title)
+    feed = ProjectFeed(project_id=project.id, url=req.url, title="")
     db.add(feed)
-    if entries:
-        _insert_suggestions(db, project, [SuggestionIn(**item) for item in entries])
     db.commit()
     db.refresh(feed)
     return feed

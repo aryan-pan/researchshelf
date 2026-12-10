@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from conftest import auth, wait_job
+from conftest import auth, refresh_inbox, wait_job
 from fastapi.testclient import TestClient
 from test_api import create_member
 from test_workflow import seed_library
@@ -236,13 +236,9 @@ def test_refresh_uses_discovery_and_dedups(
             }
         ],
     )
-    result = client.post(
-        f"/api/projects/{project['id']}/refresh", headers=auth(admin_token)
-    ).json()
+    result = refresh_inbox(client, admin_token, project)
     assert result == {"added": 1, "duplicates": 0}
-    result = client.post(
-        f"/api/projects/{project['id']}/refresh", headers=auth(admin_token)
-    ).json()
+    result = refresh_inbox(client, admin_token, project)
     assert result == {"added": 0, "duplicates": 1}
     assert (
         client.get(f"/api/projects/{project['id']}", headers=auth(admin_token)).json()[
@@ -354,3 +350,81 @@ def test_project_collaborator_cannot_reach_papers_from_libraries_they_cannot_rea
     assert started.status_code == 202, started.text
     wait_job(client, collaborator, started.json())
     assert fetched == [f"10.1/{shared['id']}"]
+
+
+def _arxiv_result(arxiv_id: str) -> dict:
+    return {
+        "title": f"Paper {arxiv_id}", "authors": [], "year": 2026, "venue": "arXiv",
+        "doi": None, "arxiv_id": arxiv_id, "abstract": None, "url": None,
+        "source": "arxiv", "reason": "",
+    }
+
+
+def test_scheduled_discovery_refreshes_stale_projects_only(
+    client: TestClient, admin_token: str, monkeypatch
+):
+    from researchshelf import inbox
+
+    calls: list[list[str]] = []
+
+    def fake_arxiv(keywords, **kw):
+        calls.append(keywords)
+        return [_arxiv_result("2601.00001")]
+
+    monkeypatch.setattr(discovery, "fetch_arxiv", fake_arxiv)
+    stale = make_project(client, admin_token, name="Stale", keywords="graphs")
+    make_project(client, admin_token, name="No sources", keywords="")
+    fresh = make_project(client, admin_token, name="Fresh", keywords="fresh")
+    refresh_inbox(client, admin_token, fresh)
+    calls.clear()
+
+    sessionmaker = client.app.state.sessionmaker
+    assert inbox.run_due_refreshes(sessionmaker) == 1
+    assert calls == [["graphs"]]
+    pending = client.get(
+        f"/api/projects/{stale['id']}/suggestions", headers=auth(admin_token)
+    ).json()
+    assert [s["arxiv_id"] for s in pending] == ["2601.00001"]
+
+    # Just refreshed: nothing is due on the next tick.
+    assert inbox.run_due_refreshes(sessionmaker) == 0
+
+
+def test_scheduled_discovery_respects_switches(
+    client: TestClient, admin_token: str, monkeypatch
+):
+    from researchshelf import inbox
+
+    calls: list = []
+    monkeypatch.setattr(discovery, "fetch_arxiv", lambda *a, **kw: calls.append(a) or [])
+    make_project(client, admin_token)
+    sessionmaker = client.app.state.sessionmaker
+
+    client.put(
+        "/api/server-settings", json={"discovery_scheduled": "0"}, headers=auth(admin_token)
+    )
+    assert inbox.run_due_refreshes(sessionmaker) == 0
+    client.put(
+        "/api/server-settings",
+        json={"discovery_scheduled": "1", "discovery_enabled": "0"},
+        headers=auth(admin_token),
+    )
+    assert inbox.run_due_refreshes(sessionmaker) == 0
+    assert calls == []
+
+
+def test_refresh_is_a_job_for_editors_only(client: TestClient, admin_token: str):
+    project = make_project(client, admin_token)
+    client.post(
+        "/api/users",
+        json={"email": "v@example.com", "password": "password123", "name": "V"},
+        headers=auth(admin_token),
+    )
+    viewer = client.post(
+        "/api/auth/login", json={"email": "v@example.com", "password": "password123"}
+    ).json()["token"]
+    resp = client.post(f"/api/projects/{project['id']}/refresh", headers=auth(viewer))
+    assert resp.status_code == 404
+    job = client.post(f"/api/projects/{project['id']}/refresh", headers=auth(admin_token))
+    assert job.status_code == 202
+    assert job.json()["kind"] == "discovery-refresh"

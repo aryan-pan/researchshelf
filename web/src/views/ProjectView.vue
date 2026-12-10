@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { api, downloadText, pollJob, reportError } from '../api.js'
 import { prefs } from '../prefs.js'
@@ -14,6 +14,10 @@ import SharePanel from '../components/SharePanel.vue'
 const props = defineProps({ id: String })
 
 const project = ref(null)
+let mounted = true
+onUnmounted(() => {
+  mounted = false
+})
 const papers = ref([])
 const suggestions = ref([])
 const route = useRoute()
@@ -143,12 +147,12 @@ async function addFeed() {
     const feed = await api(`/api/projects/${props.id}/feeds`, { method: 'POST', body: { url } })
     feeds.value = [...feeds.value, feed]
     newFeedUrl.value = ''
-    suggestions.value = await api(`/api/projects/${props.id}/suggestions`)
   } catch (e) {
     feedError.value = e.message
   } finally {
     feedBusy.value = false
   }
+  if (!feedError.value && project.value?.discovery_enabled !== false) refresh()
 }
 
 async function removeFeed(feed) {
@@ -172,15 +176,18 @@ function autoRefresh() {
 async function refresh() {
   refreshing.value = true
   try {
-    await api(`/api/projects/${props.id}/refresh`, { method: 'POST' })
-    const [proj, pending] = await Promise.all([
+    const job = await api(`/api/projects/${props.id}/refresh`, { method: 'POST' })
+    await pollJob(job, 1500, () => mounted)
+    const [proj, pending, subscribed] = await Promise.all([
       api(`/api/projects/${props.id}`),
       api(`/api/projects/${props.id}/suggestions`),
+      api(`/api/projects/${props.id}/feeds`),
     ])
     project.value = proj
     suggestions.value = pending
+    feeds.value = subscribed
   } catch (e) {
-    reportError(e, "Couldn't check for new papers")
+    if (mounted) reportError(e, "Couldn't check for new papers")
   } finally {
     refreshing.value = false
   }

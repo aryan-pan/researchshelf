@@ -97,15 +97,21 @@ A project carries:
 
 Suggestions arrive from two sources:
 
-- **Built-in discovery**: `POST /api/projects/{id}/refresh` searches arXiv
-  and OpenAlex for the keywords (no API keys needed; OpenAlex covers
-  journals and conferences beyond preprints). The web UI triggers this
-  automatically when a project is opened and its last refresh is stale, so
-  the inbox refills as you work. Additional built-in sources (Crossref
-  alerts) follow the same insert path.
+- **Built-in discovery**: `POST /api/projects/{id}/refresh` starts a
+  background job (`202 JobOut`, report `SuggestionBatchResult`) that
+  searches arXiv and OpenAlex for the keywords (no API keys needed;
+  OpenAlex covers journals and conferences beyond preprints) and fetches
+  the project's feeds. The web UI starts one when a project is opened and
+  its last refresh is older than `discovery_stale_hours`, and a server
+  scheduler (`inbox.py`, switch `discovery_scheduled`) refreshes every
+  project with keywords or feeds on the same window, so inboxes fill even
+  when nobody opens them. Refreshes of one project are serialized, so the
+  scheduler and a member never file the same result twice. Additional
+  built-in sources (Crossref alerts) follow the same insert path.
 - **Feeds**: RSS/Atom subscriptions per project (journal alert feeds,
-  conference pages, lab blogs). Entries are parsed for DOI/arXiv ids where
-  present; items without either are deduplicated by URL. Feeds count as
+  conference pages, lab blogs). Subscribing only saves the URL; the next
+  refresh fetches it and fills in its title. Entries are parsed for
+  DOI/arXiv ids where present; items without either are deduplicated by URL. Feeds count as
   built-in discovery: while an admin has it switched off, subscriptions
   are saved but never fetched.
 - **Agents**: any process holding a user token can post suggestions.
@@ -733,7 +739,7 @@ POST /api/projects/{id}/citations/refresh    editor: fetch references from S2 (j
 GET  /api/projects/{id}/suggestions?status_filter=
 POST /api/projects/{id}/suggestions          agents: propose papers (idempotent)
 POST /api/projects/{id}/suggestions/{sid}/status
-POST /api/projects/{id}/refresh              built-in arXiv + OpenAlex discovery
+POST /api/projects/{id}/refresh              discovery refresh job (arXiv, OpenAlex, feeds)
 
 GET/POST/DELETE /api/projects/{id}/feeds     RSS/Atom subscriptions → inbox
 GET  /api/projects/{id}/export.bib           project BibTeX (same citekeys)
@@ -868,14 +874,14 @@ many cite them and added by identifier in one click).
   surname + year match, and superscript markers are not linked
   (`GET /api/papers/{id}/bibliography/lookup`).
 
+- Project discovery as a background job, plus a server scheduler that
+  refreshes stale project inboxes without anyone opening them
+  (`discovery_scheduled`, `discovery_poll_seconds`).
+
 - Grounded related-work drafting in the manuscript editor with a
   self-hostable model (Ollama, or any OpenAI-compatible endpoint; off by
   default): citations outside the chosen papers are stripped and reported,
   and remote endpoints are disclosed before anything is sent.
-
-**Next — reading depth**
-Project discovery refresh as a background job (keyword and feed discovery
-still runs inside the request).
 
 **Then — research intelligence**
 More discovery sources (OpenAlex author alerts, Crossref); optional

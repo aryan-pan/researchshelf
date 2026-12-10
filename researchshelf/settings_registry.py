@@ -254,8 +254,17 @@ SETTINGS: tuple[Setting, ...] = (
     Setting(
         "discovery_stale_hours", "int", "6", "privacy", "Refresh inbox after",
         "Opening a project refreshes its inbox when the last refresh is older "
-        "than this. Longer means fewer calls to arXiv and OpenAlex.",
+        "than this, and so does the background check below. Longer means fewer "
+        "calls to arXiv and OpenAlex.",
         min=1, max=720, unit="hours", depends_on="discovery_enabled",
+    ),
+    Setting(
+        "discovery_scheduled", "bool", "1", "privacy", "Refresh inboxes in the background",
+        "Check every project's keywords and feeds on the schedule above, even when "
+        "nobody opens the project, so new papers are waiting (and can be announced) "
+        "when members come back. Sends the same keywords to the same sources as "
+        "opening a project does.",
+        external=True, depends_on="discovery_enabled",
     ),
     Setting(
         "search_max_results", "int", "12", "privacy", "Find papers results per source",
@@ -729,6 +738,13 @@ SETTINGS: tuple[Setting, ...] = (
         min=10, max=3600, unit="seconds", advanced=True,
     ),
     Setting(
+        "discovery_poll_seconds", "int", "900", "jobs", "Background discovery check",
+        "How often the server looks for project inboxes that are due a refresh. "
+        "The staleness window still decides when each project refreshes. Takes "
+        "effect after the current wait.",
+        min=60, max=86400, unit="seconds", advanced=True,
+    ),
+    Setting(
         "sync_poll_seconds", "int", "60", "jobs", "Zotero sync check",
         "How often the server looks for Zotero syncs that are due. Each "
         "library's own interval still decides when it syncs. Takes effect after "
@@ -746,14 +762,16 @@ SERVICES: tuple[ExternalService, ...] = (
     ExternalService(
         "discovery_arxiv", "arXiv (project discovery)", ("export.arxiv.org",),
         "Filling project inboxes with new papers matching their keywords.",
-        "Project keywords.", ("discovery_enabled", "discovery_arxiv_enabled"),
+        "Project keywords.",
+        ("discovery_enabled", "discovery_arxiv_enabled", "discovery_scheduled"),
         switches=("discovery_enabled", "discovery_arxiv_enabled"),
     ),
     ExternalService(
         "discovery_openalex", "OpenAlex (project discovery)", ("api.openalex.org",),
         "Filling project inboxes with new papers matching their keywords.",
         "Project keywords and the contact email.",
-        ("discovery_enabled", "discovery_openalex_enabled", "contact_email"),
+        ("discovery_enabled", "discovery_openalex_enabled", "discovery_scheduled",
+         "contact_email"),
         switches=("discovery_enabled", "discovery_openalex_enabled"),
     ),
     ExternalService(
