@@ -6,7 +6,7 @@ from fastapi.staticfiles import StaticFiles
 from sqlalchemy import create_engine, event
 from sqlalchemy.orm import sessionmaker
 
-from . import __version__, backup, fts, inbox, notify, server_settings, sync, watch
+from . import __version__, backup, fts, inbox, notify, semantic, server_settings, sync, watch
 from .config import Settings, get_settings
 from .jobs import JobManager
 from .models import Base
@@ -29,6 +29,7 @@ from .routers import (
     search,
     shares,
 )
+from .routers import semantic as semantic_router
 
 STATIC_DIR = (Path(__file__).parent / "static").resolve()
 
@@ -73,6 +74,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     inbox.start_scheduler(app.state.sessionmaker)
     notify.start_scheduler(app.state.sessionmaker)
     backup.start_scheduler(app.state.sessionmaker, settings.data_dir)
+    semantic.start_scheduler(app.state.sessionmaker, settings.data_dir)
 
     app.include_router(auth.router)
     app.include_router(libraries.router)
@@ -98,6 +100,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(notebook.paper_router)
     app.include_router(review.router)
     app.include_router(review.domains_router)
+    app.include_router(semantic_router.router)
 
     @app.get("/api/health", tags=["meta"])
     def health() -> dict:

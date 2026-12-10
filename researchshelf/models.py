@@ -7,6 +7,7 @@ from sqlalchemy import (
     Enum,
     ForeignKey,
     Integer,
+    LargeBinary,
     String,
     Text,
     UniqueConstraint,
@@ -878,3 +879,35 @@ class MatrixCell(Base):
     value: Mapped[str] = mapped_column(Text, default="")
     updated_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
+
+
+class PaperChunk(Base):
+    """A passage of a paper's text (page-tagged), the unit questions are
+    answered from, with its embedding when semantic search is on. Rebuilt
+    when the paper's file changes (``source_sha``). Derived data, removed
+    with its paper."""
+
+    __tablename__ = "paper_chunks"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    paper_id: Mapped[int] = mapped_column(ForeignKey("papers.id"), index=True)
+    idx: Mapped[int] = mapped_column(Integer)
+    page: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    text: Mapped[str] = mapped_column(Text)
+    source_sha: Mapped[str] = mapped_column(String(80), default="")
+    model: Mapped[str] = mapped_column(String(200), default="")
+    vector: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
+
+
+class PaperVector(Base):
+    """One normalized vector per paper and embedding model (the mean of its
+    passages), for semantic search and similar papers."""
+
+    __tablename__ = "paper_vectors"
+    __table_args__ = (UniqueConstraint("paper_id", "model"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    paper_id: Mapped[int] = mapped_column(ForeignKey("papers.id"), index=True)
+    model: Mapped[str] = mapped_column(String(200))
+    vector: Mapped[bytes] = mapped_column(LargeBinary)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)

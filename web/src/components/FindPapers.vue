@@ -1,4 +1,5 @@
 <script setup>
+import { loadSemanticStatus, semanticStatus } from '../semantic.js'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { api, currentUser } from '../api.js'
@@ -10,6 +11,7 @@ const router = useRouter()
 
 const query = ref('')
 const mine = ref([])
+const meaning = ref([])
 const results = ref([])
 const searching = ref(false)
 const searched = ref(false)
@@ -30,8 +32,9 @@ watch(() => prefs.value.search_include_external, (value) => {
 watch(includeExternal, () => search())
 
 const KIND_GLYPH = {
-  paper: '📄', note: '📝', highlight: '🖍', project: '🗂️', manuscript: '✍️',
+  paper: '📄', note: '📝', highlight: '🖍', project: '🗂️', manuscript: '✍️', notebook: '📓',
 }
+loadSemanticStatus()
 
 const editable = computed(() =>
   libraries.value.filter(
@@ -61,6 +64,7 @@ async function search() {
   const q = query.value.trim()
   if (q.length < 2) {
     mine.value = []
+    meaning.value = []
     results.value = []
     searched.value = false
     searching.value = false
@@ -71,15 +75,22 @@ async function search() {
   externalNote.value = ''
   // Own shelf answers instantly; external sources are slower and may be
   // unreachable — neither should block or break the other.
-  const [own, external] = await Promise.allSettled([
+  const [own, external, semantic] = await Promise.allSettled([
     api(`/api/search/mine?q=${encodeURIComponent(q)}`),
     includeExternal.value && q.length >= 3
       ? api(`/api/search?q=${encodeURIComponent(q)}`)
+      : Promise.resolve([]),
+    semanticStatus.value?.search_ready && q.length >= 3
+      ? api(`/api/search/semantic?q=${encodeURIComponent(q)}&limit=8`)
       : Promise.resolve([]),
   ])
   // A slow search for an earlier query must not replace newer results.
   if (request !== searchRequest) return
   mine.value = own.status === 'fulfilled' ? own.value : []
+  const literal = new Set(mine.value.filter((h) => h.kind === 'paper').map((h) => h.id))
+  meaning.value = semantic.status === 'fulfilled'
+    ? semantic.value.filter((h) => !literal.has(h.paper_id)).slice(0, 6)
+    : []
   results.value = external.status === 'fulfilled' ? external.value : []
   if (own.status === 'rejected' && external.status === 'rejected') {
     error.value = own.reason?.message || 'Search failed.'
@@ -166,6 +177,22 @@ async function add(r) {
       </ul>
     </template>
 
+    <template v-if="meaning.length">
+      <h3 class="find-heading">Related by meaning</h3>
+      <ul class="mine-list">
+        <li v-for="hit in meaning" :key="`m-${hit.paper_id}`">
+          <button class="mine-row" @click="open({ path: `/papers/${hit.paper_id}` })">
+            <span class="mine-glyph" aria-hidden="true">✦</span>
+            <span class="mine-body">
+              <span class="mine-title">{{ hit.title }}</span>
+              <span class="muted small">{{ hit.authors.slice(0, 3).join(', ') }}<template v-if="hit.year"> · {{ hit.year }}</template></span>
+              <span v-if="hit.passage" class="muted small mine-snippet">{{ hit.passage.slice(0, 200) }}…</span>
+            </span>
+          </button>
+        </li>
+      </ul>
+    </template>
+
     <template v-if="results.length">
       <h3 class="find-heading">Add from arXiv &amp; OpenAlex</h3>
       <ul class="find-list">
@@ -196,7 +223,7 @@ async function add(r) {
       </ul>
     </template>
 
-    <p v-if="searched && !searching && !mine.length && !results.length"
+    <p v-if="searched && !searching && !mine.length && !results.length && !meaning.length"
       class="muted small find-status">
       Nothing found. Try different words — or add a paper by DOI/arXiv id with
       a library's “Fetch paper”.

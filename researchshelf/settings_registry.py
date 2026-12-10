@@ -595,6 +595,29 @@ SETTINGS: tuple[Setting, ...] = (
         min=1024, max=262144, unit="tokens", depends_on="llm_provider", advanced=True,
     ),
     Setting(
+        "embedding_model", "string", "", "writing", "Embedding model",
+        "Turns on semantic search, similar papers and meaning-based passage "
+        "retrieval for questions: the model on the same endpoint that turns text "
+        "into vectors (for example nomic-embed-text with Ollama, or "
+        "text-embedding-3-small). Indexing sends the text of every paper to that "
+        "endpoint. Leave empty to keep it off; asking questions still works by "
+        "keyword retrieval.",
+        placeholder="nomic-embed-text", max_length=200, external=True,
+        depends_on="llm_provider",
+    ),
+    Setting(
+        "semantic_auto_index", "bool", "1", "writing", "Index new papers automatically",
+        "Embed papers in the background as they arrive, so semantic search and "
+        "similar papers cover the whole shelf without anyone starting an index.",
+        depends_on="embedding_model",
+    ),
+    Setting(
+        "ask_max_passages", "int", "8", "writing", "Passages per question",
+        "How many passages from the papers a question is answered from. More "
+        "context covers more but makes answers slower.",
+        min=2, max=30, unit="passages", depends_on="llm_provider", advanced=True,
+    ),
+    Setting(
         "drafting_include_notes", "bool", "1", "writing", "Include the writer's notes",
         "Drafts may draw on the writer's own private notes on each paper. Off "
         "keeps notes out of every prompt.",
@@ -865,6 +888,11 @@ SETTINGS: tuple[Setting, ...] = (
         min=10, max=3600, unit="seconds", advanced=True,
     ),
     Setting(
+        "semantic_poll_seconds", "int", "300", "jobs", "Semantic indexing interval",
+        "How often the background indexer looks for papers without embeddings.",
+        min=30, max=86400, unit="seconds", advanced=True,
+    ),
+    Setting(
         "discovery_poll_seconds", "int", "900", "jobs", "Background discovery check",
         "How often the server looks for project inboxes that are due a refresh. "
         "The staleness window still decides when each project refreshes. Takes "
@@ -1018,12 +1046,19 @@ SERVICES: tuple[ExternalService, ...] = (
     ),
     ExternalService(
         "writing_model", "Writing-assistant model", (),
-        "Drafting related-work sections.",
+        "Drafting related-work sections and answering questions about papers.",
         "The chosen papers' metadata and abstracts, plus the writer's own notes and "
-        "highlights where allowed.",
+        "highlights where allowed; for questions, the passages they are answered from.",
         ("llm_provider", "llm_base_url", "llm_model", "llm_api_key",
-         "drafting_include_notes", "drafting_include_highlights"),
+         "drafting_include_notes", "drafting_include_highlights", "ask_max_passages"),
         requires=("llm_provider",), host_from="llm_base_url",
+    ),
+    ExternalService(
+        "embedding_model", "Embedding model (semantic search)", (),
+        "Semantic search, similar papers and passage retrieval.",
+        "The text of every paper being indexed, and search queries.",
+        ("embedding_model", "semantic_auto_index", "llm_base_url", "llm_api_key"),
+        requires=("llm_provider", "embedding_model"), host_from="llm_base_url",
     ),
     ExternalService(
         "tectonic_bundle", "TeX package downloads (tectonic)", ("relay.fullyjustified.net",),
