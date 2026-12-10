@@ -1578,6 +1578,9 @@ class PrismaOut(BaseModel):
     fulltext_exclusion_reasons: list[ReasonCount]
     included: int
     conflicts: dict[str, int]
+    sources: list[dict] = []
+    pending_duplicates: int = 0
+    dedupe_method: str = ""
 
 
 MatrixKind = Literal["text", "number", "choice", "yesno"]
@@ -1996,6 +1999,9 @@ class MetaAnalysisIn(BaseModel):
     model: Literal["random", "fixed"] = "random"
     group1: str = Field(default="", max_length=80)
     group2: str = Field(default="", max_length=80)
+    tau2_method: Literal["reml", "pm", "dl"] = "reml"
+    hksj: bool = True
+    pooling: Literal["iv", "mh", "peto"] = "iv"
 
 
 class MetaAnalysisPatch(BaseModel):
@@ -2005,6 +2011,42 @@ class MetaAnalysisPatch(BaseModel):
     model: Literal["random", "fixed"] | None = None
     group1: str | None = Field(default=None, max_length=80)
     group2: str | None = Field(default=None, max_length=80)
+    tau2_method: Literal["reml", "pm", "dl"] | None = None
+    hksj: bool | None = None
+    pooling: Literal["iv", "mh", "peto"] | None = None
+
+
+class GradeIn(BaseModel):
+    start: Literal["high", "low"] = "high"
+    ratings: dict[str, dict] = Field(default={}, max_length=20)
+    importance: Literal["critical", "important", "not_important", ""] = ""
+    comment: str = Field(default="", max_length=2000)
+
+
+class ReviewSearchIn(BaseModel):
+    kind: Literal["database", "register", "other"] = "database"
+    source: str = Field(min_length=1, max_length=200)
+    platform: str = Field(default="", max_length=200)
+    query: str = Field(default="", max_length=20000)
+    searched_on: str = Field(default="", max_length=20)
+    limits: str = Field(default="", max_length=2000)
+    records: int = Field(default=0, ge=0)
+    notes: str = Field(default="", max_length=2000)
+
+
+class ReviewSearchPatch(BaseModel):
+    kind: Literal["database", "register", "other"] | None = None
+    source: str | None = Field(default=None, min_length=1, max_length=200)
+    platform: str | None = Field(default=None, max_length=200)
+    query: str | None = Field(default=None, max_length=20000)
+    searched_on: str | None = Field(default=None, max_length=20)
+    limits: str | None = Field(default=None, max_length=2000)
+    records: int | None = Field(default=None, ge=0)
+    notes: str | None = Field(default=None, max_length=2000)
+
+
+class DuplicateDecisionIn(BaseModel):
+    decision: Literal["duplicate", "keep"]
 
 
 class MetaStudyIn(BaseModel):
