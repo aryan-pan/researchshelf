@@ -22,7 +22,7 @@ from fastapi.responses import PlainTextResponse
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
-from .. import fts, integrity, ocr, refimport
+from .. import fts, integrity, itemtypes, ocr, refimport
 from .. import sync as sync_module
 from .. import watch as watch_module
 from ..bibtex import library_to_bibtex, scoped_bibtex
@@ -49,6 +49,7 @@ from ..models import (
     LibraryWatch,
     Note,
     Paper,
+    PaperDetail,
     PaperTag,
     ReadingState,
     ReadingStatus,
@@ -105,6 +106,7 @@ from ..server_settings import (
     oversized_upload,
 )
 from ..zotero import import_zotero
+from .papers import paper_out
 
 router = APIRouter(prefix="/api/libraries", tags=["libraries"])
 
@@ -398,7 +400,7 @@ def resolve_paper(
     metadata-only entries."""
     library = get_library_with_role(db, user, library_id, Role.editor)
     try:
-        return resolve_and_add(
+        paper = resolve_and_add(
             db,
             library,
             req.query,
@@ -408,6 +410,7 @@ def resolve_paper(
         )
     except ResolveError as exc:
         raise HTTPException(exc.status_code, str(exc)) from exc
+    return paper_out(db, paper)
 
 
 @router.post("/{library_id}/papers", response_model=PaperOut, status_code=201)
@@ -421,14 +424,23 @@ def create_paper(
     captures without a file and open to agents; attach the PDF later via
     POST /api/papers/{id}/file."""
     library = get_library_with_role(db, user, library_id, Role.editor)
+    if req.item_type not in itemtypes.TYPES:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Unknown item type")
+    try:
+        details = itemtypes.check_typed_fields(req.details)
+    except ValueError as exc:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_ENTITY, itemtypes.field_error("isbn", str(exc))
+        ) from exc
     paper = create_fileless(db, library, req.model_dump(), source="manual")
     if paper is None:
         raise HTTPException(409, "A paper with this DOI/arXiv id is already in the library.")
     if req.tags:
         set_paper_tags(db, paper, req.tags)
+    itemtypes.set_details(db, paper, req.item_type, details)
     db.commit()
     db.refresh(paper)
-    return paper
+    return paper_out(db, paper)
 
 
 @router.get("/{library_id}/collections", response_model=list[CollectionOut])
@@ -505,7 +517,9 @@ def zotero_import(
 
     def work(job_db: Session) -> dict:
         job_library = job_db.get(Library, library_id)
-        return import_zotero(job_db, job_library, zotero_dir, user_id)
+        return import_zotero(
+            job_db, job_library, zotero_dir, user_id, include_fileless=req.include_fileless
+        )
 
     return request.app.state.jobs.start("zotero-import", library_id, work)
 
@@ -517,6 +531,7 @@ def zotero_import_archive(
     library_id: int,
     request: Request,
     archive: UploadFile = File(...),
+    include_fileless: bool = True,
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
@@ -560,7 +575,10 @@ def zotero_import_archive(
     def work(job_db: Session) -> dict:
         try:
             job_library = job_db.get(Library, library_id)
-            return import_zotero(job_db, job_library, zotero_dir, user_id, confine=True)
+            return import_zotero(
+                job_db, job_library, zotero_dir, user_id, confine=True,
+                include_fileless=include_fileless,
+            )
         finally:
             shutil.rmtree(workdir, ignore_errors=True)
 
@@ -675,6 +693,7 @@ def finish_zotero_folder_upload(
     library_id: int,
     upload_id: str,
     request: Request,
+    include_fileless: bool = True,
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
     settings: Settings = Depends(get_settings_dep),
@@ -693,7 +712,10 @@ def finish_zotero_folder_upload(
     def work(job_db: Session) -> dict:
         try:
             job_library = job_db.get(Library, library_id)
-            return import_zotero(job_db, job_library, zotero_dir, user_id, confine=True)
+            return import_zotero(
+                job_db, job_library, zotero_dir, user_id, confine=True,
+                include_fileless=include_fileless,
+            )
         finally:
             shutil.rmtree(stage, ignore_errors=True)
 
@@ -769,6 +791,7 @@ def list_papers(
     status: ReadingStatus | None = None,
     collection_id: int | None = None,
     tag: str | None = None,
+    item_type: str | None = None,
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
@@ -787,6 +810,15 @@ def list_papers(
             CollectionPaper,
             (CollectionPaper.paper_id == Paper.id)
             & (CollectionPaper.collection_id == collection_id),
+        )
+    if item_type == itemtypes.DEFAULT_TYPE:
+        typed = select(PaperDetail.paper_id).where(PaperDetail.item_type != item_type)
+        query = query.where(Paper.id.not_in(typed))
+    elif item_type:
+        query = query.where(
+            Paper.id.in_(
+                select(PaperDetail.paper_id).where(PaperDetail.item_type == item_type)
+            )
         )
     if tag:
         query = query.join(PaperTag, PaperTag.paper_id == Paper.id).join(
@@ -817,9 +849,11 @@ def list_papers(
     tags_by_paper = _tags_for_papers(db, paper_ids)
     retractions = integrity.retractions_for(db, paper_ids)
     metrics = integrity.citation_metrics_for(db, paper_ids)
+    details = itemtypes.details_for(db, paper_ids)
     items = []
     for paper, state, note_id in rows:
         item = PaperListItem.model_validate(paper)
+        itemtypes.decorate(item, details.get(paper.id))
         if state:
             item.reading_status = state.status
             item.reading_page = state.page

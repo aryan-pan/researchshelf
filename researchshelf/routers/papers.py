@@ -5,7 +5,7 @@ from fastapi.responses import FileResponse, PlainTextResponse
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
-from .. import fts, integrity, ocr, tts
+from .. import fts, integrity, itemtypes, ocr, tts
 from ..annotated_pdf import annotated_pdf
 from ..bibtex import paper_to_bibtex
 from ..citations import replace_references
@@ -46,6 +46,7 @@ from ..models import (
 )
 from ..removal import delete_paper
 from ..schemas import (
+    ItemTypeOut,
     JobOut,
     NoteIn,
     NoteOut,
@@ -91,7 +92,12 @@ def _paper_out(db: Session, paper: Paper) -> PaperOut:
     if metric is not None:
         out.cited_by_count = metric.cited_by_count
         out.cited_by_checked_at = metric.checked_at
+    itemtypes.decorate(out, itemtypes.details_for(db, [paper.id]).get(paper.id))
     return out
+
+
+def paper_out(db: Session, paper: Paper) -> PaperOut:
+    return _paper_out(db, paper)
 
 
 @router.get("/{paper_id}", response_model=PaperOut)
@@ -113,13 +119,29 @@ def patch_paper(
 ):
     paper = _get_paper(db, user, paper_id, Role.editor)
     updates = req.model_dump(exclude_unset=True)
+    item_type = updates.pop("item_type", None)
+    details = updates.pop("details", None)
+    if item_type is not None and item_type not in itemtypes.TYPES:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Unknown item type")
+    if details:
+        _, current = itemtypes.type_and_fields(
+            itemtypes.details_for(db, [paper.id]).get(paper.id)
+        )
+        try:
+            details = itemtypes.check_typed_fields(details, current)
+        except ValueError as exc:
+            raise HTTPException(
+                status.HTTP_422_UNPROCESSABLE_ENTITY, itemtypes.field_error("isbn", str(exc))
+            ) from exc
     for field, value in updates.items():
         setattr(paper, field, value)
-    if updates:
+    if item_type is not None or details:
+        itemtypes.set_details(db, paper, item_type, details)
+    if updates or item_type is not None or details:
         paper.metadata_source = "manual"
     db.commit()
     db.refresh(paper)
-    return paper
+    return _paper_out(db, paper)
 
 
 @router.get("/{paper_id}/file")
@@ -345,6 +367,15 @@ def delete_ocr(
 
 
 attachments_router = APIRouter(prefix="/api/attachments", tags=["papers"])
+types_router = APIRouter(prefix="/api/item-types", tags=["papers"])
+
+
+@types_router.get("", response_model=list[ItemTypeOut])
+def list_item_types(user: User = Depends(get_current_user)):
+    """The kinds of item an entry can be, each with the label of its venue
+    field and the extra fields it has, in the order a picker shows them."""
+    return itemtypes.schema()
+
 
 
 def _get_attachment(db: Session, user: User, attachment_id: int, minimum: Role) -> PaperFile:
@@ -417,7 +448,9 @@ def export_paper_bibtex(
 ):
     paper = _get_paper(db, user, paper_id, Role.viewer)
     return PlainTextResponse(
-        paper_to_bibtex(paper, set()) + "\n", media_type="application/x-bibtex"
+        paper_to_bibtex(paper, set(), itemtypes.details_for(db, [paper.id]).get(paper.id))
+        + "\n",
+        media_type="application/x-bibtex",
     )
 
 
