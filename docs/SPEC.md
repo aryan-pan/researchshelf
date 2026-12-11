@@ -967,6 +967,10 @@ BibTeX export, and a project citation-gap finder (works several of a
 project's papers cite that no accessible library holds, ranked by how
 many cite them and added by identifier in one click).
 
+- Home-page footer: the running server version from `/api/health`, with
+  a link to GitHub releases for manual comparison. The footer is hidden
+  if the version cannot be retrieved, without delaying the shelf content.
+
 - Server settings registry: every admin setting declared once with type,
   bounds, help and section; a schema endpoint for generic forms; every
   hard-coded tunable and environment-only option exposed (advanced ones
