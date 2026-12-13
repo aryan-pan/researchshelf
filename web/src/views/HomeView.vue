@@ -9,6 +9,7 @@ const router = useRouter()
 const libraries = ref([])
 const projects = ref([])
 const reading = ref([])
+const serverVersion = ref('')
 const loaded = ref(false)
 const onboardDismissed = ref(localStorage.getItem('rs_onboarded') === '1')
 
@@ -64,6 +65,16 @@ const busy = ref(false)
 const loadError = ref('')
 
 onMounted(load)
+onMounted(loadServerVersion)
+
+async function loadServerVersion() {
+  try {
+    const { version } = await api('/api/health')
+    serverVersion.value = typeof version === 'string' ? version.trim() : ''
+  } catch {
+    serverVersion.value = ''
+  }
+}
 
 async function load() {
   loadError.value = ''
@@ -266,6 +277,11 @@ async function createProject() {
       </div>
     </section>
 
+    <footer v-if="serverVersion" class="home-footer muted small">
+      <span>ResearchShelf v{{ serverVersion }}</span>
+      <a href="https://github.com/aryan-pan/researchshelf/releases" target="_blank" rel="noopener noreferrer">Releases</a>
+    </footer>
+
     <Modal v-if="showNewLibrary" title="New library" @close="showNewLibrary = false">
       <form class="modal-form" @submit.prevent="createLibrary()">
         <div>
@@ -347,6 +363,16 @@ async function createProject() {
 
 <style scoped>
 .home { display: flex; flex-direction: column; gap: 34px; }
+
+.home-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px 16px;
+  border-top: 1px solid var(--border);
+  padding-top: 16px;
+}
 
 .onboard { padding: 20px 22px; border-left: 3px solid var(--accent); }
 .onboard-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; margin-bottom: 16px; }
