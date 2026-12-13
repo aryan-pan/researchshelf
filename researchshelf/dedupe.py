@@ -24,6 +24,7 @@ from .models import (
     PaperAudio,
     PaperBibliography,
     PaperCitationMetric,
+    PaperDetail,
     PaperFile,
     PaperOcr,
     PaperPublishedUpdate,
@@ -199,6 +200,12 @@ def _merge_one(db: Session, keep: Paper, merged: Paper, data_dir: Path) -> None:
     if ocr is not None:
         (data_dir / ocr.file_path).unlink(missing_ok=True)
         db.delete(ocr)
+    merged_detail = db.scalar(select(PaperDetail).where(PaperDetail.paper_id == merged.id))
+    if merged_detail is not None:
+        if db.scalar(select(PaperDetail.id).where(PaperDetail.paper_id == keep.id)) is None:
+            merged_detail.paper_id = keep.id
+        else:
+            db.delete(merged_detail)
     for model in (
         PaperRetraction, PaperPublishedUpdate, PaperCitationMetric, PaperBibliography
     ):

@@ -18,8 +18,10 @@ From **Library → Import**:
 - **Server path** (admins) — if the Zotero folder is on (or mounted into)
   the server, just enter its path.
 
-PDFs, metadata, your Zotero notes, tags, and the collection hierarchy
-all come along. Zotero can stay running — the database is snapshotted
+PDFs, metadata, item types (books, chapters, theses, web pages…), your
+Zotero notes, tags, and the collection hierarchy all come along — items
+without a PDF arrive as metadata-only entries you can attach a file to
+later. Zotero can stay running — the database is snapshotted
 before reading. Imports run as background jobs; leave the page freely.
 
 ## Automatic sync

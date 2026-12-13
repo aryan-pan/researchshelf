@@ -29,6 +29,7 @@ from .models import (
     PaperAudio,
     PaperBibliography,
     PaperCitationMetric,
+    PaperDetail,
     PaperFile,
     PaperOcr,
     PaperPublishedUpdate,
@@ -52,6 +53,7 @@ _DESCRIBES_PAPER = (
     PaperPublishedUpdate,
     PaperCitationMetric,
     PaperBibliography,
+    PaperDetail,
 )
 
 

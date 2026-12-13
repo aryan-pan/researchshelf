@@ -6,6 +6,7 @@ import json
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from . import itemtypes
 from .bibtex import _citekey
 from .models import Annotation, AnnotationComment, Library, Note, Paper, User
 
@@ -17,10 +18,12 @@ def _split_name(name: str) -> dict:
     return {"family": name} if name else {}
 
 
-def paper_to_csl(paper: Paper, used_keys: set[str]) -> dict:
+def paper_to_csl(paper: Paper, used_keys: set[str], detail=None) -> dict:
+    item_type, extra = itemtypes.type_and_fields(detail)
+    typed = itemtypes.csl_fields(item_type, extra, paper.venue)
     item = {
         "id": _citekey(paper, used_keys),
-        "type": "article-journal",
+        "type": typed.pop("type"),
         "title": paper.title,
     }
     authors = [_split_name(a) for a in paper.authors if a]
@@ -28,12 +31,11 @@ def paper_to_csl(paper: Paper, used_keys: set[str]) -> dict:
         item["author"] = authors
     if paper.year:
         item["issued"] = {"date-parts": [[paper.year]]}
-    if paper.venue:
-        item["container-title"] = paper.venue
+    item.update(typed)
     if paper.doi:
         item["DOI"] = paper.doi
     if paper.arxiv_id:
-        item["URL"] = f"https://arxiv.org/abs/{paper.arxiv_id}"
+        item.setdefault("URL", f"https://arxiv.org/abs/{paper.arxiv_id}")
     if paper.abstract:
         item["abstract"] = paper.abstract
     return item
@@ -41,21 +43,24 @@ def paper_to_csl(paper: Paper, used_keys: set[str]) -> dict:
 
 def library_to_csl_json(papers: list[Paper]) -> str:
     used_keys: set[str] = set()
+    details = itemtypes.details_by_paper(papers)
     return json.dumps(
-        [paper_to_csl(p, used_keys) for p in papers], indent=2, ensure_ascii=False
+        [paper_to_csl(p, used_keys, details.get(p.id)) for p in papers],
+        indent=2, ensure_ascii=False,
     )
 
 
-def paper_to_ris(paper: Paper) -> str:
-    lines = ["TY  - JOUR", f"TI  - {paper.title}"]
+def paper_to_ris(paper: Paper, detail=None) -> str:
+    item_type, extra = itemtypes.type_and_fields(detail)
+    ris_type, typed = itemtypes.ris_lines(item_type, extra, paper.venue)
+    lines = [f"TY  - {ris_type}", f"TI  - {paper.title}"]
     lines += [f"AU  - {a}" for a in paper.authors if a]
     if paper.year:
         lines.append(f"PY  - {paper.year}")
-    if paper.venue:
-        lines.append(f"JO  - {paper.venue}")
+    lines += typed
     if paper.doi:
         lines.append(f"DO  - {paper.doi}")
-    if paper.arxiv_id:
+    if paper.arxiv_id and not extra.get("url"):
         lines.append(f"UR  - https://arxiv.org/abs/{paper.arxiv_id}")
     if paper.abstract:
         lines.append(f"AB  - {paper.abstract}")
@@ -64,7 +69,8 @@ def paper_to_ris(paper: Paper) -> str:
 
 
 def library_to_ris(papers: list[Paper]) -> str:
-    return "\n\n".join(paper_to_ris(p) for p in papers) + "\n"
+    details = itemtypes.details_by_paper(papers)
+    return "\n\n".join(paper_to_ris(p, details.get(p.id)) for p in papers) + "\n"
 
 
 def notes_markdown(db: Session, user: User, library: Library) -> str:

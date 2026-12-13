@@ -100,7 +100,7 @@ def test_zotero_import(client: TestClient, admin_token: str, tmp_path: Path):
 
     resp = client.post(
         f"/api/libraries/{library_id}/import/zotero",
-        json={"zotero_dir": str(zotero_dir)},
+        json={"zotero_dir": str(zotero_dir), "include_fileless": False},
         headers=auth(admin_token),
     )
     assert resp.status_code == 202
@@ -112,6 +112,7 @@ def test_zotero_import(client: TestClient, admin_token: str, tmp_path: Path):
         "missing_files": 0,
         "notes_imported": 1,
         "collections_created": 2,
+        "imported_without_pdf": 0,
     }
 
     papers = client.get(

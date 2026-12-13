@@ -3,6 +3,8 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { api, apiForm, currentUser, downloadText, pollJob, reportError } from '../api.js'
 import { prefs } from '../prefs.js'
+import { itemTypes, loadItemTypes, typeInfo } from '../itemTypes.js'
+import ItemFields from '../components/ItemFields.vue'
 import CitationGraph from '../components/CitationGraph.vue'
 import PersonPicker from '../components/PersonPicker.vue'
 import BulkBar from '../components/BulkBar.vue'
@@ -45,6 +47,7 @@ const importZip = ref(null)
 const stats = ref(null)
 const libraryTags = ref([])
 const tagFilter = ref('')
+const typeFilter = ref('')
 const jobBanner = ref('')
 const showEdit = ref(false)
 const editForm = ref({})
@@ -140,7 +143,8 @@ const filters = [
 ]
 
 onMounted(load)
-watch([query, statusFilter, collectionFilter, tagFilter], () =>
+onMounted(loadItemTypes)
+watch([query, statusFilter, collectionFilter, tagFilter, typeFilter], () =>
   loadPapers().catch((e) => reportError(e, "Couldn't load papers"))
 )
 
@@ -381,6 +385,7 @@ async function loadPapers() {
   if (statusFilter.value) params.set('status', statusFilter.value)
   if (collectionFilter.value) params.set('collection_id', collectionFilter.value)
   if (tagFilter.value) params.set('tag', tagFilter.value)
+  if (typeFilter.value) params.set('item_type', typeFilter.value)
   const qs = params.toString()
   const result = await api(`/api/libraries/${props.id}/papers${qs ? '?' + qs : ''}`)
   // A slower, older filter must not overwrite the results of a newer one.
@@ -564,6 +569,39 @@ function openFetch() {
   fetchedPaper.value = null
   fetchOfferFileless.value = false
   showFetch.value = true
+}
+
+const manualOpen = ref(false)
+const manualError = ref('')
+const manualAdded = ref(null)
+const blankManual = () => ({ title: '', authors: '', year: '', venue: '', item_type: 'book', details: {} })
+const manual = ref(blankManual())
+
+async function createManual() {
+  manualError.value = ''
+  manualAdded.value = null
+  const fields = new Set((typeInfo(manual.value.item_type)?.fields || []).map((f) => f.key))
+  try {
+    const added = await api(`/api/libraries/${props.id}/papers`, {
+      method: 'POST',
+      body: {
+        title: manual.value.title.trim(),
+        authors: manual.value.authors.split(',').map((a) => a.trim()).filter(Boolean),
+        year: manual.value.year ? Number(manual.value.year) : null,
+        venue: manual.value.venue || null,
+        item_type: manual.value.item_type,
+        details: Object.fromEntries(
+          Object.entries(manual.value.details).filter(([k, v]) => fields.has(k) && v),
+        ),
+      },
+    })
+    manualAdded.value = added
+    manual.value = { ...blankManual(), item_type: manual.value.item_type }
+    loadPapers()
+    loadInsights()
+  } catch (e) {
+    manualError.value = e.message
+  }
 }
 
 async function fetchPaper(allowFileless = false) {
@@ -850,7 +888,7 @@ const shareTargets = computed(() => [
 ])
 
 const hasActiveFilters = computed(() =>
-  Boolean(query.value || statusFilter.value || tagFilter.value || collectionFilter.value)
+  Boolean(query.value || statusFilter.value || tagFilter.value || collectionFilter.value || typeFilter.value)
 )
 
 async function saveCurrentSearch() {
@@ -1076,6 +1114,10 @@ function timeAgo(iso) {
               {{ c.parent_id ? '– ' : '' }}{{ c.name }} ({{ c.paper_count }})
             </option>
           </select>
+          <select v-model="typeFilter" class="collection-select type-select" aria-label="Item type">
+            <option value="">All types</option>
+            <option v-for="t in itemTypes" :key="t.id" :value="t.id">{{ t.label }}</option>
+          </select>
           <button
             v-if="canEdit" class="btn btn-ghost btn-icon" title="Manage collections"
             aria-label="Manage collections" @click="showCollections = true"
@@ -1249,6 +1291,28 @@ function timeAgo(iso) {
           >Add without PDF</button>
         </div>
       </form>
+      <details class="manual-entry" :open="manualOpen" @toggle="manualOpen = $event.target.open">
+        <summary>No DOI? Enter the details by hand</summary>
+        <form class="import-form" @submit.prevent="createManual()">
+          <p class="muted small">
+            For books, theses, web pages, datasets, software or talks. Attach a
+            file later from the entry's page.
+          </p>
+          <div><label for="manual-title">Title</label><input id="manual-title" v-model="manual.title" required /></div>
+          <div class="manual-row">
+            <div><label for="manual-authors">Authors (comma-separated)</label><input id="manual-authors" v-model="manual.authors" /></div>
+            <div><label for="manual-year">Year</label><input id="manual-year" v-model="manual.year" type="number" /></div>
+          </div>
+          <ItemFields :model="manual" />
+          <p v-if="manualError" class="error-text">{{ manualError }}</p>
+          <p v-if="manualAdded" class="small import-result">
+            Added <router-link :to="`/papers/${manualAdded.id}`">{{ manualAdded.title }}</router-link>.
+          </p>
+          <div class="fetch-actions">
+            <button class="btn btn-primary" :disabled="!manual.title.trim()">Add entry</button>
+          </div>
+        </form>
+      </details>
     </Modal>
 
     <Modal v-if="showImport" title="Import" @close="showImport = false">
@@ -1670,4 +1734,9 @@ function timeAgo(iso) {
 .member-form { display: flex; flex-direction: column; gap: 10px; border-top: 1px solid var(--border); padding-top: 16px; }
 .member-row { display: flex; gap: 8px; }
 .member-row select { width: 110px; flex: none; }
+.type-select { width: auto; max-width: 11rem; }
+.manual-entry { margin-top: 1rem; border-top: 1px solid var(--border); padding-top: 0.75rem; }
+.manual-entry summary { cursor: pointer; color: var(--text-2); }
+.manual-entry .import-form { margin-top: 0.75rem; }
+.manual-row { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 1fr); gap: 0.75rem; }
 </style>

@@ -730,3 +730,18 @@ class RemovedFile(Base):
     library_id: Mapped[int] = mapped_column(ForeignKey("libraries.id"), index=True)
     file_sha256: Mapped[str] = mapped_column(String(64))
     removed_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class PaperDetail(Base):
+    """What kind of item an entry is (book, chapter, thesis, dataset, …) and
+    the fields only some kinds have (publisher, ISBN, edition, version,
+    URL…), as a JSON object keyed by ``itemtypes.FIELDS``. A paper with no
+    row is a journal article. Removed with its paper."""
+
+    __tablename__ = "paper_details"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    paper_id: Mapped[int] = mapped_column(ForeignKey("papers.id"), unique=True, index=True)
+    item_type: Mapped[str] = mapped_column(String(24), default="article")
+    fields_json: Mapped[str] = mapped_column(Text, default="{}")
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)

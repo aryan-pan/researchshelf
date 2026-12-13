@@ -14,6 +14,7 @@ from dataclasses import dataclass, field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from . import itemtypes
 from .dedupe import normalized_title
 from .ingest import create_fileless, set_paper_tags
 from .models import Library, Note, Paper
@@ -39,6 +40,37 @@ class RefEntry:
     note: str = ""
     entry_type: str = ""
     fields: dict[str, str] = field(default_factory=dict)
+    source_format: str = ""
+
+    def typed(self) -> tuple[str, dict[str, str]]:
+        """The entry's item type and type-specific fields, from whichever
+        format it came in."""
+        kind = self.entry_type.lower()
+        if self.source_format == "bibtex":
+            return itemtypes.from_bibtex(kind, self.fields)
+        if self.source_format == "ris":
+            item_type = itemtypes.RIS_TYPES.get(kind, "other" if kind else "article")
+            f = self.fields
+            pages = "–".join(p for p in (f.get("SP", ""), f.get("EP", "")) if p)
+            return item_type, itemtypes.clean_fields(item_type, {
+                "publisher": f.get("PB"), "place": f.get("CY"), "edition": f.get("ET"),
+                "isbn": f.get("SN") if item_type in ("book", "chapter") else None,
+                "volume": f.get("VL") if item_type != "report" else None,
+                "number": f.get("VL") if item_type == "report" else None,
+                "issue": f.get("IS"), "pages": pages, "url": f.get("UR"),
+                "editors": f.get("A2") or f.get("ED"), "thesis_type": f.get("M3"),
+            })
+        if self.source_format == "csl-json":
+            item_type = itemtypes.CSL_TYPES.get(kind, "other" if kind else "article")
+            f = self.fields
+            return item_type, itemtypes.clean_fields(item_type, {
+                "publisher": f.get("publisher"), "place": f.get("publisher-place"),
+                "edition": f.get("edition"), "isbn": f.get("ISBN"), "volume": f.get("volume"),
+                "issue": f.get("issue"), "pages": f.get("page"), "url": f.get("URL"),
+                "version": f.get("version"), "thesis_type": f.get("genre"),
+                "number": f.get("number"),
+            })
+        return itemtypes.DEFAULT_TYPE, {}
 
     def meta(self) -> dict:
         return {
@@ -227,8 +259,16 @@ def parse_bibtex(text: str) -> list[RefEntry]:
 
 
 def _bib_entry(kind: str, f: dict[str, str]) -> RefEntry:
-    venue = f.get("journal") or f.get("journaltitle") or f.get("booktitle") \
-        or f.get("publisher") or f.get("school") or f.get("institution")
+    item_type = itemtypes.BIBTEX_TYPES.get(kind, "other")
+    venue_fields = {
+        "article": ("journal", "journaltitle"),
+        "conference": ("booktitle", "journal"),
+        "chapter": ("booktitle",),
+        "thesis": ("school", "institution"),
+        "report": ("institution", "publisher"),
+        "book": ("series",),
+    }.get(item_type, ("journal", "journaltitle", "booktitle", "howpublished", "publisher"))
+    venue = next((f[name] for name in venue_fields if f.get(name)), None)
     if not venue and f.get("archiveprefix", "").lower() == "arxiv":
         venue = "arXiv"
     keywords = latex_to_text(f.get("keywords", ""))
@@ -250,6 +290,7 @@ def _bib_entry(kind: str, f: dict[str, str]) -> RefEntry:
         note=latex_to_text(f.get("annote") or f.get("annotation") or ""),
         entry_type=kind,
         fields=f,
+        source_format="bibtex",
     )
 
 
@@ -314,6 +355,7 @@ def _ris_entry(r: dict[str, list[str]]) -> RefEntry:
         note="\n\n".join(n for n in r.get("N1", []) if n),
         entry_type=one("TY").lower(),
         fields={k: "; ".join(v) for k, v in r.items()},
+        source_format="ris",
     )
 
 
@@ -355,7 +397,8 @@ def parse_csl_json(text: str) -> list[RefEntry]:
             tags=_split_keywords(keywords) if isinstance(keywords, str) and keywords else [],
             note=str(item.get("note") or ""),
             entry_type=str(item.get("type") or ""),
-            fields={k: v for k, v in item.items() if isinstance(v, str)},
+            fields={k: str(v) for k, v in item.items() if isinstance(v, (str, int))},
+            source_format="csl-json",
         ))
     return entries
 
@@ -426,6 +469,8 @@ def import_entries(
             known_titles.add(key)
         if entry.tags:
             set_paper_tags(db, paper, entry.tags[:30])
+        item_type, details = entry.typed()
+        itemtypes.set_details(db, paper, item_type, details)
         if entry.note.strip():
             db.add(Note(user_id=user_id, paper_id=paper.id, content_md=entry.note.strip()))
         added += 1
