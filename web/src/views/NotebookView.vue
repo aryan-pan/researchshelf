@@ -127,30 +127,45 @@ function flush() {
   if (saveTimer) {
     clearTimeout(saveTimer)
     saveTimer = null
-    if (dirty.value) save()
+    save()
   }
 }
 
-async function save() {
+const saving = new WeakMap()
+
+function save() {
   saveTimer = null
   const d = draft.value
-  if (!d || readOnly.value || !dirty.value) return
+  if (!d || readOnly.value) return
+  const pending = saving.get(d)
+  if (pending) {
+    pending.again = true
+    return pending.promise
+  }
+  if (!dirty.value) return
+  const task = { again: false }
+  saving.set(d, task)
+  task.promise = saveDraft(d, task).finally(() => saving.delete(d))
+  return task.promise
+}
+
+async function saveDraft(d, task) {
   if (!d.id && !d.title.trim() && !d.body_md.trim()) return
   const payload = {
     title: d.title, body_md: d.body_md, kind: d.kind,
     entry_date: d.entry_date || today(), project_id: d.project_id || 0,
   }
   const sent = snapshot(d)
-  status.value = 'saving'
+  if (draft.value === d) status.value = 'saving'
   try {
     const result = d.id
       ? await api(`/api/notebook/${d.id}`, { method: 'PATCH', body: payload })
       : await api('/api/notebook', {
           method: 'POST', body: { ...payload, project_id: d.project_id || null },
         })
-    savedSnapshot.value = sent
+    d.id = result.id
     if (draft.value === d) {
-      d.id = result.id
+      savedSnapshot.value = sent
       d.papers = result.papers
       d.project_name = result.project_name
       d.author_name = result.author_name
@@ -160,9 +175,15 @@ async function save() {
     const index = entries.value.findIndex((e) => e.id === result.id)
     if (index >= 0) entries.value[index] = result
     else entries.value.unshift(result)
-    status.value = 'saved'
+    if (task.again && snapshot(d) !== sent) {
+      task.again = false
+      return saveDraft(d, task)
+    }
+    if (draft.value !== d) return
+    status.value = dirty.value ? '' : 'saved'
     saveError.value = ''
   } catch (e) {
+    if (draft.value !== d) return
     status.value = 'error'
     saveError.value = e.message
   }
