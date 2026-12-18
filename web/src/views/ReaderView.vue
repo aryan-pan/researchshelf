@@ -3,9 +3,10 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import * as pdfjs from 'pdfjs-dist'
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 import 'pdfjs-dist/web/pdf_viewer.css'
-import { api, authorizedUrl, currentUser, pollJob, reportError, token } from '../api.js'
+import { api, apiForm, authorizedUrl, currentUser, pollJob, reportError, token } from '../api.js'
 import { useRoute } from 'vue-router'
 import AddToClaim from '../components/AddToClaim.vue'
+import AreaImage from '../components/AreaImage.vue'
 import { prefs } from '../prefs.js'
 
 pdfjs.GlobalWorkerOptions.workerSrc = workerUrl
@@ -45,6 +46,8 @@ const audioSrc = computed(() =>
 
 const annotations = ref([])
 const panelOpen = ref(false)
+const areaMode = ref(false)
+let areaDrag = null
 const activeId = ref(null)
 const replyText = ref({})
 const popover = ref(null) // {x, y, page, rects, quote, mode, text}
@@ -544,7 +547,7 @@ function drawHighlights(pageNum, layer) {
     if (annotation.page !== pageNum) continue
     for (const rect of annotation.rects) {
       const div = document.createElement('div')
-      div.className = `hl hl-${annotation.color}`
+      div.className = `hl hl-${annotation.color}${annotation.kind === 'area' ? ' hl-area' : ''}`
       if (annotation.id === activeId.value) div.classList.add('hl-active')
       div.style.left = `${rect[0] * 100}%`
       div.style.top = `${rect[1] * 100}%`
@@ -594,7 +597,85 @@ async function syncAnnotations() {
 
 /* ---------- selection → highlight ---------- */
 
+/* ---------- area highlights: drag a box around a figure or equation ---------- */
+
+function onAreaDown(event) {
+  if (!areaMode.value || event.button !== 0) return
+  const holder = event.target instanceof Element ? event.target.closest('.page') : null
+  if (!holder || !holder.querySelector('canvas')) return
+  event.preventDefault()
+  const box = holder.getBoundingClientRect()
+  const draft = document.createElement('div')
+  draft.className = 'area-draft'
+  holder.appendChild(draft)
+  areaDrag = { holder, box, x0: event.clientX, y0: event.clientY, draft }
+  holder.setPointerCapture?.(event.pointerId)
+  holder.addEventListener('pointermove', onAreaMove)
+  holder.addEventListener('pointerup', onAreaUp, { once: true })
+}
+
+function areaRect(event) {
+  const { box, x0, y0 } = areaDrag
+  const clamp = (v) => Math.min(1, Math.max(0, v))
+  const xs = [clamp((x0 - box.left) / box.width), clamp((event.clientX - box.left) / box.width)]
+  const ys = [clamp((y0 - box.top) / box.height), clamp((event.clientY - box.top) / box.height)]
+  return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)]
+}
+
+function onAreaMove(event) {
+  if (!areaDrag) return
+  const r = areaRect(event)
+  Object.assign(areaDrag.draft.style, {
+    left: `${r[0] * 100}%`, top: `${r[1] * 100}%`,
+    width: `${(r[2] - r[0]) * 100}%`, height: `${(r[3] - r[1]) * 100}%`,
+  })
+}
+
+function onAreaUp(event) {
+  if (!areaDrag) return
+  const { holder, draft } = areaDrag
+  holder.removeEventListener('pointermove', onAreaMove)
+  const rect = areaRect(event)
+  areaDrag = null
+  if ((rect[2] - rect[0]) * holder.clientWidth < 12 || (rect[3] - rect[1]) * holder.clientHeight < 12) {
+    draft.remove()
+    return
+  }
+  popover.value = {
+    page: Number(holder.dataset.page),
+    rects: [rect],
+    quote: '',
+    kind: 'area',
+    draftEl: draft,
+    x: Math.min(Math.max(event.clientX, 170), window.innerWidth - 180),
+    y: Math.min(Math.max(event.clientY + 8, 64), window.innerHeight - 170),
+    mode: 'bar',
+    text: '',
+  }
+}
+
+// An area draft left without saving disappears with its popover.
+watch(popover, (now, before) => {
+  if (before?.draftEl && now?.draftEl !== before.draftEl) before.draftEl.remove()
+})
+
+function cropArea(page, rect) {
+  const canvas = scroller.value?.querySelector(`.page[data-page="${page}"] canvas`)
+  if (!canvas) return Promise.resolve(null)
+  const sx = rect[0] * canvas.width
+  const sy = rect[1] * canvas.height
+  const sw = Math.max(1, (rect[2] - rect[0]) * canvas.width)
+  const sh = Math.max(1, (rect[3] - rect[1]) * canvas.height)
+  const scale = Math.min(1, 1600 / Math.max(sw, sh))
+  const out = document.createElement('canvas')
+  out.width = Math.round(sw * scale)
+  out.height = Math.round(sh * scale)
+  out.getContext('2d').drawImage(canvas, sx, sy, sw, sh, 0, 0, out.width, out.height)
+  return new Promise((resolve) => out.toBlob(resolve, 'image/png'))
+}
+
 function onPointerUp(event) {
+  if (areaMode.value) return
   const el = event.target instanceof Element ? event.target : null
   if (citePop.value && !(el && (el.closest('.cite-pop') || el.closest('.cite-hot')))) {
     closeCitation()
@@ -665,11 +746,26 @@ async function createHighlight(color, comment = null) {
         quote: draft.quote,
         color,
         comment,
+        kind: draft.kind || 'text',
       },
     })
   } catch (e) {
     reportError(e, "Couldn't save the highlight")
+    draft.draftEl?.remove()
     return
+  }
+  draft.draftEl?.remove()
+  if (draft.kind === 'area') {
+    const blob = await cropArea(draft.page, draft.rects[0])
+    if (blob) {
+      const form = new FormData()
+      form.append('file', blob, 'area.png')
+      try {
+        created = await apiForm(`/api/annotations/${created.id}/image`, form, 'PUT')
+      } catch (e) {
+        reportError(e, "Saved the area, but couldn't store its snapshot")
+      }
+    }
   }
   annotationsVersion += 1
   annotations.value = [...annotations.value, created]
@@ -685,6 +781,7 @@ async function createHighlight(color, comment = null) {
 /* ---------- clicking a highlight opens its thread ---------- */
 
 function onPageClick(event, pageNum, holder) {
+  if (areaMode.value) return
   const selection = window.getSelection()
   if (selection && !selection.isCollapsed) return
   const marker =
@@ -838,6 +935,9 @@ async function setZoom(delta) {
           aria-label="Listen" @click="listenOpen = !listenOpen">
           🎧
         </button>
+        <button class="btn btn-ghost" :class="{ 'panel-toggle-active': areaMode }"
+          :aria-pressed="areaMode" title="Area highlight: drag a box around a figure, table or equation"
+          @click="areaMode = !areaMode">▭</button>
         <button class="btn btn-ghost" :class="{ 'panel-toggle-active': panelOpen }"
           @click="panelOpen = !panelOpen">
           ✎ {{ visibleAnnotations.length }}
@@ -868,7 +968,8 @@ async function setZoom(delta) {
     </div>
 
     <div class="reader-body">
-      <div ref="scroller" class="scroller" @scroll.passive="onScroll" />
+      <div ref="scroller" class="scroller" :class="{ 'area-mode': areaMode }"
+        @scroll.passive="onScroll" @pointerdown="onAreaDown" />
 
       <aside v-if="panelOpen" class="panel">
         <h2 class="panel-title">Highlights & comments</h2>
@@ -896,6 +997,8 @@ async function setZoom(delta) {
             >✕</button>
           </div>
           <blockquote v-if="a.quote" class="quote small">{{ a.quote }}</blockquote>
+          <AreaImage v-else-if="a.kind === 'area' && a.has_image" :id="a.id" :alt="`Area on page ${a.page}`" />
+          <p v-else-if="a.kind === 'area'" class="muted small">Area on page {{ a.page }}</p>
           <AddToClaim :annotation="a" />
           <div v-for="c in a.comments" :key="c.id" class="comment">
             <span class="comment-author">{{ c.user.name }}</span>
@@ -990,9 +1093,11 @@ async function setZoom(delta) {
         ></button>
         <button class="btn btn-ghost popover-comment" @click="popover.mode = 'comment'">💬 Comment</button>
         <button
-          v-if="audioInfo" class="btn btn-ghost popover-comment"
+          v-if="audioInfo && popover.kind !== 'area'" class="btn btn-ghost popover-comment"
           @click="listenFromSelection"
         >🎧 From here</button>
+        <button v-if="popover.kind === 'area'" class="btn btn-ghost btn-icon"
+          aria-label="Discard this area" @click="popover = null">✕</button>
       </template>
       <form v-else class="popover-form" @submit.prevent="createHighlight(highlightColor, popover.text)">
         <textarea
@@ -1095,6 +1200,14 @@ async function setZoom(delta) {
 .scroller :deep(.hl-blue) { background: rgba(96, 165, 250, 0.4); }
 .scroller :deep(.hl-pink) { background: rgba(244, 114, 182, 0.4); }
 .scroller :deep(.hl-active) { outline: 2px solid var(--accent); outline-offset: 1px; }
+.scroller :deep(.hl.hl-area) { background: transparent; mix-blend-mode: normal; border: 2px solid; border-radius: 3px; }
+.scroller :deep(.hl-area.hl-yellow) { border-color: #eab308; background: rgba(250, 204, 21, 0.08); }
+.scroller :deep(.hl-area.hl-green) { border-color: #22c55e; background: rgba(74, 222, 128, 0.08); }
+.scroller :deep(.hl-area.hl-blue) { border-color: #3b82f6; background: rgba(96, 165, 250, 0.08); }
+.scroller :deep(.hl-area.hl-pink) { border-color: #ec4899; background: rgba(244, 114, 182, 0.08); }
+.scroller.area-mode :deep(.page) { cursor: crosshair; touch-action: none; }
+.scroller.area-mode :deep(.textLayer) { pointer-events: none; user-select: none; }
+.scroller :deep(.area-draft) { position: absolute; border: 2px dashed var(--accent); background: rgba(59, 91, 219, 0.08); pointer-events: none; }
 .scroller :deep(.textLayer) { position: absolute; inset: 0; }
 .scroller :deep(.textLayer ::selection) { background: rgba(59, 91, 219, 0.3); }
 

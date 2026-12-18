@@ -7,6 +7,7 @@ import { prefs } from '../prefs.js'
 import ItemFields from '../components/ItemFields.vue'
 import NotebookCards from '../components/NotebookCards.vue'
 import AskPanel from '../components/AskPanel.vue'
+import PaperSummary from '../components/PaperSummary.vue'
 import { loadItemTypes, typeInfo, typeLabel } from '../itemTypes.js'
 
 const props = defineProps({ id: String })
@@ -790,6 +791,8 @@ async function saveEdit() {
         placeholder="Markdown. Private to you — exports into your library-wide notes document."
       />
     </section>
+
+    <PaperSummary :paper-id="paper.id" :can-edit="canEdit" />
 
     <section class="card block">
       <div class="block-head">

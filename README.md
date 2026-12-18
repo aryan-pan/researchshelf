@@ -1,158 +1,101 @@
 # ResearchShelf
 
-Self-hosted, server-first library for research papers — Zotero-adjacent,
-but built for your own hardware. Point it at a folder of papers and it
-indexes, enriches, and serves them to your whole team, in any browser, on
-any device.
+**A self-hosted home for research papers: collect, read, annotate, write and
+collaborate, from any browser.**
 
-**Why not just Zotero?** Zotero is a great desktop client, but shared group
-libraries route through zotero.org (storage quotas, your files on their
-servers), and its sync server isn't practically self-hostable. ResearchShelf
-is the opposite shape: one server you own is the source of truth, browsers
-are the clients, and a shared lab library with per-user roles is a core
-primitive — not an add-on.
+One server you own holds the library. Your lab signs in from laptops and
+phones, shares highlights and notes, and writes manuscripts that cite
+straight from the shelf. Nothing leaves your hardware unless you switch it on.
 
-![Home — continue reading, projects, libraries](https://raw.githubusercontent.com/aryan-pan/researchshelf/main/docs/screenshots/home-desktop.png)
+![Home: continue reading, projects and libraries](https://raw.githubusercontent.com/aryan-pan/researchshelf/main/docs/screenshots/home-desktop.png)
 
-## Features
+## Quick start
 
-**Library**
-- Team libraries with `viewer`/`editor`/`owner` roles per member; the
-  filesystem stays the source of truth. Folders are managed for you inside
-  the data directory, or (server admins) point at any folder on the
-  server (with a create-it-if-missing prompt); both editable later
-- Scans and imports run as **background jobs** — navigate away, come back,
-  the progress banner picks up where it was
-- Folder scanning: sha256 dedup, title/author from PDF metadata, DOI + arXiv
-  id detection, optional Crossref enrichment
-- **Upload PDFs from the browser** (button or drag-and-drop) — they land in
-  the library folder and run through the same metadata pipeline as a scan
-- **Fetch by identifier**: paste a DOI, arXiv id, or link and ResearchShelf
-  pulls the metadata (arXiv/Crossref, with optional Elsevier/Springer/IEEE
-  API-key fallbacks) and downloads the PDF from arXiv or the paper's
-  open-access location (via Unpaywall). Paywalled papers can be kept as
-  **metadata-only entries** — cite them, tag them, note them — and the PDF
-  attached later with one click
-- **Attachments on entries**, Zotero-style: supplements, slides, data, code
-  archives — any file type, per paper
-- **Zotero import**: choose your Zotero data folder in the browser — no
-  export or zip step — or point the server at it (admins). PDFs, metadata, your Zotero
-  notes, and the collection hierarchy all come along, and collections are
-  filterable in the library view
-- **Full-text search inside the PDFs** (SQLite FTS5) with match snippets —
-  "which paper mentioned X?" is one search box away, alongside metadata search
-- **Systematic reviews in any project**: protocol, blind two-reviewer
-  screening with conflicts and agreement, PRISMA diagram, a literature
-  matrix, and field presets (PubMed for biomedical and psychology)
-- **For you**: follow authors, get alerts when new work cites your papers,
-  and recommendations from what you read — anything already on your
-  shelf left out
-- **Manuscripts that go the distance**: citation styles (APA, Chicago,
-  Harvard, IEEE, Vancouver), version history with diffs and restore,
-  review comments on passages, and submission tracking through peer
-  review with a generated response-to-reviewers letter
-- **Ask your papers**: question a paper or a whole project and get an
-  answer cited to the passages and pages it came from; with an embedding
-  model, search by meaning and see similar papers (self-hostable, off by
-  default)
-- **Research notebook**: a dated log of reading notes, experiments,
-  meetings and ideas, private or shared with a project, linking papers
-  (with backlinks on each paper)
-- **More than papers**: books, chapters, theses, reports, datasets,
-  software, web pages and talks, each with its own fields and exported as
-  the right BibTeX/CSL/RIS type
-- **Import BibTeX, RIS or CSL-JSON** from Mendeley, EndNote, Paperpile,
-  JabRef or a hand-kept `.bib`; keywords become tags, notes come along
-- **Your data is yours**: download everything you've put in as one zip,
-  and the server backs itself up daily (database + manuscripts, optionally
-  PDFs) to a folder of your choice
-- **Saved searches**: keep any query + filter combination as a named chip
-  and jump back to it in one click
-- **Tags** with one-click filtering (imported from Zotero too)
-- **Collections** you can create, rename, nest, and delete — add papers
-  from their pages, filter the library by them (Zotero imports arrive as
-  collections too)
-- **Duplicate detection & merge**: entries sharing a DOI, arXiv id, or
-  title (the preprint-vs-published case) are found and merged — notes,
-  highlights, tags, collections, and reading progress move to the kept
-  entry, and a distinct PDF survives as an attachment
-- **Library insights**: papers-per-year chart, top venues and authors, and
-  your reading progress at a glance
-- Search plus triage-first filters (Inbox / Reading / Read)
-- **Citation graph** of the whole library: references fetched from Semantic
-  Scholar, extracted from the PDFs themselves by an optional **GROBID**
-  sidecar (offline, covers papers S2 doesn't know), or supplied by agents;
-  edges resolved by DOI/arXiv match, nodes colored by your reading status
-  and sized by in-library citations
-- Team activity feed: papers added, who started or finished what, and new
-  highlights and comments
-- **Notifications** under a bell: new inbox papers, replies to your
-  highlights, being added to a library or project, retractions — delivered
-  also to email, an [ntfy](https://ntfy.sh) topic, or a Slack/Discord/Matrix
-  webhook, instantly or as a daily or weekly digest
+```sh
+uv tool install researchshelf     # or: pipx install researchshelf
+researchshelf
+```
 
-![Library with insights, tags, and full-text search](https://raw.githubusercontent.com/aryan-pan/researchshelf/main/docs/screenshots/library-insights.png)
+Open <http://localhost:8340> and create the first account; it becomes the
+admin. Then create a library and upload some PDFs, or
+[import your Zotero library][zotero].
 
-**Reading & notes**
-- In-browser PDF reader (pdf.js) with selectable text and reading-progress
-  sync — start on the desktop, continue on your phone from the same page
-- **Listen to papers like audiobooks**: one click narrates a paper with
-  text-to-speech (bibliography skipped) and embeds a player on its page —
-  playback speed control, and it picks up where you left off. In the
-  reader, **click any sentence to listen from that point** (or select text
-  → "🎧 From here"). Voices are the good kind: Kokoro running locally on
-  your server (open weights, nothing leaves your machine), or OpenAI /
-  ElevenLabs via API key
-- **Download the highlighted PDF**: everyone's highlights embed as
-  standard PDF annotations (comments in the popup notes) — they open in
-  Acrobat, Zotero, or any tablet reader
-- **Group highlights & comments, Google-Docs style**: select text to
-  highlight it (four colors) or start a comment thread; everyone in the
-  library sees them, replies in-line, and clicks a thread to jump to the
-  passage. Threads update **live** while the reader is open — a teammate's
-  highlight or reply appears within seconds, no reload
-- Per-paper private Markdown notes that export as one literature-review
-  document per library — your highlights (with page numbers and thread
-  comments) are woven in next to each paper's notes
-- **Connections panel** on every paper: what it cites and what cites it,
-  within your library
-- One-click `\cite{key}` and BibTeX copy per paper; always-current
-  library exports in **BibTeX, CSL-JSON, and RIS** — pandoc/citeproc,
-  Zotero, and EndNote all import them
+Prefer containers or a checkout? See [Install](#install).
 
-**Writing — in the browser, no LaTeX required**
-- **Rich-text manuscripts**: write prose with a formatting toolbar and a
-  live preview, then export a **PDF or a Word (.docx) file** — the
-  reference list is built from the papers you cited
-- **LaTeX manuscripts**: an Overleaf-style editor with syntax
-  highlighting, compile-on-demand (Ctrl/⌘-Enter), and a live PDF preview
-  beside the text
-- **Cite from your shelf**: the ❝ button searches your libraries and
-  inserts the citation (`[@citekey]` or `\cite{citekey}`); the
-  bibliography is generated from your libraries at export time, so
-  citations just resolve — no .bib wrangling
-- **Project files & packages, Overleaf-style**: upload figures, custom
-  `.sty`/`.cls`, extra `.tex` includes, or your own `references.bib` (it
-  replaces the generated one); with tectonic as the engine, any LaTeX
-  package is fetched automatically, and missing packages are reported by
-  name with install guidance
-- Compiles run server-side on tectonic, latexmk, or pdflatex — whichever
-  the server has (a friendly message tells the admin if none is installed),
-  confined to the manuscript's own files (tectonic needs bubblewrap for this)
+## What it does
 
-**Projects — workspaces with a discovery inbox**
-- A project holds a written brief, keywords, and papers pulled from any of
-  your libraries
-- Its inbox fills with newly published matches for the keywords from **two
-  sources — arXiv and OpenAlex** (which covers journals and conferences
-  beyond preprints), refreshed automatically when you open the project —
-  accept or dismiss like email
-- **Subscribe the inbox to RSS/Atom feeds** — journal alerts, conference
-  pages, lab blogs — and their new entries arrive alongside keyword matches
-- A per-project **citation graph** shows how the collected papers relate to
-  each other
-- Agent-ready: `GET /api/projects/{id}/brief` renders the whole project as
-  Markdown for an LLM, and agents post suggestions back idempotently
+### Collect
+
+- **Add papers any way**: upload or drag in PDFs, paste a DOI or arXiv id,
+  scan or watch a folder, or save from a publisher page with the Zotero
+  Connector.
+- **Bring what you have**: a Zotero library with its collections, notes and
+  tags, or BibTeX, RIS and CSL-JSON from any other manager.
+- **More than papers**: books, chapters, theses, datasets, software, web
+  pages and talks, each exported as the right reference type.
+- **Stay organized**: tags, nested collections, saved searches, duplicate
+  merge, and bulk edits.
+- **Find anything**: search inside the PDFs, with OCR for scanned ones.
+
+### Read
+
+- **A reader in the browser** that syncs your page across devices.
+- **Shared highlights and comment threads** that update live for everyone
+  in the library, plus boxed figures, tables and equations.
+- **Private notes** per paper, exported as one literature-review document.
+- **Listen**: narrate a paper and start from any sentence, with a local
+  voice or an API one.
+- **Summaries** with page references, written by a model you choose.
+
+### Write
+
+- **Rich text or LaTeX**, with a live PDF preview beside the editor.
+- **Cite from the shelf**: search your libraries from the editor; the
+  bibliography is generated for you in APA, Chicago, Harvard, IEEE or
+  Vancouver.
+- **Export** manuscripts to PDF or Word, and libraries to BibTeX, CSL-JSON
+  and RIS.
+- **See it through review**: version history with diffs, comments on
+  passages, and submission tracking with a response-to-reviewers letter.
+
+### Discover
+
+- **Projects with an inbox** that fills with new work matching your
+  keywords from arXiv, OpenAlex and any RSS feed.
+- **For you**: new papers from authors you follow, new citations of your
+  papers, and recommendations from what you read.
+- **Citation graphs** with automatic topic clusters, and the papers your
+  project cites most but doesn't hold yet.
+- **Integrity signals**: retractions and published versions of preprints.
+- **Ask your papers**: question a paper or a whole project and get answers
+  cited to the page; search by meaning with an embedding model.
+
+### Work as a team
+
+- **Libraries and projects with roles** (viewer, editor, owner), an
+  activity feed, and public read-only share links.
+- **Notifications** in the app, by email, [ntfy](https://ntfy.sh) or a
+  Slack, Discord or Matrix webhook, right away or as a digest.
+- **Systematic reviews**: protocol, blind two-reviewer screening, a PRISMA
+  diagram and a literature matrix.
+- **A research notebook** and a claim ledger that link back to the papers
+  and highlights behind them.
+
+### Own it
+
+- **Your files stay yours**: PDFs live in folders you choose, everything
+  exports as one zip, and the server backs itself up on a schedule.
+- **AI is optional and yours to pick**: run a local model, use an API key,
+  or leave it off. Every outbound service is listed in Settings with its
+  own switch.
+- **Built for agents**: an MCP server and a documented REST API, scoped to
+  what each API key's owner can see.
+- **Settings for everything**, from themes to server tuning, in the app.
+
+<details>
+<summary>More screenshots</summary>
+
+![Library with insights, tags and full-text search](https://raw.githubusercontent.com/aryan-pan/researchshelf/main/docs/screenshots/library-insights.png)
 
 ![Shared highlights and comment threads in the reader](https://raw.githubusercontent.com/aryan-pan/researchshelf/main/docs/screenshots/reader-annotations.png)
 
@@ -162,122 +105,88 @@ primitive — not an add-on.
 
 <p>
   <img src="https://raw.githubusercontent.com/aryan-pan/researchshelf/main/docs/screenshots/library-mobile.png" width="32%" alt="Library on a phone" />
-  <img src="https://raw.githubusercontent.com/aryan-pan/researchshelf/main/docs/screenshots/paper-mobile.png" width="32%" alt="Paper detail with notes on a phone" />
+  <img src="https://raw.githubusercontent.com/aryan-pan/researchshelf/main/docs/screenshots/paper-mobile.png" width="32%" alt="Paper page with notes on a phone" />
 </p>
 
-**Full documentation:** [docs/](docs/index.md) — getting started, Zotero
-sync and capture, connecting agents, narration, writing (rich text and
-LaTeX), and administration.
+</details>
 
-See [docs/SPEC.md](docs/SPEC.md) for the architecture, multi-user model,
-agent contract, and roadmap (Zotero-connector capture, GROBID, citation
-graph, semantic search, MCP server).
+## Install
 
-## Quickstart
+ResearchShelf runs on Linux, macOS and Windows with Python 3.11 or newer.
 
-Runs on Linux, macOS, and Windows (Python 3.11+).
-`RESEARCHSHELF_HOST` / `RESEARCHSHELF_PORT` / `RESEARCHSHELF_DATA_DIR`
-override the defaults (`0.0.0.0`, `8340`, `./data`).
+### PyPI
 
-### Install from PyPI
-
-The web UI is bundled in the package — no Node needed:
+The web app is bundled in the package, so there is nothing else to build:
 
 ```sh
-uv tool install researchshelf     # or: pip install researchshelf / pipx install researchshelf
+uv tool install researchshelf     # or: pipx install researchshelf
 researchshelf
-# open http://localhost:8340 and create the admin account
 ```
-
-Optional extras: `researchshelf[mcp]` (agent MCP server),
-`researchshelf[tts]` (local Kokoro narration). Wheels are also attached to
-each [GitHub release](../../releases/latest).
 
 ### Docker
 
 ```sh
+git clone https://github.com/aryan-pan/researchshelf && cd researchshelf
 docker compose up --build
 ```
 
-Mount your paper folders into the container (see `docker-compose.yml`) and
-reference the mounted path when creating a library.
+Data is kept in `./data`. To use existing folders of papers, mount them in
+`docker-compose.yml` and give the mounted path when creating a library.
 
 ### From source
 
 ```sh
-# backend (Windows: .venv\Scripts\researchshelf and .venv\Scripts\pytest)
 uv venv && uv pip install -e ".[dev]"
-.venv/bin/researchshelf            # serves on :8340
-.venv/bin/pytest                   # run the test suite
-
-# frontend (once, or after UI changes — output is served by the backend)
-cd web && npm install && npm run build
-
-# frontend dev server with hot reload, proxying /api to :8340
-cd web && npm run dev
+cd web && npm install && npm run build && cd ..
+.venv/bin/researchshelf
 ```
 
-**Administration & customization** — all from the UI at `/settings`
-- The first account is the root admin; manage users (create, promote,
-  password reset) without touching the server
-- **API keys** for agents and integrations: named, shown once, revocable,
-  with ready-to-copy snippets for the Zotero connector relay and LLM agent
-  access
-- **Make it yours**: theme (auto/light/dark), five accent colors, compact
-  density, default library view — saved to your account, applied everywhere
-- **Server settings**: rename the server (full rebrand of header and
-  sign-in), open or close self-registration, toggle external calls
-  (Crossref, arXiv, OpenAlex) on or off, and set a contact email — sent with
-  OpenAlex/Unpaywall requests to get your server into their faster
-  "polite" pools
-- **Integrations**: point at a GROBID instance for offline reference
-  extraction (`docker compose --profile grobid up`), add publisher API
-  keys (Elsevier, Springer Nature, IEEE Xplore) as metadata fallbacks for
-  fetch-by-DOI, and pick a **text-to-speech provider** for paper narration
-  — Kokoro locally (`pip install "researchshelf[tts]"` + `espeak-ng`), or
-  OpenAI / ElevenLabs by API key
-- **Transparency**: server info (data directory, database size, contents)
-  and a live history of background jobs, right in settings
+See [CONTRIBUTING.md][contributing] for the development workflow.
 
-## Capturing papers with the Zotero browser extension
+### Configuration
+
+Almost everything is set in the app under **Settings**. A few things are
+set before the server starts:
+
+| Environment variable | Default | What it sets |
+|---|---|---|
+| `RESEARCHSHELF_HOST` | `0.0.0.0` | Address to listen on |
+| `RESEARCHSHELF_PORT` | `8340` | Port |
+| `RESEARCHSHELF_DATA_DIR` | `./data` | Database, managed libraries and generated files |
+
+Some features need extra software on the server. Settings → Overview shows
+what is missing and how to add it.
+
+| Feature | Needs |
+|---|---|
+| Compiling LaTeX manuscripts | tectonic, latexmk or pdflatex |
+| OCR for scanned PDFs | `researchshelf[ocr]`, Tesseract and poppler |
+| Word export | `researchshelf[docx]` |
+| Local narration | `researchshelf[tts]` and `espeak-ng` |
+| References read from PDFs | a GROBID instance (`docker compose --profile grobid up`) |
+| Summaries, Ask, semantic search | a chat or embedding model (local or by API key) |
+
+## Connect your tools
+
+### Save from the browser
 
 The official [Zotero Connector](https://www.zotero.org/download/connectors)
-extension can save straight into ResearchShelf. Run the relay on the machine
-where your browser runs (it speaks the connector's local protocol on port
-23119 and forwards captures to your server):
+extension can save papers straight into ResearchShelf. Run the relay on the
+computer your browser is on, with an API key from Settings:
 
 ```sh
 researchshelf-connector --server http://your-server:8340 \
-  --token $TOKEN --library 1
+  --token $API_KEY --library 1
 ```
 
-`--token` takes a ResearchShelf API key (create one in Settings → API
-keys); the browser extension itself needs no configuration — it finds the
-relay on your machine automatically.
+Your browser downloads the PDF with your own institutional access, so no
+publisher login ever reaches the server. The [Zotero guide][zotero] covers
+import, sync and capture.
 
-Click the Zotero button on a publisher or arXiv page: the PDF plus the
-translator's clean metadata (title, authors, venue, DOI, tags) land in your
-library, and the page snapshot is kept as an attachment on the entry. Quit Zotero itself first — both listen on the same port. Captures
-without a PDF become metadata-only entries you can attach the file to later.
+### AI agents
 
-**A note on publisher access.** ResearchShelf only downloads PDFs from
-legal open-access sources (arXiv and Unpaywall's indexed OA locations).
-For paywalled papers your institutional access already covers, the
-connector is the supported route: your browser is logged in, the publisher
-serves you the PDF, and the connector files it — no credentials ever touch
-the server. Publisher APIs (Elsevier, IEEE, Springer) are supported as
-metadata/abstract sources via API keys in server settings — they never
-serve subscription PDFs, by the publishers' design. ResearchGate has no
-public API, and account-credential scraping is against its terms, so it
-isn't supported.
-
-## Letting an agent work a project
-
-The **MCP server** turns your library into native tools for Claude (or any
-MCP-capable agent): searching papers (including full text), reading project
-briefs, posting suggestions into project inboxes, adding papers by DOI, and
-reading/writing your notes. Install it where the agent runs and point it at
-your server with an API key from Settings:
+The MCP server gives Claude, or any MCP client, tools to search your
+libraries, read project briefs, suggest papers and write notes:
 
 ```sh
 pip install "researchshelf[mcp]"
@@ -285,31 +194,46 @@ claude mcp add researchshelf -- researchshelf-mcp \
   --server http://your-server:8340 --token $API_KEY
 ```
 
-Then ask Claude things like *"read project 1's brief and suggest five recent
-papers it's missing"* — suggestions land in the project inbox for you to
-accept or dismiss, deduplicated by DOI/arXiv id. Every action is scoped to
-what the API key's user can already see and do.
+The [agents guide][agents] has example prompts and the plain REST
+equivalent. Interactive API docs are served at `/docs`.
 
-Prefer plain HTTP? The same loop works with two curl calls:
+## Why not just Zotero?
 
-```sh
-TOKEN=...   # from POST /api/auth/login
+Zotero is an excellent desktop app, and ResearchShelf imports from it and
+works with its browser extension. The difference is shape: Zotero's shared
+libraries sync through zotero.org, with storage quotas and your files on
+their servers. Here the server you run is the source of truth, browsers are
+the clients, and a shared lab library with per-member roles is the starting
+point.
 
-# 1. Read the project context (brief, keywords, papers, your notes)
-curl -s localhost:8340/api/projects/1/brief -H "authorization: Bearer $TOKEN"
+## Documentation
 
-# 2. Post candidate papers back — duplicates by DOI/arXiv id are ignored
-curl -s -X POST localhost:8340/api/projects/1/suggestions \
-  -H "authorization: Bearer $TOKEN" -H 'content-type: application/json' \
-  -d '[{"title":"Reformer: The Efficient Transformer","arxiv_id":"2001.04451",
-        "source":"llm","reason":"LSH attention is directly in scope."}]'
-```
+- [Getting started][start]
+- Guides: [library][library] · [reading][reading] · [projects][projects] ·
+  [writing][writing] · [Zotero][zotero] · [agents][agents] ·
+  [administration][admin]
+- [Architecture and roadmap][spec] · [development][dev]
 
-Suggestions land in the project inbox for you to accept or dismiss.
-Interactive API docs live at `/docs`.
+## Contributing
+
+Bug reports and pull requests are welcome. Start with
+[CONTRIBUTING.md][contributing].
 
 ## License
 
-[AGPL-3.0](LICENSE): free to use, self-host, modify, and share — and
-anyone who runs a modified version as a service must make their changes
-available under the same license.
+[AGPL-3.0](https://github.com/aryan-pan/researchshelf/blob/main/LICENSE):
+free to use, self-host, modify and share. Anyone who runs a modified
+version as a service must make their changes available under the same
+license.
+
+[start]: https://github.com/aryan-pan/researchshelf/blob/main/docs/getting-started.md
+[library]: https://github.com/aryan-pan/researchshelf/blob/main/docs/guides/library.md
+[reading]: https://github.com/aryan-pan/researchshelf/blob/main/docs/guides/reading.md
+[projects]: https://github.com/aryan-pan/researchshelf/blob/main/docs/guides/projects.md
+[writing]: https://github.com/aryan-pan/researchshelf/blob/main/docs/guides/writing.md
+[zotero]: https://github.com/aryan-pan/researchshelf/blob/main/docs/guides/zotero.md
+[agents]: https://github.com/aryan-pan/researchshelf/blob/main/docs/guides/agents.md
+[admin]: https://github.com/aryan-pan/researchshelf/blob/main/docs/guides/admin.md
+[spec]: https://github.com/aryan-pan/researchshelf/blob/main/docs/SPEC.md
+[dev]: https://github.com/aryan-pan/researchshelf/blob/main/docs/DEVELOPMENT.md
+[contributing]: https://github.com/aryan-pan/researchshelf/blob/main/CONTRIBUTING.md

@@ -265,6 +265,38 @@ DELETE /api/annotations/{id}/comments/{cid}
 Highlights and comments also surface in the team activity feed. Roadmap:
 private-until-shared toggle.
 
+**Area highlights** mark a figure, table or equation that has no
+selectable text: the reader's ▭ mode drags a box on the page, saved as an
+annotation with one rect plus an `annotation_areas` row. The reader crops
+that region from the rendered page and uploads it as a PNG snapshot
+(`data_dir/annotations/area-{id}.png`, at most 5 MB, author only), shown
+in the thread panel. Area highlights export as PDF square annotations in
+the highlighted PDF and as "*Area highlight* (p.N)" in the notes export;
+deleting the highlight removes the snapshot.
+
+```
+PUT  /api/annotations/{id}/image             author: the area's PNG snapshot
+GET  /api/annotations/{id}/image             the snapshot (anyone who can see the highlight)
+```
+
+## Paper summaries
+
+When the writing assistant is configured, a paper page offers
+**Summarize this paper**: a background job sends the paper's own
+page-tagged passages to the chat model and stores a structured Markdown
+summary (TL;DR, contributions, methods, results, limitations, page
+references) in `paper_summaries`, one per paper, shared with everyone
+who can read it and labelled with the model and who asked for it. A
+failed rewrite keeps the earlier summary; editors can delete it. Nothing
+is sent anywhere unless the writing assistant is set up; a remote
+endpoint is named next to the button.
+
+```
+GET  /api/papers/{id}/summary                the summary, model readiness and endpoint disclosure
+POST /api/papers/{id}/summary                202 job: write or rewrite it
+DELETE /api/papers/{id}/summary              editor: remove it
+```
+
 ## Manuscripts — writing with your shelf
 
 Manuscripts come in two modes, chosen when the draft is created: **rich
@@ -860,6 +892,8 @@ the personal data export as `notebook.md`.
 | `paper_chunks` / `paper_vectors` | derived: page-tagged passages (with embeddings when on) and one normalized vector per paper and model; removed with the paper |
 | `author_follows` / `citation_watches` | a member's followed OpenAlex authors and the papers they watch for new citations, with last-checked times |
 | `alert_items` / `alert_checks` | a member's For you feed (kind, identity key, work metadata, reason, state new/seen/dismissed/added) and when it was last refreshed |
+| `annotation_areas` | marks an annotation as an area highlight, with its PNG snapshot path under `data_dir`; removed with the annotation |
+| `paper_summaries` | one model-written summary per paper (content, model, who asked, when) |
 | `session_infos` | one row per sign-in session (`auth_tokens` row): started, last used (refreshed at most once a minute), User-Agent; removed with its token |
 
 Papers are deduplicated within a library by file sha256; DOI/arXiv id are the
@@ -1286,6 +1320,9 @@ many cite them and added by identifier in one click).
   entry number; author–year markers resolve only on a unique
   surname + year match, and superscript markers are not linked
   (`GET /api/papers/{id}/bibliography/lookup`).
+
+- Area highlights for figures and equations (snapshot, exported as PDF
+  square annotations) and model-written paper summaries.
 
 - For you: follow authors, get alerts when new work cites papers you
   watch, and recommendations from what you read, in a personal feed with

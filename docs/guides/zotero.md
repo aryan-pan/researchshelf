@@ -69,3 +69,13 @@ browser never authenticates against ResearchShelf, and ResearchShelf
 never sees your publisher logins — the browser downloads the PDF with
 your institutional access, and the relay files it.
 ```
+
+## Which PDFs ResearchShelf downloads itself
+
+Only legal open-access copies: arXiv, and the open-access locations
+Unpaywall indexes. For paywalled papers your institution covers, the
+connector is the supported route, since your browser is already signed in
+and the publisher serves the PDF to you. Publisher API keys (Elsevier,
+Springer Nature, IEEE Xplore) add metadata and abstracts only; they never
+serve subscription PDFs. ResearchGate has no public API and forbids
+scraping, so it isn't supported.

@@ -241,6 +241,7 @@ class AnnotationIn(BaseModel):
     quote: str = ""
     color: str = Field(default="yellow", max_length=16)
     comment: str | None = None
+    kind: Literal["text", "area"] = "text"
 
 
 class AnnotationOut(BaseModel):
@@ -252,6 +253,8 @@ class AnnotationOut(BaseModel):
     user: AnnotationUser
     created_at: datetime
     comments: list[AnnotationCommentOut] = []
+    kind: Literal["text", "area"] = "text"
+    has_image: bool = False
 
     model_config = {"from_attributes": True}
 
@@ -1772,3 +1775,14 @@ class AlertsStatus(BaseModel):
     watches: int
     new: dict[str, int]
     checked_at: datetime | None
+
+
+class SummaryStatus(BaseModel):
+    summary: str | None
+    model: str = ""
+    created_at: datetime | None = None
+    created_by_name: str = ""
+    ready: bool
+    reason: str = ""
+    remote: bool = False
+    endpoint_host: str = ""
