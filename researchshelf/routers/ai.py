@@ -113,12 +113,38 @@ def disconnect(db: Session = Depends(get_db), user: User = Depends(get_current_u
         db.commit()
 
 
+def _connect_plan(db: Session, user_id: int, url: str) -> AiConnection:
+    conf = all_settings(db)
+    if not _allowed(conf, "chatgpt"):
+        raise chatgpt.PlanError("This server does not allow connecting ChatGPT plans.")
+    return chatgpt.connect(db, user_id, url, float(conf_value(conf, "external_timeout")))
+
+
 @router.post("/me/ai/chatgpt/start", response_model=ChatgptStartOut)
-def chatgpt_start(db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+def chatgpt_start(
+    request: Request, db: Session = Depends(get_db), user: User = Depends(get_current_user)
+):
+    """Begin a ChatGPT sign-in. ``automatic`` says the server itself waits
+    for the sign-in to come back (the browser is on the server's computer);
+    otherwise the member pastes the address it ended on into ``finish``."""
     if not _allowed(all_settings(db), "chatgpt"):
         raise HTTPException(403, "This server does not allow connecting ChatGPT plans.")
-    url = chatgpt.begin(db, user.id, db.get(AiConnection, user.id))
-    return ChatgptStartOut(url=url, redirect_uri=chatgpt.REDIRECT_URI)
+    redirect_uri, automatic = chatgpt.REDIRECT_URI, False
+    proxied = any(h in request.headers for h in ("forwarded", "x-forwarded-for",
+                                                 "x-forwarded-host"))
+    if chatgpt.same_computer(request.client.host if request.client else None,
+                             request.headers.get("host", ""), proxied):
+        sessions, user_id = request.app.state.sessionmaker, user.id
+
+        def complete(url: str) -> None:
+            with sessions() as callback_db:
+                _connect_plan(callback_db, user_id, url)
+
+        listening = chatgpt.listen(user_id, complete)
+        if listening:
+            redirect_uri, automatic = listening, True
+    url = chatgpt.begin(db, user.id, db.get(AiConnection, user.id), redirect_uri)
+    return ChatgptStartOut(url=url, redirect_uri=redirect_uri, automatic=automatic)
 
 
 @router.post("/me/ai/chatgpt/finish", response_model=AiStatus)
@@ -126,18 +152,12 @@ def chatgpt_finish(
     body: ChatgptFinishIn, db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    conf = all_settings(db)
-    if not _allowed(conf, "chatgpt"):
+    if not _allowed(all_settings(db), "chatgpt"):
         raise HTTPException(403, "This server does not allow connecting ChatGPT plans.")
     try:
-        row = chatgpt.finish(db, user.id, body.url, float(conf_value(conf, "external_timeout")))
+        _connect_plan(db, user.id, body.url)
     except chatgpt.PlanError as exc:
         raise HTTPException(422, str(exc)) from exc
-    if not row.model:
-        listed = chatgpt.models(row.access_token, float(conf_value(conf, "external_timeout")))
-        if listed:
-            row.model = listed[0]["slug"]
-            db.commit()
     return ai_status(db, user)
 
 

@@ -1903,6 +1903,7 @@ class AiConnectionPatch(BaseModel):
 class ChatgptStartOut(BaseModel):
     url: str
     redirect_uri: str
+    automatic: bool = False
 
 
 class ChatgptFinishIn(BaseModel):

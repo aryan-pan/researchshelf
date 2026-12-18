@@ -512,10 +512,13 @@ for their requests only (`ai_connections`, one row per member):
   for open-source apps. OAuth with PKCE against `auth.openai.com`; the
   first sign-in registers this server as an agent for the member
   (`dynamic_agent_client` → an issued client id kept with a stable host
-  id). The callback must be a loopback address, so the member pastes the
-  address the browser lands on back into the page and the server finishes
-  the exchange; the attempt (`chatgpt_logins`) is bound to that member
-  and lives fifteen minutes. The ID token is verified against OpenAI's
+  id). The callback must be a loopback address. When the member's browser
+  is on the server's own computer (the request came over loopback, to a
+  loopback name, through no proxy), the server listens on that address for
+  the sign-in's lifetime and finishes by itself; otherwise the member
+  pastes the address the browser lands on back into the page and the
+  server finishes the exchange. The attempt (`chatgpt_logins`) is bound to
+  that member and lives fifteen minutes. The ID token is verified against OpenAI's
   JWKS, plan usage (`chatgpt.tokens.use.direct`) must be granted, tokens
   refresh before expiry (serialized per member) and are revoked on
   disconnect. Requests go to the Responses API (streamed, `store: false`)
@@ -537,7 +540,7 @@ GET    /api/me/ai                        what powers my AI features, what I may 
 PUT    /api/me/ai                        connect a Claude or OpenAI API key ({kind, api_key, model})
 PATCH  /api/me/ai                        change my model; dismiss the ChatGPT welcome
 DELETE /api/me/ai                        disconnect (revokes a ChatGPT sign-in)
-POST   /api/me/ai/chatgpt/start          {url, redirect_uri} to open for the ChatGPT sign-in
+POST   /api/me/ai/chatgpt/start          {url, redirect_uri, automatic} to open for the ChatGPT sign-in
 POST   /api/me/ai/chatgpt/finish         {url}: the address the sign-in ended on
 GET    /api/me/ai/chatgpt/models         models my plan may use
 POST   /api/papers/{id}/explain          202 job: {text, mode, page, language} → {answer}

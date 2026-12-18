@@ -59,11 +59,13 @@ Under **Settings → AI connection** you can use your own model for your
 requests (if your admin allows it):
 
 - **Continue with ChatGPT** uses the AI allowance in your ChatGPT plan.
-  Sign in at ChatGPT and approve ResearchShelf. The tab then ends on a
-  page that doesn't load, at an address starting
-  `http://127.0.0.1:1455/auth/callback` — that's expected: copy the whole
-  address and paste it into the page. Usage counts against your plan;
-  “Manage usage” opens ChatGPT's settings.
+  Sign in at ChatGPT and approve ResearchShelf. If ResearchShelf runs on
+  the computer you are browsing from, it connects by itself. On a server
+  reached over the network the tab ends on a page that doesn't load, at an
+  address starting `http://127.0.0.1:1455/auth/callback` — that's expected
+  (ChatGPT only returns to your own computer): copy the whole address and
+  paste it into the page. Usage counts against your plan; “Manage usage”
+  opens ChatGPT's settings.
 - **Claude API key** or **OpenAI API key**, billed to that account.
   Claude subscriptions (Pro/Max) can't be used by other apps; an API key
   from the Claude Console works.
