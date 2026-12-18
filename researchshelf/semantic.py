@@ -68,7 +68,13 @@ def dot(a, b) -> float:
 # ------------------------------------------------------------------ passages
 
 
-def _page_texts(paper: Paper, data_dir: Path) -> list[tuple[int | None, str]]:
+def _page_texts(
+    paper: Paper, data_dir: Path, max_chars: int | None = None
+) -> list[tuple[int | None, str]]:
+    """The paper's text per page (or its OCR text as one unnumbered page),
+    up to ``max_chars`` in all: the full-text index size by default, 0 for
+    no limit."""
+    limit = fts.MAX_CHARS if max_chars is None else max_chars
     pages: list[tuple[int | None, str]] = []
     if paper.file_path:
         path = Path(paper.library.folder_path) / paper.file_path
@@ -83,7 +89,7 @@ def _page_texts(paper: Paper, data_dir: Path) -> list[tuple[int | None, str]]:
                 if content.strip():
                     pages.append((number, content))
                     total += len(content)
-                if total >= fts.MAX_CHARS:
+                if limit and total >= limit:
                     break
         except Exception as exc:
             logger.info("semantic: unreadable PDF %s: %s", path, exc)

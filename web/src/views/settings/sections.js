@@ -57,6 +57,12 @@ export const PREF_PAGES = [
           { value: 'blue', label: 'Blue', color: '#6aa7f0' }, { value: 'pink', label: 'Pink', color: '#ef7fb0' },
         ] },
       { key: 'reader_show_others_highlights', type: 'bool', label: 'Show others’ highlights', help: 'See the shared highlights of other members of the library alongside yours.' },
+      { key: 'reader_text_font', type: 'enum', label: 'Text view: typeface', help: 'The typeface of the text view (Aa in the reader), which reflows a paper’s text to fit the screen. “Easier to read” uses a plain sans-serif with wider spacing, which many dyslexic readers find easier.',
+        choices: [{ value: 'serif', label: 'Serif' }, { value: 'sans', label: 'Sans-serif' }, { value: 'readable', label: 'Easier to read' }] },
+      { key: 'reader_text_spacing', type: 'enum', label: 'Text view: spacing', help: 'Wide spacing adds room between letters, words and lines.',
+        choices: [{ value: 'normal', label: 'Normal' }, { value: 'wide', label: 'Wide' }] },
+      { key: 'reader_text_tint', type: 'enum', label: 'Text view: background tint', help: 'A tinted background can reduce glare and visual stress.',
+        choices: [{ value: 'none', label: 'None' }, { value: 'sepia', label: 'Sepia' }, { value: 'blue', label: 'Blue' }, { value: 'green', label: 'Green' }] },
     ],
   },
   {

@@ -23,6 +23,7 @@ notes and highlights to it; ``is_remote`` drives the disclosure the
 Settings page, the setup checklist and the drafting dialog show.
 """
 
+import base64
 from dataclasses import dataclass
 from urllib.parse import urlsplit
 
@@ -229,12 +230,25 @@ def _anthropic_message(chat: Chat, params: dict, timeout: float) -> dict:
     return {"text": text, "stop_reason": message.stop_reason or ""}
 
 
-def _complete_anthropic(conf: dict[str, str], chat: Chat, system: str, prompt: str) -> str:
+def _b64(data: bytes) -> str:
+    return base64.b64encode(data).decode()
+
+
+def _complete_anthropic(
+    conf: dict[str, str], chat: Chat, system: str, prompt: str, image: bytes | None
+) -> str:
+    content: str | list = prompt
+    if image is not None:
+        content = [
+            {"type": "image",
+             "source": {"type": "base64", "media_type": "image/png", "data": _b64(image)}},
+            {"type": "text", "text": prompt},
+        ]
     params = {
         "model": chat.model,
         "max_tokens": max_tokens(conf) + CLAUDE_THINKING_ROOM,
         "system": system,
-        "messages": [{"role": "user", "content": prompt}],
+        "messages": [{"role": "user", "content": content}],
     }
     effort = conf_value(conf, "llm_effort")
     if effort:
@@ -247,25 +261,33 @@ def _complete_anthropic(conf: dict[str, str], chat: Chat, system: str, prompt: s
     return result["text"]
 
 
-def complete(conf: dict[str, str], system: str, prompt: str) -> str:
-    """One chat completion with the caller's model. Raises LLMError with a
-    message fit to show."""
+def complete(
+    conf: dict[str, str], system: str, prompt: str, image: bytes | None = None
+) -> str:
+    """One chat completion with the caller's model, optionally about a PNG
+    image (the model must read images). Raises LLMError with a message fit
+    to show."""
     ready, reason = readiness(conf)
     if not ready:
         raise LLMError(reason)
     chat = chat_config(conf)
     if chat.provider == "anthropic":
-        return _complete_anthropic(conf, chat, system, prompt)
+        return _complete_anthropic(conf, chat, system, prompt, image)
     if chat.provider == "chatgpt":
         from . import chatgpt
 
         return chatgpt.respond(chat.api_key, chat.model, system, prompt,
-                               conf_value(conf, "llm_timeout"))
+                               conf_value(conf, "llm_timeout"), image=image)
     provider, model, root = chat.provider, chat.model, chat.base_url
-    messages = [
-        {"role": "system", "content": system},
-        {"role": "user", "content": prompt},
-    ]
+    user: dict = {"role": "user", "content": prompt}
+    if image is not None and provider == "ollama":
+        user["images"] = [_b64(image)]
+    elif image is not None:
+        user["content"] = [
+            {"type": "text", "text": prompt},
+            {"type": "image_url", "image_url": {"url": f"data:image/png;base64,{_b64(image)}"}},
+        ]
+    messages = [{"role": "system", "content": system}, user]
     headers: dict[str, str] = {}
     temperature = conf_value(conf, "llm_temperature")
     if provider == "ollama":
