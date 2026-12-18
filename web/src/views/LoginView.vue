@@ -1,10 +1,12 @@
 <script setup>
 import { onMounted, ref } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { api, loadCurrentUser, setToken } from '../api.js'
 import { loadPrefs } from '../prefs.js'
 
 const router = useRouter()
+const route = useRoute()
+const sso = ref({ enabled: false, label: '' })
 const setupRequired = ref(false)
 const registrationOpen = ref(false)
 const serverName = ref('ResearchShelf')
@@ -17,12 +19,33 @@ const busy = ref(false)
 
 const needsName = () => setupRequired.value || registering.value
 
+function safeNext(value) {
+  return typeof value === 'string' && value.startsWith('/') && !value.startsWith('//') ? value : '/'
+}
+
 onMounted(async () => {
+  if (route.query.sso_error) error.value = String(route.query.sso_error)
+  if (route.query.sso) {
+    busy.value = true
+    try {
+      const result = await api('/api/auth/sso/exchange', { method: 'POST', body: { code: String(route.query.sso) } })
+      setToken(result.token)
+      await Promise.all([loadCurrentUser(), loadPrefs()])
+      router.replace(safeNext(route.query.next))
+      return
+    } catch (e) {
+      error.value = e.message
+      router.replace('/login')
+    } finally {
+      busy.value = false
+    }
+  }
   try {
     const status = await api('/api/auth/status')
     setupRequired.value = status.setup_required
     registrationOpen.value = status.registration_open
     serverName.value = status.server_name
+    sso.value = { enabled: status.sso_enabled, label: status.sso_label }
   } catch {}
 })
 
@@ -53,7 +76,7 @@ async function submit() {
 
 <template>
   <div class="login-page">
-    <form class="card login-card" @submit.prevent="submit">
+    <form class="card login-card" @submit.prevent="submit()">
       <h1 class="display brand-line">
         <span class="brand-mark">{{ serverName.slice(0, 2) }}</span>{{ serverName.slice(2) }}
       </h1>
@@ -61,6 +84,11 @@ async function submit() {
         {{ setupRequired ? 'Welcome! Create the admin account to set up this server.'
            : registering ? 'Create your account.' : 'Your papers, on your server.' }}
       </p>
+
+      <template v-if="sso.enabled && !setupRequired && !registering">
+        <a class="btn btn-primary sso-btn" href="/api/auth/sso/start">{{ sso.label }}</a>
+        <p class="or muted small"><span>or with a password</span></p>
+      </template>
 
       <div v-if="needsName()" class="field">
         <label for="name">Your name</label>
@@ -80,7 +108,7 @@ async function submit() {
       </div>
 
       <p v-if="error" class="error-text">{{ error }}</p>
-      <button class="btn btn-primary submit" :disabled="busy">
+      <button class="btn submit" :class="{ 'btn-primary': !sso.enabled || setupRequired || registering }" :disabled="busy">
         {{ needsName() ? 'Create account' : 'Sign in' }}
       </button>
       <button
@@ -121,4 +149,7 @@ async function submit() {
 
 .tagline { text-align: center; margin-top: -8px; }
 .submit { margin-top: 6px; }
+.sso-btn { justify-content: center; text-decoration: none; }
+.or { display: flex; align-items: center; gap: 10px; margin: 0; }
+.or::before, .or::after { content: ''; flex: 1; border-top: 1px solid var(--border); }
 </style>

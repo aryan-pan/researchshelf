@@ -117,6 +117,7 @@ export const SERVER_FIXED_AFTER = [
 export const SECTION_EXTRAS = {
   privacy: 'external services outbound hosts what is sent remote privacy offline table',
   sharing: 'share links public revoke views expiry',
+  sso: 'oidc openid connect keycloak authentik google entra azure okta login single sign-on redirect callback',
   jobs: 'recent jobs automation watch folders zotero sync last run next run errors',
   backups: 'backup now download restore snapshot database',
 }

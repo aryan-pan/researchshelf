@@ -93,6 +93,9 @@ Prefer containers or a checkout? See [Install](#install).
   own switch.
 - **Built for agents**: an MCP server and a documented REST API, scoped to
   what each API key's owner can see.
+- **Sign in with your institution's account** through OpenID Connect
+  (Keycloak, Authentik, Google Workspace, Entra ID, Okta), alongside
+  passwords.
 - **Settings for everything**, from themes to server tuning, in the app.
 
 <details>
@@ -188,8 +191,9 @@ import, sync and capture.
 
 ### AI agents
 
-The MCP server gives Claude, or any MCP client, tools to search your
-libraries, read project briefs, suggest papers and write notes:
+The MCP server gives Claude, or any MCP client, tools across the whole
+product: search and ask your libraries, read project briefs, suggest
+papers, fill the literature matrix, and write notes and manuscripts:
 
 ```sh
 pip install "researchshelf[mcp]"

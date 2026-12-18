@@ -200,7 +200,8 @@ def _add_browser(db: Session, user: User, req: ChannelIn, request: Request) -> C
             status.HTTP_422_UNPROCESSABLE_ENTITY, "That is not a browser push service address"
         )
     try:
-        if len(webpush.b64url_decode(req.p256dh)) != 65 or len(webpush.b64url_decode(req.auth)) != 16:
+        p256dh, auth = webpush.b64url_decode(req.p256dh), webpush.b64url_decode(req.auth)
+        if len(p256dh) != 65 or len(auth) != 16:
             raise ValueError
     except ValueError:
         raise HTTPException(
