@@ -1,6 +1,6 @@
 <script setup>
-import { computed, ref } from 'vue'
-import { api, pollJob } from '../../api.js'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { api } from '../../api.js'
 import { refreshStatus } from './serverStore.js'
 
 const props = defineProps({
@@ -19,21 +19,52 @@ const target = computed(() => {
 
 const installing = ref(false)
 const installError = ref('')
+const progress = ref({ step: '', percent: null })
+let watching = false
+let alive = true
 
-async function install() {
+// An install outlives the page: it is followed from the server's own
+// record of it, so coming back shows where it has got to.
+async function watch() {
+  if (watching) return
+  watching = true
   installing.value = true
-  installError.value = ''
   try {
-    const job = await api(`/api/admin/addons/${props.item.install}`, { method: 'POST' })
-    const report = await pollJob(job, 2500)
-    if (!report.installed) throw new Error(report.error || "Couldn't install it")
-    await refreshStatus()
+    while (alive) {
+      const state = await api(`/api/admin/addons/${props.item.install}`)
+      progress.value = { step: state.step, percent: state.percent }
+      if (!state.installing) {
+        installError.value = state.installed ? '' : state.error
+        break
+      }
+      await new Promise((resolve) => setTimeout(resolve, 2000))
+    }
+    if (alive) await refreshStatus()
   } catch (e) {
     installError.value = e.message
   } finally {
+    watching = false
     installing.value = false
   }
 }
+
+async function install() {
+  installError.value = ''
+  installing.value = true
+  try {
+    await api(`/api/admin/addons/${props.item.install}`, { method: 'POST' })
+  } catch (e) {
+    installing.value = false
+    installError.value = e.message
+    return
+  }
+  watch()
+}
+
+onMounted(() => {
+  if (props.item.installing) watch()
+})
+onBeforeUnmount(() => (alive = false))
 </script>
 
 <template>
@@ -47,11 +78,24 @@ async function install() {
       <span class="muted small">{{ item.summary }}</span>
       <span v-if="item.action && item.action !== item.summary" class="setup-action small">{{ item.action }}</span>
       <span v-if="item.install" class="setup-install small">
-        <button type="button" class="btn btn-primary small-btn" :disabled="installing" @click="install()">
-          {{ installing ? 'Installing… this can take a few minutes' : 'Install it for me' }}
-        </button>
-        <span class="muted">{{ item.install_note }}</span>
-        <span v-if="installError" class="error-text" role="alert">{{ installError }}</span>
+        <template v-if="installing">
+          <span class="install-progress" role="status">
+            <span class="install-step">
+              {{ progress.step || 'Installing' }}<template v-if="progress.percent !== null"> · {{ progress.percent }}%</template>…
+            </span>
+            <span class="install-bar" :class="{ unknown: progress.percent === null }">
+              <span :style="{ width: progress.percent === null ? null : `${progress.percent}%` }"></span>
+            </span>
+            <span class="muted">Carries on if you leave this page.</span>
+          </span>
+        </template>
+        <template v-else>
+          <button type="button" class="btn btn-primary small-btn" @click="install()">
+            {{ installError ? 'Try again' : 'Install it for me' }}
+          </button>
+          <span class="muted">{{ item.install_note }}</span>
+          <span v-if="installError" class="error-text" role="alert">{{ installError }}</span>
+        </template>
       </span>
       <span v-if="item.link || (target && !compact)" class="setup-links small">
         <router-link v-if="target && !compact" :to="target">
@@ -79,5 +123,11 @@ async function install() {
 .setup-state.ready { color: var(--read); background: var(--read-soft); }
 .setup-action { color: var(--text-2); }
 .setup-install { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-top: 4px; }
+.install-progress { display: flex; flex-direction: column; gap: 5px; flex: 1; min-width: 220px; max-width: 420px; }
+.install-step { font-weight: 550; color: var(--text); }
+.install-bar { height: 6px; border-radius: 999px; background: var(--surface-2); overflow: hidden; }
+.install-bar span { display: block; height: 100%; border-radius: inherit; background: var(--accent); transition: width 0.4s ease; }
+.install-bar.unknown span { width: 35%; animation: install-slide 1.4s ease-in-out infinite; }
+@keyframes install-slide { 0% { margin-left: -35%; } 100% { margin-left: 100%; } }
 .setup-links { display: flex; gap: 14px; flex-wrap: wrap; margin-top: 2px; }
 </style>

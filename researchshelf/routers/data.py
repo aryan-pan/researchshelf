@@ -107,39 +107,26 @@ def take_backup(
     return request.app.state.jobs.start("backup", 0, work, user_id=admin.id)
 
 
-@router.post("/admin/latex-engine", response_model=JobOut, status_code=202)
-def install_latex_engine(request: Request, admin: User = Depends(require_admin)):
-    """Download tectonic into the data directory (from github.com, checked
-    against a pinned checksum). Background job; the report says whether it
-    is installed."""
+def _start_install(name: str, request: Request, admin: User) -> dict:
+    """The job installing ``name``: the one already running, or a new one."""
+    jobs = request.app.state.jobs
 
     def work(job_db: Session) -> dict:
-        try:
-            texinstall.install()
-        except texinstall.InstallError as exc:
-            return {"installed": False, "error": str(exc)}
-        return {"installed": True, "version": texinstall.VERSION}
-
-    return request.app.state.jobs.start("latex-engine", 0, work, user_id=admin.id)
-
-
-@router.post("/admin/addons/{name}", response_model=JobOut, status_code=202)
-def install_addon(name: str, request: Request, admin: User = Depends(require_admin)):
-    """Have the server install an optional part for itself: ``tectonic``,
-    ``kokoro`` (local narration), ``chatterbox`` (GPU voice models), ``ocr``
-    or ``grobid`` (a Docker container). Background job; the report says whether it is installed.
-    Installing narration or GROBID also switches it on if nothing else is."""
-    if name != "tectonic" and not addons.installable(name):
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "Nothing to install by that name here")
-
-    def work(job_db: Session) -> dict:
+        error = ""
         try:
             if name == "tectonic":
+                addons.report(name, "Downloading tectonic")
                 texinstall.install()
             else:
                 addons.install(name)
         except (addons.InstallError, texinstall.InstallError) as exc:
-            return {"installed": False, "error": str(exc)}
+            error = str(exc)
+            return {"installed": False, "error": error}
+        except Exception as exc:
+            error = "The install stopped unexpectedly."
+            raise exc
+        finally:
+            addons.finish(name, error)
         conf = server_settings.all_settings(job_db)
         if name in ("kokoro", "chatterbox") and not conf.get("tts_provider"):
             server_settings.update_settings(job_db, {"tts_provider": name})
@@ -147,7 +134,42 @@ def install_addon(name: str, request: Request, admin: User = Depends(require_adm
             server_settings.update_settings(job_db, {"grobid_url": addons.GROBID_URL})
         return {"installed": True}
 
-    return request.app.state.jobs.start("install", 0, work, user_id=admin.id)
+    job_id, _started = addons.claim(
+        name, lambda: jobs.start("install", 0, work, user_id=admin.id)["id"]
+    )
+    return jobs.get(job_id)
+
+
+@router.post("/admin/latex-engine", response_model=JobOut, status_code=202)
+def install_latex_engine(request: Request, admin: User = Depends(require_admin)):
+    """Download tectonic into the data directory (from github.com, checked
+    against a pinned checksum). Background job; the report says whether it
+    is installed."""
+    return _start_install("tectonic", request, admin)
+
+
+@router.post("/admin/addons/{name}", response_model=JobOut, status_code=202)
+def install_addon(name: str, request: Request, admin: User = Depends(require_admin)):
+    """Have the server install an optional part for itself: ``tectonic``,
+    ``kokoro`` (local narration), ``chatterbox`` (GPU voice models), ``ocr``
+    or ``grobid`` (a Docker container). Background job; the report says
+    whether it is installed. Asking again while it runs returns the same
+    job. Installing narration or GROBID also switches it on if nothing
+    else is."""
+    if name != "tectonic" and not addons.installable(name):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Nothing to install by that name here")
+    return _start_install(name, request, admin)
+
+
+@router.get("/admin/addons/{name}")
+def addon_state(name: str, _admin: User = Depends(require_admin)):
+    """Whether an install is running, what it is doing, and how the last
+    one ended."""
+    if name != "tectonic" and name not in addons.ADDONS:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Nothing to install by that name here")
+    installed = (texinstall.installed() is not None if name == "tectonic"
+                 else addons.installed(name))
+    return {"installed": installed, **addons.install_state(name)}
 
 
 def _backup(db: Session, settings: Settings, name: str):

@@ -118,7 +118,8 @@ async function installEngine() {
   installing.value = true
   installError.value = ''
   try {
-    const report = await pollJob(await api('/api/admin/latex-engine', { method: 'POST' }))
+    // Asking again while an install runs follows that same install.
+    const report = await pollJob(await api('/api/admin/addons/tectonic', { method: 'POST' }))
     if (!report.installed) throw new Error(report.error || "Couldn't install tectonic")
     const fresh = await api(`/api/manuscripts/${props.id}`)
     manuscript.value = { ...manuscript.value, engine: fresh.engine, engine_installable: false }
@@ -128,6 +129,13 @@ async function installEngine() {
     installing.value = false
   }
 }
+
+async function resumeEngineInstall() {
+  if (!canInstallEngine.value) return
+  const state = await api('/api/admin/addons/tectonic').catch(() => null)
+  if (state?.installing) installEngine()
+}
+watch(canInstallEngine, (can) => can && resumeEngineInstall(), { immediate: true })
 // Numeric styles number citations in order of first use in the live text.
 const liveLabels = computed(() => {
   if (!citeInfo.value?.numeric) return citationLabels.value

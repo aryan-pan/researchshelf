@@ -36,7 +36,7 @@ async function load() {
 
 function link(item) {
   if (!item.openable) return null
-  return item.has_file ? `/papers/${item.id}/read` : `/papers/${item.id}`
+  return `/papers/${item.id}`
 }
 
 function byline(item) {
