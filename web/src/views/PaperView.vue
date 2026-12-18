@@ -1,9 +1,9 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import { api, apiForm, currentUser, downloadBlob, reportError, token } from '../api.js'
+import { api, apiForm, currentUser, downloadBlob, reportError } from '../api.js'
 import { formatSize } from '../format.js'
-import { prefs } from '../prefs.js'
+import { closePlayer, formatTime, playPaper, player, toggle } from '../player.js'
 import ItemFields from '../components/ItemFields.vue'
 import NotebookCards from '../components/NotebookCards.vue'
 import AskPanel from '../components/AskPanel.vue'
@@ -53,13 +53,10 @@ const addCollectionId = ref('')
 const audio = ref(null)
 const audioBusy = ref(false)
 const audioError = ref('')
-const audioPlayer = ref(null)
-const playbackRate = ref(prefs.value.narration_speed)
 const ocrStatus = ref(null)
 const ocrBusy = ref(false)
 const ocrError = ref('')
 let audioJobTimer = null
-let audioPosTimer = 0
 let ocrJobTimer = null
 let alive = true
 const loadError = ref('')
@@ -71,10 +68,6 @@ const publishedUpdate = ref(null)
 const publishedUpdateBusy = ref(false)
 const publishedUpdateError = ref('')
 
-const RATES = [1, 1.25, 1.5, 2]
-const audioSrc = computed(() =>
-  audio.value ? `/api/papers/${props.id}/audio/file?token=${encodeURIComponent(token.value)}` : ''
-)
 
 let noteTimer = null
 let savedNote = ''
@@ -163,6 +156,7 @@ onMounted(async () => {
   tags.value = value(5, [])
   links.value = value(6, null)
   audio.value = value(7, null)
+  loadResume()
   publishedUpdate.value = value(8, null)
   ocrStatus.value = value(9, null)
   collections.value = value(10, [])
@@ -278,7 +272,6 @@ onBeforeUnmount(() => {
   clearTimeout(noteTimer)
   clearInterval(audioJobTimer)
   clearInterval(ocrJobTimer)
-  saveAudioPosition()
   if (note.value !== savedNote) saveNote()
 })
 
@@ -337,7 +330,12 @@ async function generateAudio() {
         clearInterval(audioJobTimer)
         audioBusy.value = false
         if (current.status === 'failed') audioError.value = current.error
-        else audio.value = await api(`/api/papers/${props.id}/audio`)
+        else {
+          if (listeningHere.value) closePlayer()
+          localStorage.removeItem(`rs-audio-pos-${props.id}`)
+          resumeAt.value = 0
+          audio.value = await api(`/api/papers/${props.id}/audio`)
+        }
       } catch (e) {
         clearInterval(audioJobTimer)
         audioBusy.value = false
@@ -355,46 +353,28 @@ async function removeAudio() {
   try {
     await api(`/api/papers/${props.id}/audio`, { method: 'DELETE' })
     audio.value = null
+    if (listeningHere.value) closePlayer()
+    localStorage.removeItem(`rs-audio-pos-${props.id}`)
+    resumeAt.value = 0
   } catch (e) {
     audioError.value = e.message
   }
 }
 
-function setRate(rate) {
-  playbackRate.value = rate
-  if (audioPlayer.value) audioPlayer.value.playbackRate = rate
-}
+const listeningHere = computed(() => player.paper?.id === Number(props.id))
+const resumeAt = ref(0)
 
-watch(() => prefs.value.narration_speed, setRate)
-
-function skip(seconds) {
-  const el = audioPlayer.value
-  if (!el) return
-  el.currentTime = Math.min(Math.max(0, el.currentTime + seconds), el.duration || Infinity)
-}
-
-function onAudioLoaded() {
-  const saved = Number(localStorage.getItem(`rs-audio-pos-${props.id}`) || 0)
-  const el = audioPlayer.value
-  if (el && saved > 5 && saved < el.duration - 5) el.currentTime = saved
-  if (el) el.playbackRate = playbackRate.value
-}
-
-function onAudioTime() {
-  const now = Date.now()
-  if (now - audioPosTimer > 5000) {
-    audioPosTimer = now
-    saveAudioPosition()
+async function loadResume() {
+  resumeAt.value = Number(localStorage.getItem(`rs-audio-pos-${props.id}`) || 0)
+  if (!resumeAt.value && audio.value) {
+    const remote = await api(`/api/papers/${props.id}/audio/position`).catch(() => null)
+    resumeAt.value = remote?.seconds || 0
   }
 }
 
-function saveAudioPosition() {
-  const el = audioPlayer.value
-  if (el && el.currentTime > 5 && el.currentTime < el.duration - 5) {
-    localStorage.setItem(`rs-audio-pos-${props.id}`, String(el.currentTime))
-  } else if (el && el.duration && el.currentTime >= el.duration - 5) {
-    localStorage.removeItem(`rs-audio-pos-${props.id}`)
-  }
+function listen() {
+  if (listeningHere.value) toggle()
+  else playPaper(paper.value)
 }
 
 async function acceptPublishedUpdate() {
@@ -742,10 +722,6 @@ async function saveEdit() {
       <div class="block-head">
         <h2 class="block-title">Listen</h2>
         <div v-if="audio" class="cite-actions">
-          <button
-            v-for="r in RATES" :key="r" class="chip rate-chip"
-            :class="{ active: playbackRate === r }" @click="setRate(r)"
-          >{{ r }}×</button>
           <button v-if="canEdit" class="btn small-btn" :disabled="audioBusy" @click="generateAudio">
             {{ audioBusy ? 'Regenerating…' : '↻' }}
           </button>
@@ -753,24 +729,14 @@ async function saveEdit() {
         </div>
       </div>
       <template v-if="audio">
-        <audio
-          ref="audioPlayer" controls preload="metadata" class="audio-player"
-          :src="audioSrc" @loadedmetadata="onAudioLoaded"
-          @timeupdate="onAudioTime" @pause="saveAudioPosition"
-        />
-        <div class="cite-actions skip-row">
-          <button
-            class="btn small-btn" :aria-label="`Back ${prefs.narration_skip_back_seconds} seconds`"
-            @click="skip(-prefs.narration_skip_back_seconds)"
-          >⟲ {{ prefs.narration_skip_back_seconds }}s</button>
-          <button
-            class="btn small-btn" :aria-label="`Forward ${prefs.narration_skip_forward_seconds} seconds`"
-            @click="skip(prefs.narration_skip_forward_seconds)"
-          >{{ prefs.narration_skip_forward_seconds }}s ⟳</button>
-        </div>
+        <button class="btn btn-primary listen-btn" @click="listen()">
+          <template v-if="listeningHere">{{ player.playing ? '❚❚ Pause' : '▶ Resume' }}</template>
+          <template v-else-if="resumeAt > 5">▶ Continue from {{ formatTime(resumeAt) }}</template>
+          <template v-else>▶ Listen</template>
+        </button>
         <p class="muted small">
-          Narrated with {{ audio.provider }} ({{ audio.voice }}) — picks up where
-          you left off on this device.
+          Narrated with {{ audio.provider }} ({{ audio.voice }}). Keeps playing as you
+          move around and with the screen locked, and picks up where you left off on any device.
         </p>
       </template>
       <template v-else>
@@ -1062,9 +1028,7 @@ async function saveEdit() {
 }
 
 .hidden-input { display: none; }
-.audio-player { width: 100%; margin-bottom: 8px; }
-.rate-chip { min-height: 28px; padding: 2px 10px; font-size: 12.5px; }
-.skip-row { margin-bottom: 8px; }
+.listen-btn { margin-bottom: 10px; }
 .listen-intro { margin-bottom: 12px; }
 .listen-error { margin-top: 8px; }
 .job-spinner {

@@ -58,8 +58,9 @@ also served in process at `/mcp`.
 | `bibtex.py` | BibTeX generation; `_citekey` is THE citekey algorithm (deterministic given iteration order) |
 | `exports.py` | CSL-JSON and RIS export |
 | `annotated_pdf.py` | Embeds shared highlights as standard PDF annotations (pypdf; top-left fractions → bottom-up points) |
-| `tts.py` | Narration: text cleanup, sentence chunking, providers (kokoro/openai/elevenlabs), transcript sidecar |
+| `tts.py` | Narration: text cleanup, sentence chunking, providers (kokoro as the `kokoro` package or the installed kokoro-onnx addon, MP3 where `lameenc` is present; openai; elevenlabs), OCR text for scans, transcript sidecar, `forget_positions` |
 | `latex.py` | Manuscript compile: engine detection (tectonic in a sandbox/latexmk/pdflatex), generated `references.bib`, confined scratch-dir compile (TeX Live paranoid env, tectonic in a bwrap sandbox, or under macOS `sandbox-exec` with home folders, other disks, temp files and the data directory closed) |
+| `addons.py` | Optional parts the server installs for itself (`ADDONS`): Python packages into `data_dir/tools/python-X.Y` (appended to `sys.path` by `activate`), model files beside them with pinned SHA-256, and a GROBID Docker container. `install`, `installed`, `installable`; `_pip`, `_fetch`, `_docker` leave the process |
 | `texinstall.py` | The LaTeX engine the server fetches for itself: the official tectonic build for this computer, pinned by version and SHA-256, under `data_dir/tools` (`install`, `installed`; a tectonic on PATH wins); `_download` is the network call |
 | `manuscript_audit.py` | Pre-submission audit: LaTeX cite-key parsing, unresolved keys, cited retractions/supersessions, uncited project papers |
 | `llm.py` | AI client: providers (ollama / openai_compatible / openai / anthropic, plus a member's chatgpt plan), `for_user` (lays a member's own connection over the server settings as `member_ai_*`), `chat_config`, `readiness`, `is_remote` (disclosure), key masking, `embed` (always the server's endpoint); `_post_json` and `_anthropic_message` (official SDK) are the network calls |
@@ -102,6 +103,7 @@ also served in process at `/mcp`.
   papers saved for offline reading (Cache Storage `rs-offline`, index in
   localStorage, cleared on sign-out), the `online` ref, and push display.
   `public/` is copied as-is to the static root.
+- `player.js` + `components/PlayerBar.vue` — the narration player: one `Audio` element for the whole app (`playPaper`, `loadPaper`, `toggle`, `seek`, `setRate`, `closePlayer`), Media Session controls for the lock screen, the position saved in the browser and on the server (`/api/papers/{id}/audio/position`). The bar is mounted in `App.vue` and stays across pages.
 - `api.js` — fetch wrapper (bearer token from `localStorage.rs_token`,
   `ApiError` with `.status`), `downloadText`/`downloadBlob`, `authorizedUrl`.
 - `clip.js` — the browser button (bookmarklet) that posts a page to `/clip` (`views/ClipView.vue`).

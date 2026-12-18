@@ -98,12 +98,11 @@ PDFs.
 
 ## OCR requirements
 
-OCR is optional server-side support, not a hard dependency. It needs the
-`researchshelf[ocr]` Python extra (`pytesseract`, `pdf2image`) *and* two
-system packages — `tesseract-ocr` and `poppler-utils` (Debian/Ubuntu
-names; e.g. `apt install tesseract-ocr poppler-utils`). Without them, the
-**Run OCR** button explains exactly what's missing instead of failing
-silently; nothing else in ResearchShelf is affected.
+OCR is optional. An admin can install it from **Settings → Overview**
+with *Install it for me* (about 250 MB, no system packages). A server that
+already has the `researchshelf[ocr]` extra with `tesseract-ocr` and
+`poppler-utils` uses those instead. Until one is there, the **Run OCR**
+button says what's missing; nothing else in ResearchShelf is affected.
 
 
 Pick a collection in the toolbar and Export adds **BibTeX for that

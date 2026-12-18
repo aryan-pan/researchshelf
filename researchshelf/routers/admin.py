@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 
 from .. import (
     __version__,
+    addons,
     llm,
     ocr,
     openalex,
@@ -27,7 +28,13 @@ from ..deps import (
     get_settings_dep,
     require_admin,
 )
-from ..latex import detect_engine, missing_engine_message, preference_note, sandbox
+from ..latex import (
+    detect_engine,
+    installable,
+    missing_engine_message,
+    preference_note,
+    sandbox,
+)
 from ..models import (
     Annotation,
     ApiKey,
@@ -216,6 +223,8 @@ def setup_status(
             else missing_engine_message(),
             link=None if engine else "https://tectonic-typesetting.github.io",
             link_text=None if engine else "Get tectonic ↗",
+            install="tectonic" if installable() else None,
+            install_note="A 20 MB download from github.com." if installable() else None,
         )
     )
     ocr_ready, ocr_reason = ocr.readiness(db)
@@ -230,8 +239,7 @@ def setup_status(
                 else "Not available — scanned PDFs stay unsearchable and can't be narrated."
             ),
             action=None if ocr_ready else ocr_reason,
-            link=None if ocr_ready else "https://tesseract-ocr.github.io/tessdoc/Installation.html",
-            link_text=None if ocr_ready else "Installing Tesseract ↗",
+            **_install("ocr", ocr.engine() is None, "pypi.org"),
         )
     )
     provider = s["tts_provider"]
@@ -253,6 +261,8 @@ def setup_status(
         SetupItem(
             key="tts", title="Listening (narration)", ready=tts_ready,
             summary=tts_summary, action=tts_action,
+            **_install("kokoro", tts.kokoro_engine() is None and provider in ("", "kokoro"),
+                       "pypi.org and github.com"),
         )
     )
     items.append(
@@ -271,6 +281,7 @@ def setup_status(
             "references from PDFs.",
             link=None if s["grobid_url"] else "https://github.com/kermitt2/grobid",
             link_text=None if s["grobid_url"] else "About GROBID ↗",
+            **_install("grobid", not s["grobid_url"], "Docker Hub; it runs as a Docker container"),
         )
     )
     pub_keys = sum(bool(s[k]) for k in ("elsevier_api_key", "springer_api_key", "ieee_api_key"))
@@ -702,6 +713,14 @@ def revoke_key(
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Key not found")
     db.delete(key)
     db.commit()
+
+
+def _install(name: str, wanted: bool, source: str) -> dict:
+    """The Setup item's install offer, where the server can install it."""
+    if not (wanted and addons.installable(name)):
+        return {}
+    size = addons.ADDONS[name].size
+    return {"install": name, "install_note": f"Downloads {size} from {source}."}
 
 
 def _confinement(engine: str) -> str:

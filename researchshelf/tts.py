@@ -24,8 +24,8 @@ from pathlib import Path
 import httpx
 from sqlalchemy import select
 
-from . import fts
-from .models import PaperAudio
+from . import addons, fts
+from .models import ListeningPosition, PaperAudio, PaperOcr
 from .server_settings import conf_value
 from .settings_registry import default_value
 
@@ -124,29 +124,79 @@ def _elevenlabs_chunk(
     return resp.content
 
 
-def _kokoro_wav(chunks: list[str], voice: str) -> bytes:
-    try:
-        import numpy as np
+KOKORO_RATE = 24_000
+# kokoro-onnx wants the language spelled out; a voice id starts with its letter.
+_KOKORO_LANGUAGES = {
+    "a": "en-us", "b": "en-gb", "e": "es", "f": "fr-fr", "h": "hi",
+    "i": "it", "j": "ja", "p": "pt-br", "z": "cmn",
+}
+KOKORO_MISSING = (
+    "Kokoro is selected but isn't installed on the server. An admin can "
+    "install it from Settings → Overview."
+)
+
+
+def kokoro_engine() -> str | None:
+    """How Kokoro would run here: the ``kokoro`` package, the copy the
+    server installed for itself (``onnx``), or None."""
+    if importlib.util.find_spec("kokoro") is not None:
+        return "kokoro"
+    return "onnx" if addons.installed("kokoro") else None
+
+
+def _kokoro_samples(chunks: list[str], voice: str):
+    """Yield the narration as float arrays at 24 kHz, a piece at a time."""
+    import numpy as np
+
+    if kokoro_engine() == "kokoro":
         from kokoro import KPipeline
-    except ImportError as exc:
-        raise RuntimeError(
-            "The kokoro provider needs the tts extra on the server: "
-            "pip install 'researchshelf[tts]' (plus the espeak-ng package)."
-        ) from exc
-    pipeline = KPipeline(lang_code=voice[0] if voice else "a")
-    samples = []
+
+        pipeline = KPipeline(lang_code=voice[0] if voice else "a")
+        for chunk in chunks:
+            for _, _, audio in pipeline(chunk, voice=voice):
+                yield np.asarray(audio, dtype=np.float32)
+        return
+    from kokoro_onnx import Kokoro
+
+    folder = addons.files_dir("kokoro")
+    engine = Kokoro(str(folder / "kokoro-v1.0.onnx"), str(folder / "voices-v1.0.bin"))
+    language = _KOKORO_LANGUAGES.get(voice[:1], "en-us")
     for chunk in chunks:
-        for _, _, audio in pipeline(chunk, voice=voice):
-            samples.append(np.asarray(audio, dtype=np.float32))
-    joined = np.concatenate(samples) if samples else np.zeros(1, dtype=np.float32)
-    pcm = (np.clip(joined, -1.0, 1.0) * 32767).astype("<i2")
+        samples, _ = engine.create(chunk, voice=voice, speed=1.0, lang=language)
+        yield np.asarray(samples, dtype=np.float32)
+
+
+def _kokoro_audio(chunks: list[str], voice: str) -> tuple[bytes, str]:
+    """Kokoro's narration as MP3 where an encoder is installed (a fraction
+    of the size, which matters on a phone), otherwise WAV."""
+    if kokoro_engine() is None:
+        raise RuntimeError(KOKORO_MISSING)
+    import numpy as np
+
+    encoder = None
+    if importlib.util.find_spec("lameenc") is not None:
+        import lameenc
+
+        encoder = lameenc.Encoder()
+        encoder.set_bit_rate(48)
+        encoder.set_in_sample_rate(KOKORO_RATE)
+        encoder.set_channels(1)
+        encoder.set_quality(5)
+        encoder.silence()
+    pieces = []
+    for samples in _kokoro_samples(chunks, voice):
+        pcm = (np.clip(samples, -1.0, 1.0) * 32767).astype("<i2").tobytes()
+        pieces.append(bytes(encoder.encode(pcm)) if encoder else pcm)
+    if encoder:
+        pieces.append(bytes(encoder.flush()))
+        return b"".join(pieces), "mp3"
     out = io.BytesIO()
     with wave.open(out, "wb") as wav:
         wav.setnchannels(1)
         wav.setsampwidth(2)
-        wav.setframerate(24_000)
-        wav.writeframes(pcm.tobytes())
-    return out.getvalue()
+        wav.setframerate(KOKORO_RATE)
+        wav.writeframes(b"".join(pieces) or b"\x00\x00")
+    return out.getvalue(), "wav"
 
 
 def readiness(conf: dict[str, str]) -> tuple[bool, str]:
@@ -163,12 +213,8 @@ def readiness(conf: dict[str, str]) -> tuple[bool, str]:
             "under Settings → Server → Listening."
         )
     if provider == "kokoro":
-        if importlib.util.find_spec("kokoro") is None:
-            return False, (
-                "Kokoro is selected but its package isn't installed on the "
-                'server. Install the extra: uv tool install --force '
-                '"researchshelf[tts]" plus the espeak-ng system package.'
-            )
+        if kokoro_engine() is None:
+            return False, KOKORO_MISSING
         return True, ""
     key_name = "openai_api_key" if provider == "openai" else "elevenlabs_api_key"
     if not conf.get(key_name):
@@ -186,7 +232,7 @@ def synthesize(chunks: list[str], conf: dict[str, str]) -> tuple[bytes, str]:
     voice = conf.get("tts_voice") or DEFAULT_VOICES.get(provider, "")
     timeout = conf_value(conf, "tts_request_timeout")
     if provider == "kokoro":
-        return _kokoro_wav(chunks, voice), "wav"
+        return _kokoro_audio(chunks, voice)
     if provider == "openai":
         key = conf.get("openai_api_key", "")
         if not key:
@@ -204,6 +250,24 @@ def synthesize(chunks: list[str], conf: dict[str, str]) -> tuple[bytes, str]:
     raise RuntimeError("No text-to-speech provider is configured in server settings.")
 
 
+def _ocr_speech_text(db, paper_id: int, data_dir: Path, max_chars: int) -> str:
+    """The text OCR read from a scanned paper, prepared like `speech_text`."""
+    record = db.scalar(select(PaperOcr).where(PaperOcr.paper_id == paper_id))
+    path = data_dir / record.file_path if record is not None else None
+    if path is None or not path.is_file():
+        return ""
+    text = re.sub(r"(\w)-\n(\w)", r"\1\2", path.read_text(encoding="utf-8"))
+    return re.sub(r"\s+", " ", text).strip()[:max_chars]
+
+
+def forget_positions(db, paper_id: int) -> None:
+    """A new or removed narration makes saved listening positions wrong."""
+    for row in db.scalars(
+        select(ListeningPosition).where(ListeningPosition.paper_id == paper_id)
+    ):
+        db.delete(row)
+
+
 def generate_paper_audio(db, paper, conf: dict[str, str], data_dir: Path) -> dict:
     """Synthesize a paper's narration and upsert its PaperAudio row."""
     pdf_path = Path(paper.library.folder_path) / paper.file_path
@@ -211,8 +275,11 @@ def generate_paper_audio(db, paper, conf: dict[str, str], data_dir: Path) -> dic
         raise RuntimeError("This paper has no PDF to narrate.")
     text = speech_text(pdf_path, conf_value(conf, "tts_max_chars"))
     if len(text) < 200:
+        text = _ocr_speech_text(db, paper.id, data_dir, conf_value(conf, "tts_max_chars"))
+    if len(text) < 200:
         raise RuntimeError(
-            "No readable text in this PDF — it may be scanned images."
+            "No readable text in this PDF. If it is a scan, make it searchable "
+            "first (OCR), then narrate it."
         )
     chunks = chunk_text(text, conf_value(conf, "tts_chunk_chars"))
     content, ext = synthesize(chunks, conf)
@@ -236,6 +303,7 @@ def generate_paper_audio(db, paper, conf: dict[str, str], data_dir: Path) -> dic
     audio.voice = conf.get("tts_voice") or DEFAULT_VOICES.get(audio.provider, "")
     audio.file_size = len(content)
     audio.text_chars = len(text)
+    forget_positions(db, paper.id)
     db.commit()
     return {
         "text_chars": len(text),

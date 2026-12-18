@@ -20,7 +20,7 @@ from pathlib import Path
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from . import bibliography, fts, readerview
+from . import addons, bibliography, fts, readerview
 from .models import Paper, PaperOcr
 from .server_settings import get_bool, get_int, get_str
 from .settings_registry import default_value
@@ -36,31 +36,30 @@ DISABLED = (
 )
 
 
-def ocr_available() -> tuple[bool, str]:
-    """(True, "") if OCR can run on this server; otherwise (False, a
-    message an admin can act on without reading source code)."""
+def engine() -> str | None:
+    """What reads scanned pages here: ``tesseract`` (the ocr extra with the
+    tesseract and poppler programs), the copy the server installed for
+    itself (``rapidocr``), or None."""
     try:
         import pdf2image  # noqa: F401
         import pytesseract  # noqa: F401
     except ImportError:
-        return False, (
-            "OCR needs the ocr extra on the server: pip install "
-            "'researchshelf[ocr]' (plus the tesseract-ocr and poppler-utils "
-            "system packages)."
-        )
-    if shutil.which("tesseract") is None:
-        return False, (
-            "OCR needs the tesseract-ocr system package. Install it (e.g. "
-            "`apt install tesseract-ocr poppler-utils` on Debian/Ubuntu) and "
-            "restart the server."
-        )
-    if shutil.which("pdftoppm") is None:
-        return False, (
-            "OCR needs the poppler-utils system package (used to rasterize "
-            "PDF pages). Install it (e.g. `apt install poppler-utils`) and "
-            "restart the server."
-        )
-    return True, ""
+        pass
+    else:
+        if shutil.which("tesseract") and shutil.which("pdftoppm"):
+            return "tesseract"
+    return "rapidocr" if addons.installed("ocr") else None
+
+
+def ocr_available() -> tuple[bool, str]:
+    """(True, "") if OCR can run on this server; otherwise (False, a
+    message an admin can act on without reading source code)."""
+    if engine() is not None:
+        return True, ""
+    return False, (
+        "OCR isn't installed on the server. An admin can install it from "
+        "Settings → Overview."
+    )
 
 
 def readiness(db: Session) -> tuple[bool, str]:
@@ -81,9 +80,27 @@ def options(db: Session) -> dict:
     }
 
 
+def _rapidocr_text(pdf_path: Path, max_pages: int, dpi: int) -> str:
+    import pypdfium2
+    from rapidocr import RapidOCR
+
+    reader = RapidOCR()
+    document = pypdfium2.PdfDocument(str(pdf_path))
+    pages = []
+    try:
+        for index in range(min(len(document), max_pages)):
+            image = document[index].render(scale=dpi / 72).to_numpy()
+            pages.append("\n".join(reader(image).txts or ()))
+    finally:
+        document.close()
+    return "\n".join(pages)
+
+
 def _ocr_pdf_text(
     pdf_path: Path, languages: str = "eng", max_pages: int = MAX_PAGES, dpi: int = 200
 ) -> str:
+    if engine() == "rapidocr":
+        return _rapidocr_text(pdf_path, max_pages, dpi)
     import pdf2image
     import pytesseract
 

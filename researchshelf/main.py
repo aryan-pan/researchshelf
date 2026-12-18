@@ -9,6 +9,7 @@ from starlette.routing import Route
 
 from . import (
     __version__,
+    addons,
     alerts,
     backup,
     fts,
@@ -70,7 +71,8 @@ Build it with <code>cd web && npm run build</code>, or explore the API at
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or get_settings()
     settings.data_dir.mkdir(parents=True, exist_ok=True)
-    texinstall.home = settings.data_dir / "tools"
+    texinstall.home = addons.home = settings.data_dir / "tools"
+    addons.activate()
 
     engine = create_engine(settings.database_url, connect_args={"check_same_thread": False})
 

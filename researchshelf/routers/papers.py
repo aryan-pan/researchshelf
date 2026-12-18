@@ -29,6 +29,7 @@ from ..ingest import (
 from ..models import (
     Collection,
     CollectionPaper,
+    ListeningPosition,
     Note,
     Paper,
     PaperAudio,
@@ -43,11 +44,14 @@ from ..models import (
     SuggestionStatus,
     Tag,
     User,
+    utcnow,
 )
 from ..removal import delete_paper
 from ..schemas import (
     ItemTypeOut,
     JobOut,
+    ListeningPositionIn,
+    ListeningPositionOut,
     NoteIn,
     NoteOut,
     NoticeOut,
@@ -319,7 +323,47 @@ def delete_audio(
         file_path.unlink(missing_ok=True)
         file_path.with_suffix(".txt").unlink(missing_ok=True)
         db.delete(audio)
+        tts.forget_positions(db, paper_id)
         db.commit()
+
+
+@router.get("/{paper_id}/audio/position", response_model=ListeningPositionOut)
+def get_listening_position(
+    paper_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """Where the caller stopped listening, on any device (0 if nowhere)."""
+    _get_paper(db, user, paper_id, Role.viewer)
+    row = db.scalar(
+        select(ListeningPosition).where(
+            ListeningPosition.paper_id == paper_id, ListeningPosition.user_id == user.id
+        )
+    )
+    return ListeningPositionOut(seconds=row.seconds if row else 0.0,
+                                updated_at=row.updated_at if row else None)
+
+
+@router.put("/{paper_id}/audio/position", response_model=ListeningPositionOut)
+def put_listening_position(
+    paper_id: int,
+    req: ListeningPositionIn,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    _get_paper(db, user, paper_id, Role.viewer)
+    row = db.scalar(
+        select(ListeningPosition).where(
+            ListeningPosition.paper_id == paper_id, ListeningPosition.user_id == user.id
+        )
+    )
+    if row is None:
+        row = ListeningPosition(paper_id=paper_id, user_id=user.id)
+        db.add(row)
+    row.seconds = req.seconds
+    row.updated_at = utcnow()
+    db.commit()
+    return ListeningPositionOut(seconds=row.seconds, updated_at=row.updated_at)
 
 
 @router.get("/{paper_id}/ocr", response_model=OcrStatusOut)

@@ -28,6 +28,7 @@ from .models import (
     Library,
     LibrarySync,
     LibraryWatch,
+    ListeningPosition,
     MatrixCell,
     MetaStudy,
     Note,
@@ -62,6 +63,7 @@ from .models import (
 from .routers.annotations import remove_area
 
 _DESCRIBES_PAPER = (
+    ListeningPosition,
     Note,
     ReadingState,
     PaperTag,

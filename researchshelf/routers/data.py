@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session
 
-from .. import backup, texinstall
+from .. import addons, backup, server_settings, texinstall
 from ..config import Settings
 from ..deps import get_current_user, get_db, get_settings_dep, require_admin
 from ..models import User
@@ -121,6 +121,33 @@ def install_latex_engine(request: Request, admin: User = Depends(require_admin))
         return {"installed": True, "version": texinstall.VERSION}
 
     return request.app.state.jobs.start("latex-engine", 0, work, user_id=admin.id)
+
+
+@router.post("/admin/addons/{name}", response_model=JobOut, status_code=202)
+def install_addon(name: str, request: Request, admin: User = Depends(require_admin)):
+    """Have the server install an optional part for itself: ``tectonic``,
+    ``kokoro`` (local narration), ``ocr`` or ``grobid`` (a Docker
+    container). Background job; the report says whether it is installed.
+    Installing narration or GROBID also switches it on if nothing else is."""
+    if name != "tectonic" and not addons.installable(name):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Nothing to install by that name here")
+
+    def work(job_db: Session) -> dict:
+        try:
+            if name == "tectonic":
+                texinstall.install()
+            else:
+                addons.install(name)
+        except (addons.InstallError, texinstall.InstallError) as exc:
+            return {"installed": False, "error": str(exc)}
+        conf = server_settings.all_settings(job_db)
+        if name == "kokoro" and not conf.get("tts_provider"):
+            server_settings.update_settings(job_db, {"tts_provider": "kokoro"})
+        if name == "grobid" and not conf.get("grobid_url"):
+            server_settings.update_settings(job_db, {"grobid_url": addons.GROBID_URL})
+        return {"installed": True}
+
+    return request.app.state.jobs.start("install", 0, work, user_id=admin.id)
 
 
 def _backup(db: Session, settings: Settings, name: str):
