@@ -17,6 +17,25 @@ const filter = ref('todo')
 const expanded = ref(new Set())
 const busy = ref(new Set())
 const protocolForm = ref(null)
+
+// The form follows the project's field: a question in its own terms, and the
+// population / intervention / comparison / outcome breakdown only where
+// reviews are framed that way (or where it is already filled in).
+const QUESTION_EXAMPLES = {
+  cs: 'Which methods reduce the memory cost of attention in transformers, and how are they evaluated?',
+  biomedical: 'In adults with insomnia, does CBT-I improve sleep quality compared with medication?',
+  psychology: 'Does growth-mindset training improve academic performance in secondary-school students?',
+  social: 'How does remote work affect career progression for parents of young children?',
+  physical: 'Which approaches have been used to measure the neutron lifetime, and how do their results compare?',
+  humanities: 'How have historians explained the decline of the Hanseatic League?',
+}
+const questionExample = computed(() =>
+  QUESTION_EXAMPLES[overview.value?.domain.id] || 'What is known about your topic, and where do the studies disagree?')
+const showPico = computed(() => {
+  const saved = overview.value?.protocol || {}
+  return Boolean(overview.value?.domain.review_first
+    || ['population', 'intervention', 'comparison', 'outcome'].some((k) => (saved[k] || '').trim()))
+})
 const protocolSaved = ref(false)
 const protocolError = ref('')
 
@@ -253,9 +272,9 @@ function downloadPrisma() {
       <div>
         <label for="rv-q">Review question</label>
         <textarea id="rv-q" v-model="protocolForm.question" rows="2" :readonly="!canScreen"
-          placeholder="In adults with insomnia, does CBT-I improve sleep quality compared with medication?" />
+          :placeholder="questionExample" />
       </div>
-      <div class="pico">
+      <div v-if="showPico" class="pico">
         <div><label for="rv-p">Population</label><textarea id="rv-p" v-model="protocolForm.population" rows="2" :readonly="!canScreen" /></div>
         <div><label for="rv-i">Intervention / exposure</label><textarea id="rv-i" v-model="protocolForm.intervention" rows="2" :readonly="!canScreen" /></div>
         <div><label for="rv-c">Comparison</label><textarea id="rv-c" v-model="protocolForm.comparison" rows="2" :readonly="!canScreen" /></div>
@@ -274,17 +293,20 @@ function downloadPrisma() {
         <input v-model="protocolForm.dual_screening" type="checkbox" :disabled="!canScreen" />
         Two independent reviewers per paper — each decides without seeing the other; disagreements become conflicts to resolve
       </label>
-      <div class="pico">
-        <div>
-          <label for="rv-dup">Other duplicates removed before screening</label>
-          <input id="rv-dup" v-model="protocolForm.duplicates_removed" type="number" min="0" :readonly="!canScreen" />
+      <details class="more">
+        <summary>Counts for searches done elsewhere</summary>
+        <div class="pico">
+          <div>
+            <label for="rv-dup">Duplicates removed before screening</label>
+            <input id="rv-dup" v-model="protocolForm.duplicates_removed" type="number" min="0" :readonly="!canScreen" />
+          </div>
+          <div>
+            <label for="rv-other">Records from other sources</label>
+            <input id="rv-other" v-model="protocolForm.records_other_sources" type="number" min="0" :readonly="!canScreen" />
+          </div>
         </div>
-        <div>
-          <label for="rv-other">Of the records, from other sources</label>
-          <input id="rv-other" v-model="protocolForm.records_other_sources" type="number" min="0" :readonly="!canScreen" />
-        </div>
-      </div>
-      <p class="muted small hint">For searches handled outside ResearchShelf. Searches imported or logged under Searches are counted on their own.</p>
+        <p class="muted small hint">Only for searches handled outside ResearchShelf; they go into the PRISMA diagram. Searches imported or logged under Searches are counted on their own.</p>
+      </details>
       <p v-if="protocolError" class="error-text">{{ protocolError }}</p>
       <div v-if="canScreen" class="actions">
         <span v-if="protocolSaved" class="muted small">Saved</span>
@@ -415,6 +437,8 @@ function downloadPrisma() {
 .review-nav, .screen-bar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; justify-content: space-between; }
 .protocol { padding: 18px; display: flex; flex-direction: column; gap: 12px; }
 .protocol textarea, .protocol input[type=number] { width: 100%; }
+.more summary { cursor: pointer; color: var(--text-2); font-size: 13px; }
+.more .pico { margin-top: 10px; }
 .pico { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
 .check { display: flex; gap: 8px; align-items: flex-start; font-weight: normal; }
 .check input { width: auto; margin-top: 3px; }
