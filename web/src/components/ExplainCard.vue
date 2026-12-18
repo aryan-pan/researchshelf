@@ -15,7 +15,7 @@ const emit = defineEmits(['close'])
 const MODES = [
   { id: 'explain', label: 'Explain' },
   { id: 'define', label: 'Define' },
-  { id: 'simplify', label: 'Simpler' },
+  { id: 'simplify', label: 'Simplify' },
   { id: 'translate', label: 'Translate' },
 ]
 const LANG_KEY = 'rs_explain_language'
