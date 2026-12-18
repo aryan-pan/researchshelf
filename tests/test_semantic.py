@@ -59,7 +59,7 @@ def _library(client, token, tmp_path):
 def test_status_and_chunking(client: TestClient, admin_token: str, tmp_path: Path):
     status = client.get("/api/semantic/status", headers=auth(admin_token)).json()
     assert status["search_ready"] is False and status["ask_ready"] is False
-    assert "Writing assistant" in status["ask_reason"]
+    assert "writing assistant" in status["ask_reason"]
     _configure(client, admin_token)
     status = client.get("/api/semantic/status", headers=auth(admin_token)).json()
     assert status["ask_ready"] is True and status["search_ready"] is False

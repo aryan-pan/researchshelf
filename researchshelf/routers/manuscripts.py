@@ -60,7 +60,7 @@ from ..schemas import (
     ManuscriptPatch,
     RelatedWorkRequest,
 )
-from ..server_settings import all_settings, conf_value, get_int, get_str
+from ..server_settings import conf_value, get_int, get_str
 from ..suggest import suggest_citations
 
 router = APIRouter(prefix="/api/manuscripts", tags=["manuscripts"])
@@ -544,13 +544,13 @@ def drafting_status(
     this server's network (so the dialog can say what gets sent), and the
     papers a draft can be grounded in."""
     manuscript = _get_manuscript(db, user, manuscript_id, Role.editor)
-    conf = all_settings(db)
+    conf = llm.for_user(db, user.id)
     ready, reason = llm.readiness(conf)
     return DraftingStatus(
         ready=ready,
         reason=reason,
-        provider=conf["llm_provider"] if ready else "",
-        model=conf["llm_model"].strip() if ready else "",
+        provider=llm.chat_config(conf).provider if ready else "",
+        model=llm.model_name(conf) if ready else "",
         endpoint_host=llm.endpoint_host(conf) if ready else "",
         remote=ready and llm.is_remote(conf),
         mode=get_mode(db, manuscript.id),
@@ -573,7 +573,7 @@ def draft_related_work(
     the citations kept, any citations stripped because they named papers
     outside the set, and whether the draft is grounded at all."""
     manuscript = _get_manuscript(db, user, manuscript_id, Role.editor)
-    conf = all_settings(db)
+    conf = llm.for_user(db, user.id)
     ready, reason = llm.readiness(conf)
     if not ready:
         raise HTTPException(422, reason)

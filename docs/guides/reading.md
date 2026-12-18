@@ -7,6 +7,31 @@ reading-progress sync — start on the desktop, continue on your phone
 from the same page. Reading states (Inbox / Reading / Read) drive the
 library's triage filters.
 
+## Explain this
+
+Select a passage and choose **✨ Explain** to have it explained in plain
+language, a term or symbol defined as the paper uses it, the passage
+rewritten for a newcomer, or translated. The answer draws on the text
+around the selection and isn't saved; Esc closes it. The button appears
+only when an AI model is available to you — the server's, or your own.
+
+### Using your own model
+
+Under **Settings → AI connection** you can use your own model for your
+requests (if your admin allows it):
+
+- **Continue with ChatGPT** uses the AI allowance in your ChatGPT plan.
+  Sign in at ChatGPT and approve ResearchShelf. The tab then ends on a
+  page that doesn't load, at an address starting
+  `http://127.0.0.1:1455/auth/callback` — that's expected: copy the whole
+  address and paste it into the page. Usage counts against your plan;
+  “Manage usage” opens ChatGPT's settings.
+- **Claude API key** or **OpenAI API key**, billed to that account.
+  Claude subscriptions (Pro/Max) can't be used by other apps; an API key
+  from the Claude Console works.
+
+Disconnect any time; your features go back to the server's model.
+
 ## Ask this paper
 
 The **Ask this paper** card on the paper page answers a question from the

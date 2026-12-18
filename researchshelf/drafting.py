@@ -270,7 +270,7 @@ def ground(raw: str, allowed: set[str], rich: bool) -> dict:
 def draft(conf: dict[str, str], system: str, prompt: str, allowed: set[str], rich: bool) -> dict:
     """Run the model and ground its output. Expected failures (unreachable
     endpoint, bad model name) come back in the report, not as exceptions."""
-    base = {"model": (conf.get("llm_model") or "").strip(), "provider": conf.get("llm_provider")}
+    base = {"model": llm.model_name(conf), "provider": llm.chat_config(conf).provider}
     try:
         raw = llm.complete(conf, system, prompt)
     except llm.LLMError as exc:

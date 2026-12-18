@@ -44,7 +44,7 @@ def semantic_status(
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    conf = all_settings(db)
+    conf = llm.for_user(db, user.id)
     search_ready, search_reason = llm.embeddings_ready(conf)
     ask_ready, ask_reason = llm.readiness(conf)
     model = llm.embedding_model(conf) if search_ready else ""
@@ -169,7 +169,7 @@ def ask_paper(
     """Answer a question from this paper's own text, citing the passages
     (with pages) it used. A background job; poll GET /api/jobs/{id}."""
     paper = get_paper_with_role(db, user, paper_id, Role.viewer)
-    conf = all_settings(db)
+    conf = llm.for_user(db, user.id)
     ready, reason = llm.readiness(conf)
     if not ready:
         raise HTTPException(422, reason)
@@ -188,7 +188,7 @@ def ask_project(
     """Answer a question across the project's papers the caller can read,
     citing passages by paper and page."""
     project = get_project_with_role(db, user, project_id, Role.viewer)
-    conf = all_settings(db)
+    conf = llm.for_user(db, user.id)
     ready, reason = llm.readiness(conf)
     if not ready:
         raise HTTPException(422, reason)

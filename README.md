@@ -46,6 +46,8 @@ Prefer containers or a checkout? See [Install](#install).
 - **Listen**: narrate a paper and start from any sentence, with a local
   voice or an API one.
 - **Summaries** with page references, written by a model you choose.
+- **Explain this**: select a passage to have it explained, a term defined,
+  or the wording simplified or translated.
 - **Install it like an app** on your phone or desktop, and save papers to
   read offline.
 
@@ -88,8 +90,8 @@ Prefer containers or a checkout? See [Install](#install).
 
 - **Your files stay yours**: PDFs live in folders you choose, everything
   exports as one zip, and the server backs itself up on a schedule.
-- **AI is optional and yours to pick**: run a local model, use an API key,
-  or leave it off. Every outbound service is listed in Settings with its
+- **AI is optional and yours to pick**: run a local model, use the lab's
+  Claude or OpenAI key, your own key or a ChatGPT plan, or leave it off. Every outbound service is listed in Settings with its
   own switch.
 - **Built for agents**: an MCP server and a documented REST API, scoped to
   what each API key's owner can see.
