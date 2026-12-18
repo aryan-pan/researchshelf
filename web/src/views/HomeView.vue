@@ -13,6 +13,12 @@ const projects = ref([])
 const reading = ref([])
 const loaded = ref(false)
 const searchWords = ref('')
+
+function submitSearch() {
+  const q = searchWords.value.trim()
+  if (q.length >= 2) router.push({ path: '/search', query: { q } })
+  else openFind()
+}
 const summary = ref(null)
 const greeting = computed(() => {
   const hour = new Date().getHours()
@@ -194,7 +200,7 @@ async function createProject() {
     <p v-if="loadError && online" class="error-text">{{ loadError }}</p>
     <header class="hero">
       <h1 class="display hero-title">{{ greeting }}</h1>
-      <form class="home-search" role="search" @submit.prevent="openFind(searchWords)">
+      <form class="home-search" role="search" @submit.prevent="submitSearch()">
         <span class="home-search-icon" aria-hidden="true">🔍</span>
         <input
           v-model="searchWords" type="search" aria-label="Search"

@@ -126,8 +126,8 @@ def install_latex_engine(request: Request, admin: User = Depends(require_admin))
 @router.post("/admin/addons/{name}", response_model=JobOut, status_code=202)
 def install_addon(name: str, request: Request, admin: User = Depends(require_admin)):
     """Have the server install an optional part for itself: ``tectonic``,
-    ``kokoro`` (local narration), ``ocr`` or ``grobid`` (a Docker
-    container). Background job; the report says whether it is installed.
+    ``kokoro`` (local narration), ``chatterbox`` (GPU voice models), ``ocr``
+    or ``grobid`` (a Docker container). Background job; the report says whether it is installed.
     Installing narration or GROBID also switches it on if nothing else is."""
     if name != "tectonic" and not addons.installable(name):
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Nothing to install by that name here")
@@ -141,8 +141,8 @@ def install_addon(name: str, request: Request, admin: User = Depends(require_adm
         except (addons.InstallError, texinstall.InstallError) as exc:
             return {"installed": False, "error": str(exc)}
         conf = server_settings.all_settings(job_db)
-        if name == "kokoro" and not conf.get("tts_provider"):
-            server_settings.update_settings(job_db, {"tts_provider": "kokoro"})
+        if name in ("kokoro", "chatterbox") and not conf.get("tts_provider"):
+            server_settings.update_settings(job_db, {"tts_provider": name})
         if name == "grobid" and not conf.get("grobid_url"):
             server_settings.update_settings(job_db, {"grobid_url": addons.GROBID_URL})
         return {"installed": True}

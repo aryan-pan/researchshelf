@@ -1,5 +1,6 @@
 import hashlib
 import io
+import json
 import subprocess
 import sys
 import wave
@@ -36,8 +37,10 @@ def forget_installed_packages():
 KOKORO_ONNX = '''
 import numpy as np
 class Kokoro:
-    def __init__(self, model, voices):
-        assert open(model, "rb").read() == b"model" and open(voices, "rb").read() == b"voices"
+    @classmethod
+    def from_session(cls, session, voices):
+        assert session == ("session", "cpu") and open(voices, "rb").read() == b"voices"
+        return cls()
     def create(self, text, voice, speed, lang):
         assert lang == "en-us"
         return np.zeros(2400, dtype=np.float32), 24000
@@ -57,9 +60,14 @@ def test_kokoro_installs_narrates_and_is_switched_on(
         files=tuple((name, f"https://example.test/{name}", hashlib.sha256(data).hexdigest())
                     for name, data in payloads.items()),
     )})
-    monkeypatch.setattr(
-        addons, "_pip", lambda packages, target: _fake_package(target, "kokoro_onnx", KOKORO_ONNX)
-    )
+    installs = []
+    monkeypatch.setattr(addons, "nvidia_gpu", lambda: True)
+
+    def pip(packages, target):
+        installs.append(packages)
+        _fake_package(target, "kokoro_onnx", KOKORO_ONNX)
+
+    monkeypatch.setattr(addons, "_pip", pip)
 
     def fetch(url, dest):
         data = payloads[url.rsplit("/", 1)[-1]]
@@ -72,6 +80,7 @@ def test_kokoro_installs_narrates_and_is_switched_on(
     assert wait_job(client, admin_token, job.json()) == {"installed": True}
 
     assert tts.kokoro_engine() == "onnx"
+    assert installs == [("kokoro-onnx==0",), addons.GPU_RUNTIME]
     conf = client.get("/api/server-settings", headers=auth(admin_token)).json()
     assert conf["tts_provider"] == "kokoro"
     item = _setup_item(client, admin_token, "tts")
@@ -79,7 +88,10 @@ def test_kokoro_installs_narrates_and_is_switched_on(
 
     monkeypatch.setattr(tts.importlib.util, "find_spec",
                         lambda name: None if name in ("kokoro", "lameenc") else object())
-    content, ext = tts.synthesize(["Hello there."], {"tts_provider": "kokoro"})
+    monkeypatch.setattr(tts, "_kokoro_session", lambda model, device: ("session", device))
+    content, ext = tts.synthesize(
+        ["Hello there."], {"tts_provider": "kokoro", "tts_kokoro_device": "cpu"}
+    )
     assert ext == "wav"
     with wave.open(io.BytesIO(content)) as wav:
         assert wav.getframerate() == 24000 and wav.getnframes() == 2400
@@ -174,3 +186,71 @@ def test_listening_position_follows_the_member(client: TestClient, admin_token: 
     member = create_member(client, admin_token, "ed@example.com")
     assert client.get(url, headers=auth(member)).status_code == 404
     assert client.delete(f"/api/papers/{paper['id']}", headers=auth(admin_token)).status_code == 204
+
+
+def test_chatterbox_installs_into_its_own_environment_and_narrates(
+    client: TestClient, admin_token: str, monkeypatch
+):
+    monkeypatch.setattr(addons, "gpu", lambda: None)
+    keys = [i["key"] for i in client.get("/api/setup-status",
+                                         headers=auth(admin_token)).json()["items"]]
+    assert "voices" not in keys
+    monkeypatch.setattr(addons, "gpu", lambda: "apple")
+    assert _setup_item(client, admin_token, "voices")["install"] == "chatterbox"
+
+    made, installs, runs = [], [], []
+
+    def make_venv(path):
+        made.append(path)
+        python = addons.venv_python("chatterbox")
+        python.parent.mkdir(parents=True)
+        python.write_text("")
+
+    def run(cmd, env, timeout):
+        runs.append(cmd[2:])
+        assert cmd[0] == str(addons.venv_python("chatterbox"))
+        assert cmd[1].endswith("chatterbox_runner.py") and Path(cmd[1]).is_file()
+        assert env["HF_HOME"].endswith("models")
+        if cmd[2] == "speak":
+            assert len(json.loads(Path(cmd[4]).read_text())) == 2
+            with wave.open(cmd[5], "wb") as out:
+                out.setnchannels(1)
+                out.setsampwidth(2)
+                out.setframerate(24000)
+                out.writeframes(b"\x00\x00" * 1200)
+        return subprocess.CompletedProcess(cmd, 0, 'piece 1/2\n{"device": "mps"}\n', "")
+
+    monkeypatch.setattr(addons, "_make_venv", make_venv)
+    monkeypatch.setattr(addons, "_pip_venv", lambda python, packages: installs.append(packages))
+    monkeypatch.setattr(addons, "_run", run)
+
+    job = client.post("/api/admin/addons/chatterbox", headers=auth(admin_token)).json()
+    assert wait_job(client, admin_token, job) == {"installed": True}
+    assert len(made) == 1 and installs == [addons.ADDONS["chatterbox"].venv_packages]
+    assert runs == [["prepare", "chatterbox"]]
+    conf = client.get("/api/server-settings", headers=auth(admin_token)).json()
+    assert conf["tts_provider"] == "chatterbox"
+    assert _setup_item(client, admin_token, "voices")["ready"] is True
+    assert _setup_item(client, admin_token, "tts")["ready"] is True
+
+    monkeypatch.setattr(tts.importlib.util, "find_spec", lambda name: None)
+    content, ext = tts.synthesize(["One.", "Two."], {"tts_provider": "chatterbox_turbo"})
+    assert ext == "wav" and runs[-1][:2] == ["speak", "chatterbox_turbo"]
+    with wave.open(io.BytesIO(content)) as wav:
+        assert wav.getnframes() == 1200
+
+
+def test_a_model_that_fails_says_why(client: TestClient, admin_token: str, monkeypatch):
+    def make_venv(path):
+        python = addons.venv_python("chatterbox")
+        python.parent.mkdir(parents=True)
+        python.write_text("")
+
+    monkeypatch.setattr(addons, "_make_venv", make_venv)
+    monkeypatch.setattr(addons, "_pip_venv", lambda python, packages: None)
+    monkeypatch.setattr(addons, "_run", lambda cmd, env, timeout: subprocess.CompletedProcess(
+        cmd, 1, '{"error": "ConnectionError: no route to huggingface.co"}\n', ""))
+    job = client.post("/api/admin/addons/chatterbox", headers=auth(admin_token)).json()
+    report = wait_job(client, admin_token, job)
+    assert report["installed"] is False and "huggingface.co" in report["error"]
+    assert tts.readiness({"tts_provider": "chatterbox"}) == (False, tts.MODEL_MISSING)

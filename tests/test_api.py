@@ -193,3 +193,15 @@ def test_unknown_api_path_is_404_json_not_the_spa(client: TestClient, admin_toke
     assert resp.headers["content-type"].startswith("application/json")
     # Real pages still resolve to the SPA when it is built.
     assert client.get("/libraries/1").status_code in (200, 404)
+
+
+def test_search_mine_limit_is_per_kind_and_capped(client: TestClient, admin_token: str):
+    library = client.post("/api/libraries", json={"name": "L"}, headers=auth(admin_token)).json()
+    for n in range(9):
+        client.post(f"/api/libraries/{library['id']}/papers",
+                    json={"title": f"Graphene study {n}"}, headers=auth(admin_token))
+    short = client.get("/api/search/mine", params={"q": "graphene"}, headers=auth(admin_token))
+    assert len(short.json()) == 6
+    full = client.get("/api/search/mine", params={"q": "graphene", "limit": 500},
+                      headers=auth(admin_token))
+    assert len(full.json()) == 9

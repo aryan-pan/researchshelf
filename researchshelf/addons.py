@@ -5,19 +5,25 @@ packages), model files beside them, each download checked against a pinned
 SHA-256.
 
 - ``kokoro``: local narration (kokoro-onnx, its model and voices, an MP3
-  encoder).
+  encoder; the CUDA build of onnxruntime where there is an NVIDIA GPU).
 - ``ocr``: reading scanned PDFs (RapidOCR with its bundled models, pdfium
   to rasterize pages).
 - ``grobid``: a GROBID container, where Docker is installed.
+- ``chatterbox``: the Chatterbox voice models, in a Python environment of
+  their own (PyTorch), run through ``runners/chatterbox_runner.py``. Their
+  weights come from huggingface.co and are kept under the addon's folder.
 
-``_pip``, ``_fetch`` and ``_docker`` are the calls that leave the process
-(stubbed in tests).
+``_pip``, ``_fetch``, ``_docker``, ``_make_venv`` and ``_run`` are the calls
+that leave the process (stubbed in tests).
 """
 
 import hashlib
 import importlib
 import importlib.util
+import json
 import logging
+import os
+import platform
 import shutil
 import subprocess
 import sys
@@ -32,6 +38,8 @@ _KOKORO_FILES = "https://github.com/thewh1teagle/kokoro-onnx/releases/download/m
 GROBID_IMAGE = "lfoppiano/grobid:0.8.2"
 GROBID_CONTAINER = "researchshelf-grobid"
 GROBID_URL = "http://127.0.0.1:8070"
+# onnxruntime with CUDA, and the NVIDIA libraries it needs as packages.
+GPU_RUNTIME = ("onnxruntime-gpu[cuda,cudnn]",)
 
 
 @dataclass(frozen=True)
@@ -42,6 +50,9 @@ class Addon:
     packages: tuple[str, ...] = ()
     modules: tuple[str, ...] = ()
     files: tuple[tuple[str, str, str], ...] = ()  # (file name, URL, SHA-256)
+    # Packages for an environment of the addon's own, run as a separate
+    # program: for models whose dependencies clash with everything else.
+    venv_packages: tuple[str, ...] = ()
 
 
 ADDONS = {
@@ -62,6 +73,10 @@ ADDONS = {
         modules=("rapidocr", "pypdfium2", "onnxruntime"),
     ),
     "grobid": Addon("grobid", "GROBID", "a container image of a few GB"),
+    "chatterbox": Addon(
+        "chatterbox", "Chatterbox voices", "up to about 9 GB",
+        venv_packages=("chatterbox-tts==0.1.7",),
+    ),
 }
 
 # Where installs live; set when the app starts.
@@ -98,6 +113,27 @@ def _importable(module: str) -> bool:
         return False
 
 
+def nvidia_gpu() -> bool:
+    return shutil.which("nvidia-smi") is not None
+
+
+def gpu() -> str | None:
+    """The graphics hardware voice models can use here: ``nvidia``,
+    ``apple`` (Apple silicon) or None."""
+    if nvidia_gpu():
+        return "nvidia"
+    if sys.platform == "darwin" and platform.machine() == "arm64":
+        return "apple"
+    return None
+
+
+def venv_python(name: str) -> Path | None:
+    if home is None:
+        return None
+    bin_dir = "Scripts" if os.name == "nt" else "bin"
+    return home / name / "venv" / bin_dir / ("python.exe" if os.name == "nt" else "python")
+
+
 def docker_available() -> bool:
     return shutil.which("docker") is not None
 
@@ -113,6 +149,8 @@ def installed(name: str) -> bool:
     addon = ADDONS.get(name)
     if addon is None or home is None or name == "grobid":
         return False
+    if addon.venv_packages:
+        return (home / name / "ready").is_file() and venv_python(name).is_file()
     activate()
     folder = files_dir(name)
     return all(_importable(m) for m in addon.modules) and all(
@@ -155,6 +193,72 @@ def _docker(args: list[str], timeout: float = 1800) -> subprocess.CompletedProce
     return subprocess.run(["docker", *args], capture_output=True, text=True, timeout=timeout)
 
 
+def _make_venv(path: Path) -> None:
+    if shutil.which("uv"):
+        cmd = ["uv", "venv", "--python", sys.executable, str(path)]
+    else:
+        cmd = [sys.executable, "-m", "venv", str(path)]
+    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=600)
+    if proc.returncode != 0:
+        tail = (proc.stderr or proc.stdout).strip().splitlines()[-1:] or ["unknown error"]
+        raise InstallError(f"Couldn't create the model's environment: {tail[0][:300]}")
+
+
+def _pip_venv(python: Path, packages: tuple[str, ...]) -> None:
+    if shutil.which("uv"):
+        cmd = ["uv", "pip", "install", "--python", str(python), *packages]
+    else:
+        cmd = [str(python), "-m", "pip", "install", "--disable-pip-version-check", *packages]
+    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=3600)
+    if proc.returncode != 0:
+        logger.warning("package install failed: %s", (proc.stderr or proc.stdout)[-2000:])
+        tail = (proc.stderr or proc.stdout).strip().splitlines()[-1:] or ["unknown error"]
+        raise InstallError(f"Installing the packages failed: {tail[0][:300]}")
+
+
+def _run(cmd: list[str], env: dict[str, str], timeout: float) -> subprocess.CompletedProcess:
+    return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, env=env)
+
+
+def run_model(name: str, args: list[str], timeout: float = 6 * 3600) -> dict:
+    """Run the addon's program in its own environment; its answer as a
+    dict (``{"error": ...}`` when it failed)."""
+    python = venv_python(name)
+    runner = Path(__file__).parent / "runners" / f"{name}_runner.py"
+    env = {**os.environ, "HF_HOME": str(home / name / "models"), "PYTHONUNBUFFERED": "1"}
+    try:
+        proc = _run([str(python), str(runner), *args], env, timeout)
+    except subprocess.TimeoutExpired:
+        return {"error": "The model took too long and was stopped."}
+    except OSError as exc:
+        return {"error": f"The model couldn't be started: {exc}"}
+    for line in reversed((proc.stdout or "").strip().splitlines()):
+        try:
+            answer = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(answer, dict):
+            return answer
+    tail = (proc.stderr or "").strip().splitlines()[-1:] or ["no output"]
+    return {"error": f"The model stopped without an answer: {tail[0][:300]}"}
+
+
+def _install_venv(addon: Addon) -> None:
+    folder = home / addon.name
+    python = venv_python(addon.name)
+    try:
+        if not python.is_file():
+            folder.mkdir(parents=True, exist_ok=True)
+            _make_venv(folder / "venv")
+        _pip_venv(python, addon.venv_packages)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise InstallError(f"Installing the packages failed: {exc}") from exc
+    answer = run_model(addon.name, ["prepare", addon.name], timeout=3600)
+    if "error" in answer:
+        raise InstallError(f"The model's files couldn't be downloaded: {answer['error']}")
+    (folder / "ready").write_text("ok", encoding="utf-8")
+
+
 def _start_grobid() -> None:
     if not docker_available():
         raise InstallError("GROBID runs in Docker, which isn't installed on this server.")
@@ -180,6 +284,9 @@ def install(name: str) -> None:
     if name == "grobid":
         _start_grobid()
         return
+    if addon.venv_packages:
+        _install_venv(addon)
+        return
     if addon.packages and not all(_importable(m) for m in addon.modules):
         target = packages_dir()
         target.mkdir(parents=True, exist_ok=True)
@@ -189,6 +296,13 @@ def install(name: str) -> None:
             raise InstallError(f"Installing the packages failed: {exc}") from exc
         activate()
         importlib.invalidate_caches()
+        if name == "kokoro" and nvidia_gpu():
+            # The GPU build replaces the processor-only one; without working
+            # NVIDIA libraries it still runs on the processor.
+            try:
+                _pip(GPU_RUNTIME, target)
+            except (InstallError, OSError, subprocess.TimeoutExpired) as exc:
+                logger.warning("GPU runtime for Kokoro not installed: %s", exc)
     folder = files_dir(name)
     for file_name, url, sha256 in addon.files:
         dest = folder / file_name

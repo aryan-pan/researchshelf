@@ -34,6 +34,7 @@ router = APIRouter(prefix="/api", tags=["search"])
 
 _NORM = re.compile(r"[^a-z0-9]")
 MINE_PER_KIND = 6
+MINE_MAX_PER_KIND = 40
 
 
 def _key(result: dict) -> str:
@@ -52,6 +53,7 @@ def _trim(value: str, limit: int = 160) -> str:
 @router.get("/search/mine", response_model=list[MineHit])
 def search_mine(
     q: str,
+    limit: int = MINE_PER_KIND,
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
@@ -62,6 +64,7 @@ def search_mine(
     q = q.strip()
     if len(q) < 2:
         return []
+    per_kind = max(1, min(limit, MINE_MAX_PER_KIND))
     pattern = f"%{q}%"
     library_ids = accessible_library_ids(db, user)
     hits: list[MineHit] = []
@@ -85,7 +88,7 @@ def search_mine(
                 )
             )
             .order_by(Paper.added_at.desc())
-            .limit(MINE_PER_KIND)
+            .limit(per_kind)
         ).all()
         retracted = integrity.retracted_ids(db, [paper.id for paper in rows])
         for paper in rows:
@@ -108,7 +111,7 @@ def search_mine(
                 *([] if library_ids is None else [Paper.library_id.in_(library_ids)]),
             )
             .order_by(Note.updated_at.desc())
-            .limit(MINE_PER_KIND)
+            .limit(per_kind)
         ).all()
         for note, paper_title in notes:
             hits.append(
@@ -126,7 +129,7 @@ def search_mine(
                 *([] if library_ids is None else [Paper.library_id.in_(library_ids)]),
             )
             .order_by(Annotation.created_at.desc())
-            .limit(MINE_PER_KIND)
+            .limit(per_kind)
         ).all()
         for annotation, paper_title in highlights:
             hits.append(
@@ -150,7 +153,7 @@ def search_mine(
             ),
         )
         .order_by(Project.created_at.desc())
-        .limit(MINE_PER_KIND)
+        .limit(per_kind)
     ).all()
     for project in projects:
         hits.append(
@@ -166,7 +169,7 @@ def search_mine(
             or_(NotebookEntry.title.ilike(pattern), NotebookEntry.body_md.ilike(pattern))
         )
         .order_by(NotebookEntry.entry_date.desc(), NotebookEntry.id.desc())
-        .limit(MINE_PER_KIND)
+        .limit(per_kind)
     ).all()
     for entry in entries:
         body = entry.body_md
@@ -188,7 +191,7 @@ def search_mine(
             or_(Manuscript.name.ilike(pattern), Manuscript.content.ilike(pattern)),
         )
         .order_by(Manuscript.updated_at.desc())
-        .limit(MINE_PER_KIND)
+        .limit(per_kind)
     ).all()
     for manuscript in manuscripts:
         hits.append(

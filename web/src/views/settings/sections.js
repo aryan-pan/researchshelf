@@ -132,7 +132,10 @@ export const SECTION_EXTRAS = {
 export function serverPages(schema) {
   return [
     ...SERVER_FIXED_BEFORE,
-    ...(schema?.sections || []).map((s) => ({ id: s.id, title: s.title, description: s.description, registry: true })),
+    // A section whose settings are all tuning levers has no page of its own.
+    ...(schema?.sections || [])
+      .filter((s) => SECTION_EXTRAS[s.id] || s.settings.some((x) => !x.advanced))
+      .map((s) => ({ id: s.id, title: s.title, description: s.description, registry: true })),
     ...SERVER_FIXED_AFTER,
   ]
 }

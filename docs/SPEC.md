@@ -1886,6 +1886,23 @@ many cite them and added by identifier in one click).
   skip, speed, and a listening position that follows the member to other
   devices (`GET/PUT /api/papers/{id}/audio/position`).
 
+- Narration on a GPU: Kokoro uses an NVIDIA GPU when the server has one
+  (the install adds the CUDA runtime; `tts_kokoro_device` can force the
+  processor or allow any graphics chip) and falls back to the processor.
+  “Your own speech server” narrates through any server that speaks
+  OpenAI's speech API, for larger voice models (`tts_server_url`,
+  `tts_server_model`, `tts_server_key`).
+  Chatterbox and Chatterbox Turbo are selectable local models for a
+  server with a GPU (NVIDIA or Apple silicon): the admin installs them
+  from Settings → Overview into an environment of their own and picks
+  one as the narration provider.
+
+- Search page (`/search?q=`): Enter in any search box opens full-page
+  results grouped into papers, notes and highlights, projects and
+  writing, related by meaning, and new papers from arXiv and OpenAlex,
+  with the searched words marked and filters by kind. The pop-up stays
+  as the quick finder. `GET /api/search/mine` takes `limit` (per kind).
+
 - One library by default: every member has a library from the start
   (`POST /api/libraries/default`), Home shows it as "Papers", the
   which-library choices appear only with more than one, and a project's
