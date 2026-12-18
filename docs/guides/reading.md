@@ -34,7 +34,8 @@ When a citation in the text points to a paper in your library, its
 popover offers **◫ Side by side**: the two papers open next to each
 other (one above the other on a phone), each with its own highlights,
 explanations and text view. **⇄ Swap** switches sides; **Second only**
-carries on with the cited paper.
+carries on with the cited paper. Drag the line between the two to resize
+them; the highlights panel resizes the same way.
 
 ## How a paper is cited
 

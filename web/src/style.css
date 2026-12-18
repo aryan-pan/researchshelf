@@ -302,3 +302,8 @@ label { display: block; font-size: 13px; font-weight: 550; color: var(--text-2);
 ::-webkit-scrollbar { width: 10px; height: 10px; }
 ::-webkit-scrollbar-thumb { background: var(--border-strong); border-radius: 5px; border: 2px solid var(--bg); }
 ::-webkit-scrollbar-track { background: transparent; }
+
+/* ---------- resizing panes (SplitHandle) ---------- */
+body.rs-resizing { user-select: none; -webkit-user-select: none; }
+/* A frame under the pointer would swallow the drag. */
+body.rs-resizing iframe { pointer-events: none; }

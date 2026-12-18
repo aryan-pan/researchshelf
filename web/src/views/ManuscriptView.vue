@@ -13,6 +13,8 @@ import { citedKeys, renderMarkdown, wordCount } from '../markdown.js'
 import Modal from '../components/Modal.vue'
 import ManuscriptAudit from '../components/ManuscriptAudit.vue'
 import CitationSuggestions from '../components/CitationSuggestions.vue'
+import SplitHandle from '../components/SplitHandle.vue'
+import { storedSplit } from '../splits.js'
 import EvidencePicker from '../components/EvidencePicker.vue'
 import RelatedWorkDraft from '../components/RelatedWorkDraft.vue'
 import ManuscriptHistory from '../components/ManuscriptHistory.vue'
@@ -31,6 +33,7 @@ const compileError = ref('')
 const exportNote = ref('')
 const log = ref('')
 const pane = ref('pdf')
+const split = storedSplit('rs_split_manuscript', 0.5, 0.2, 0.8)
 const pdfUrl = ref('')
 const showCite = ref(false)
 const citeQuery = ref('')
@@ -605,7 +608,7 @@ async function rename() {
     <p v-if="engineMissing && !rich" class="error-text small ms-note">
       No LaTeX engine on the server — install
       <a href="https://tectonic-typesetting.github.io" target="_blank" rel="noopener">tectonic</a>
-      (single binary, plus bubblewrap) or TeX Live, then restart ResearchShelf.
+      (a single binary; on Linux it also needs bubblewrap) or TeX Live, then restart ResearchShelf.
     </p>
     <p v-else-if="engineMissing && rich" class="muted small ms-note">
       PDF export needs a LaTeX engine on the server
@@ -674,8 +677,10 @@ async function rename() {
           </template>
         </p>
       </aside>
-      <div ref="editorHost" class="editor-pane" :class="{ 'editor-prose': rich }"></div>
-      <div class="preview-pane">
+      <div ref="editorHost" class="editor-pane" :class="{ 'editor-prose': rich }"
+        :style="{ flex: `${split} 1 0` }"></div>
+      <SplitHandle v-model="split" label="Resize the editor and the preview" @reset="split = 0.5" />
+      <div class="preview-pane" :style="{ flex: `${1 - split} 1 0` }">
         <pre v-if="pane === 'log'" class="log mono">{{ log || 'No export log yet.' }}</pre>
         <div v-else-if="rich && pane === 'preview'" class="md-preview">
           <h1 class="display">{{ manuscript.name }}</h1>
@@ -807,13 +812,13 @@ async function rename() {
 .editor-pane {
   flex: 1;
   min-width: 0;
+  min-height: 0;
   overflow: hidden;
   background: var(--surface);
-  border-right: 1px solid var(--border);
 }
 .editor-pane :deep(.cm-editor) { height: 100%; }
 .editor-prose :deep(.cm-content) { max-width: 46em; }
-.preview-pane { flex: 1; min-width: 0; display: flex; }
+.preview-pane { flex: 1; min-width: 0; min-height: 0; display: flex; }
 .pdf-frame { width: 100%; height: 100%; border: 0; }
 .preview-empty { margin: auto; max-width: 380px; line-height: 1.6; }
 .log {
@@ -879,7 +884,6 @@ async function rename() {
 @media (max-width: 800px) {
   .ms-actions { flex-basis: 100%; justify-content: flex-start; }
   .ms-body { flex-direction: column; }
-  .editor-pane { border-right: 0; border-bottom: 1px solid var(--border); }
 }
 
 .file-rail {

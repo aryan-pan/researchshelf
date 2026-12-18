@@ -9,6 +9,8 @@ import AddToClaim from '../components/AddToClaim.vue'
 import AreaImage from '../components/AreaImage.vue'
 import CiteFacts from '../components/CiteFacts.vue'
 import ExplainCard from '../components/ExplainCard.vue'
+import SplitHandle from '../components/SplitHandle.vue'
+import { storedSplit } from '../splits.js'
 import TextView from '../components/TextView.vue'
 import TranscribeCard from '../components/TranscribeCard.vue'
 import { prefs } from '../prefs.js'
@@ -53,6 +55,7 @@ const audioSrc = computed(() =>
 
 const annotations = ref([])
 const panelOpen = ref(false)
+const panelWidth = storedSplit('rs_reader_panel_width', 320, 240, 640)
 const areaMode = ref(false)
 let areaDrag = null
 const activeId = ref(null)
@@ -1139,7 +1142,11 @@ async function setZoom(delta) {
       <div v-show="!textMode" ref="scroller" class="scroller" :class="{ 'area-mode': areaMode }"
         @scroll.passive="onScroll" @pointerdown="onAreaDown" />
 
-      <aside v-if="panelOpen" class="panel">
+      <SplitHandle
+        v-if="panelOpen" v-model="panelWidth" pixels :min="240" :max="640" class="panel-handle"
+        label="Resize the highlights panel" @reset="panelWidth = 320"
+      />
+      <aside v-if="panelOpen" class="panel" :style="{ '--panel-width': `${panelWidth}px` }">
         <h2 class="panel-title">Highlights & comments</h2>
         <p v-if="!annotations.length" class="muted small panel-empty">
           Select text in the paper to highlight it or start a comment thread.
@@ -1415,10 +1422,9 @@ async function setZoom(delta) {
 
 /* ---------- panel ---------- */
 .panel {
-  width: 320px;
+  width: var(--panel-width, 320px);
   flex: none;
   overflow-y: auto;
-  border-left: 1px solid var(--border);
   background: var(--bg);
   padding: 14px;
   display: flex;
@@ -1426,6 +1432,7 @@ async function setZoom(delta) {
   gap: 10px;
 }
 @media (max-width: 760px) {
+  .panel-handle { display: none; }
   .panel {
     position: fixed;
     inset: auto 0 0 0;
