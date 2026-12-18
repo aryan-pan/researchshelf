@@ -307,3 +307,44 @@ label { display: block; font-size: 13px; font-weight: 550; color: var(--text-2);
 body.rs-resizing { user-select: none; -webkit-user-select: none; }
 /* A frame under the pointer would swallow the drag. */
 body.rs-resizing iframe { pointer-events: none; }
+
+/* ---------- motion ----------
+   Small, quick movements that answer the pointer and show where new things
+   came from. All of it is switched off for people who ask for less motion. */
+@media (prefers-reduced-motion: no-preference) {
+  .btn, .chip {
+    transition: background 0.14s, border-color 0.14s, color 0.14s, opacity 0.14s,
+      transform 0.14s cubic-bezier(0.2, 0.7, 0.3, 1), box-shadow 0.14s;
+  }
+  .btn:not(:disabled):not(.btn-ghost):hover { transform: translateY(-1px); box-shadow: var(--shadow); }
+  .btn:not(:disabled):active, .chip:active { transform: translateY(0) scale(0.97); box-shadow: none; }
+
+  /* Cards that lead somewhere lift a little. */
+  a.card, button.card {
+    transition: transform 0.18s cubic-bezier(0.2, 0.7, 0.3, 1), box-shadow 0.18s, border-color 0.18s;
+  }
+  a.card:hover, button.card:hover { transform: translateY(-2px); box-shadow: var(--shadow-lg); }
+  a.card:active, button.card:active { transform: translateY(0); }
+
+  /* Dialogs, menus and floating cards arrive rather than appear. */
+  .modal-backdrop { animation: rs-fade 0.16s ease-out; }
+  .modal, .tools-menu, .explain, .transcribe, .toast {
+    animation: rs-rise 0.2s cubic-bezier(0.2, 0.7, 0.3, 1);
+  }
+  /* Placed with a transform of their own, so these only fade. */
+  .hl-popover, .cite-pop { animation: rs-fade 0.16s ease-out; }
+
+  /* Results come in one after another. */
+  .mine-list > li, .find-list > li, .picker-list > li, .cite-list > li {
+    animation: rs-rise 0.22s cubic-bezier(0.2, 0.7, 0.3, 1) backwards;
+  }
+  .mine-list > li:nth-child(2), .find-list > li:nth-child(2), .picker-list > li:nth-child(2), .cite-list > li:nth-child(2) { animation-delay: 0.03s; }
+  .mine-list > li:nth-child(3), .find-list > li:nth-child(3), .picker-list > li:nth-child(3), .cite-list > li:nth-child(3) { animation-delay: 0.06s; }
+  .mine-list > li:nth-child(4), .find-list > li:nth-child(4), .picker-list > li:nth-child(4), .cite-list > li:nth-child(4) { animation-delay: 0.09s; }
+  .mine-list > li:nth-child(5), .find-list > li:nth-child(5), .picker-list > li:nth-child(5), .cite-list > li:nth-child(5) { animation-delay: 0.12s; }
+  .mine-list > li:nth-child(n + 6), .find-list > li:nth-child(n + 6), .picker-list > li:nth-child(n + 6), .cite-list > li:nth-child(n + 6) { animation-delay: 0.15s; }
+
+  input, textarea, select { transition: border-color 0.14s, box-shadow 0.14s; }
+}
+@keyframes rs-fade { from { opacity: 0; } }
+@keyframes rs-rise { from { opacity: 0; transform: translateY(6px); } }
