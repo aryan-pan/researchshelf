@@ -345,7 +345,7 @@ row is "general", so existing projects keep arXiv + OpenAlex.
 Any project can run a systematic review (Review tab;
 `/api/projects/{id}/review|screening|prisma`, `review.py`):
 
-- **Protocol**: question, PICO, inclusion and exclusion criteria, the
+- **Protocol**: question, PICO (shown for fields that frame reviews that way), inclusion and exclusion criteria, the
   exclusion reasons screeners choose from, single or dual screening, and
   the PRISMA counts that come from outside (duplicates removed before
   screening, records from other sources).

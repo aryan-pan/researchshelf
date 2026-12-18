@@ -83,7 +83,7 @@ every field.
 
 The **Review** tab runs a systematic review over the project's papers:
 
-1. **Protocol** — the question, PICO, inclusion and exclusion criteria,
+1. **Protocol** — the question, PICO (for health and psychology projects), inclusion and exclusion criteria,
    and the reasons screeners pick when excluding. Turn on **two
    independent reviewers** for dual screening.
 2. **Screening** — title & abstract first, then full text for what was
