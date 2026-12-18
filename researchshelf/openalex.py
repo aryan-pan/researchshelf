@@ -46,6 +46,18 @@ class _State:
 
 
 _state = _State()
+_local = threading.local()
+
+
+def last_reason() -> str:
+    """Why this thread's most recent `get` returned nothing ("" when it
+    answered), in words a member can act on."""
+    return getattr(_local, "reason", "")
+
+
+def _fail(reason: str) -> None:
+    _local.reason = reason
+    return None
 
 
 def _today(now: datetime) -> str:
@@ -157,16 +169,18 @@ def get(path: str, params: dict | None = None, timeout: float | None = None,
     ``missing`` on a 404, or None on any failure or when the budget forbids
     the call."""
     params = dict(params or {})
+    _local.reason = ""
     now = datetime.now(timezone.utc)
     cost = estimated_cost(path, params)
     budget = server_settings.live("openalex_daily_budget_cents") / 100
     with _state.lock:
         _roll(now)
         if _state.paused_until:
-            return None
+            return _fail("Today's OpenAlex allowance is used up. It resets at midnight UTC.")
         if cost and _state.spent + cost > budget + 1e-9:
             logger.info("OpenAlex daily budget of $%.2f reached; skipping %s", budget, path)
-            return None
+            return _fail("This server's daily OpenAlex budget is spent. It resets at "
+                         "midnight UTC; an admin can raise it in Settings.")
     email = server_settings.live("contact_email")
     if email:
         params["mailto"] = email
@@ -181,26 +195,26 @@ def get(path: str, params: dict | None = None, timeout: float | None = None,
             resp = _http_get(f"{BASE}{path}", params, headers, timeout)
         except Exception as exc:
             logger.info("openalex %s failed: %s", path, exc)
-            return None
+            return _fail("Couldn't reach OpenAlex. Check the server's internet connection.")
         if resp is None:
-            return None
+            return _fail("Couldn't reach OpenAlex.")
         if resp.status_code == 429:
             reason = _reason(resp)
             if reason == "daily_budget":
                 _pause(resp, now)
-                return None
+                return _fail("Today's OpenAlex allowance is used up. It resets at midnight UTC.")
             wait = _float(resp.headers.get("Retry-After")) or 1.0
             if attempt == 0 and wait <= 3:
                 time.sleep(wait)
                 continue
             logger.info("openalex %s rate-limited (%s)", path, reason or "429")
-            return None
+            return _fail("OpenAlex is limiting requests right now. Try again in a minute.")
         _record(resp, cost, now)
         if resp.status_code == 403 and _reason(resp) == "key_not_activated":
             with _state.lock:
                 _state.problem = ("The OpenAlex key isn't activated yet: click the link "
                                   "OpenAlex emailed when the key was requested.")
-            return None
+                return _fail(_state.problem)
         if resp.status_code == 404:
             return missing
         try:
@@ -210,5 +224,11 @@ def get(path: str, params: dict | None = None, timeout: float | None = None,
             return resp.json()
         except Exception as exc:
             logger.info("openalex %s failed: %s", path, exc)
-            return None
-    return None
+            if resp.status_code in (401, 403):
+                return _fail(
+                    "OpenAlex rejected the server's API key. An admin can check it in Settings."
+                    if key else
+                    "OpenAlex asked for an API key. An admin can add a free one in Settings."
+                )
+            return _fail(f"OpenAlex answered with an error ({resp.status_code}).")
+    return _fail("Couldn't reach OpenAlex.")

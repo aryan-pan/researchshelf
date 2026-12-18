@@ -11,6 +11,7 @@ chose, their files are left exactly where they are, and the hashes are
 recorded so scans and syncs don't re-import them.
 """
 
+import shutil
 from pathlib import Path
 
 from sqlalchemy import or_, select
@@ -22,13 +23,17 @@ from .models import (
     AlertItem,
     Annotation,
     AnnotationComment,
+    Collection,
     CollectionPaper,
     Library,
+    LibrarySync,
+    LibraryWatch,
     MatrixCell,
     MetaStudy,
     Note,
     NotebookPaper,
     Notification,
+    Operation,
     Paper,
     PaperAudio,
     PaperBibliography,
@@ -47,8 +52,12 @@ from .models import (
     ReviewDuplicateCandidate,
     RobAssessment,
     RobConsensus,
+    SavedSearch,
     ScreeningDecision,
     ScreeningResolution,
+    Share,
+    ShareScope,
+    Tag,
 )
 from .routers.annotations import remove_area
 
@@ -192,3 +201,60 @@ def delete_paper(db: Session, paper: Paper, data_dir: Path) -> None:
     journal.forget_paper(db, library.id, paper.id)
     db.flush()
     db.delete(paper)
+
+
+_LIBRARY_ROWS = (
+    LibrarySync,
+    LibraryWatch,
+    SavedSearch,
+    RemovedFile,
+    ReviewDuplicateCandidate,
+    Operation,
+    Tag,
+)
+
+
+def delete_library(db: Session, library: Library, data_dir: Path) -> None:
+    """Delete a library with its papers and everything kept about it. A
+    managed folder goes too; a folder the user chose is left as it is. The
+    caller commits."""
+    managed = is_managed(library, data_dir)
+    for paper in list(db.scalars(select(Paper).where(Paper.library_id == library.id))):
+        delete_paper(db, paper, data_dir)
+    db.flush()
+    collection_ids = list(
+        db.scalars(select(Collection.id).where(Collection.library_id == library.id))
+    )
+    shared = [(ShareScope.library, [library.id]), (ShareScope.collection, collection_ids)]
+    for scope, ids in shared:
+        if not ids:
+            continue
+        for share in db.scalars(
+            select(Share).where(Share.scope == scope, Share.target_id.in_(ids))
+        ):
+            db.delete(share)
+    collections = list(db.scalars(select(Collection).where(Collection.library_id == library.id)))
+    for collection in collections:
+        collection.parent_id = None
+    db.flush()
+    for collection in collections:
+        db.delete(collection)
+    for model in _LIBRARY_ROWS:
+        for row in db.scalars(select(model).where(model.library_id == library.id)):
+            db.delete(row)
+    prefix = f"/libraries/{library.id}"
+    for note in db.scalars(
+        select(Notification).where(
+            or_(
+                Notification.link == prefix,
+                Notification.link.startswith(f"{prefix}/"),
+                Notification.link.startswith(f"{prefix}?"),
+            )
+        )
+    ):
+        db.delete(note)
+    folder = Path(library.folder_path)
+    db.flush()
+    db.delete(library)
+    if managed:
+        shutil.rmtree(folder, ignore_errors=True)

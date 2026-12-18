@@ -133,6 +133,8 @@ async function searchAuthors() {
     candidates.value = await api(`/api/authors/search?q=${encodeURIComponent(authorQuery.value.trim())}`)
     searched.value = true
   } catch (e) {
+    candidates.value = []
+    searched.value = false
     reportError(e, "Couldn't search authors")
   } finally {
     searching.value = false
@@ -204,8 +206,8 @@ function link(item) {
         </nav>
         <div class="feed-tools small">
           <select v-model="view" aria-label="Which items">
-            <option value="inbox">To look at</option>
-            <option value="added">Added to a library</option>
+            <option value="inbox">New</option>
+            <option value="added">Added</option>
             <option value="dismissed">Dismissed</option>
           </select>
           <label v-if="editable.length" class="add-to">Add to

@@ -195,7 +195,10 @@ def search_authors(
     _require_enabled(db)
     if len(q.strip()) < 2:
         return []
-    return alerts.search_authors(db, q.strip())
+    try:
+        return alerts.search_authors(db, q.strip())
+    except alerts.Unavailable as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
 @router.get("/me/follows", response_model=list[FollowOut])

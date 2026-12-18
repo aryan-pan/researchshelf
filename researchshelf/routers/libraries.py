@@ -22,7 +22,7 @@ from fastapi.responses import PlainTextResponse
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
-from .. import clipping, fts, integrity, itemtypes, journal, ocr, refimport
+from .. import clipping, fts, integrity, itemtypes, journal, ocr, refimport, removal
 from .. import sync as sync_module
 from .. import watch as watch_module
 from ..bibtex import library_to_bibtex, scoped_bibtex
@@ -357,6 +357,46 @@ def upsert_member(
             f"/libraries/{library.id}",
             actor_id=user.id,
         )
+    db.commit()
+
+
+@router.delete("/{library_id}/members/{user_id}", status_code=204)
+def remove_member(
+    library_id: int,
+    user_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """Take someone off a library. The last owner stays."""
+    library = get_library_with_role(db, user, library_id, Role.owner)
+    membership = db.scalar(
+        select(LibraryMember).where(
+            LibraryMember.library_id == library.id, LibraryMember.user_id == user_id
+        )
+    )
+    if membership is None:
+        return
+    if membership.role == Role.owner:
+        owners = [m for m in library.members if m.role == Role.owner]
+        if len(owners) < 2:
+            raise HTTPException(
+                status.HTTP_400_BAD_REQUEST, "A library needs at least one owner"
+            )
+    db.delete(membership)
+    db.commit()
+
+
+@router.delete("/{library_id}", status_code=204)
+def delete_library(
+    library_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+    settings: Settings = Depends(get_settings_dep),
+):
+    """Delete a library and its papers. Files in a folder the user chose
+    stay on disk; a folder the server made is removed."""
+    library = get_library_with_role(db, user, library_id, Role.owner)
+    removal.delete_library(db, library, settings.data_dir)
     db.commit()
 
 

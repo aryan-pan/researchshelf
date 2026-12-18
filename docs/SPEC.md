@@ -1859,6 +1859,12 @@ many cite them and added by identifier in one click).
   projects and manuscripts, and a side column with the papers count and
   the most recently added papers (`GET /api/me/home`).
 
+- Deleting things: a library with its papers (`DELETE /api/libraries/{id}`;
+  a folder the user chose is left on disk), a library member
+  (`DELETE /api/libraries/{id}/members/{user_id}`, never the last owner),
+  and buttons for deleting a project and a manuscript. The author search
+  says why it got no answer (502 with the reason) instead of an empty list.
+
 - One library by default: every member has a library from the start
   (`POST /api/libraries/default`), Home shows it as "Papers", the
   which-library choices appear only with more than one, and a project's
