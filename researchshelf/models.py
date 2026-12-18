@@ -778,3 +778,103 @@ class NotebookPaper(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     entry_id: Mapped[int] = mapped_column(ForeignKey("notebook_entries.id"), index=True)
     paper_id: Mapped[int] = mapped_column(ForeignKey("papers.id"), index=True)
+
+
+class ProjectDomain(Base):
+    """The research field a project is in (``domains.DOMAINS``). A preset
+    only: it picks the discovery sources, suggested matrix columns and
+    citation style, and whether the systematic-review tools are offered
+    up front. No row means "general"."""
+
+    __tablename__ = "project_domains"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id"), unique=True, index=True)
+    domain: Mapped[str] = mapped_column(String(24), default="general")
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
+
+
+class ReviewProtocol(Base):
+    """A project's systematic-review protocol: the question (PICO), the
+    criteria, the exclusion reasons screeners pick from, whether screening
+    takes two independent reviewers, and the PRISMA counts that come from
+    outside ResearchShelf."""
+
+    __tablename__ = "review_protocols"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id"), unique=True, index=True)
+    enabled: Mapped[bool] = mapped_column(default=True)
+    question: Mapped[str] = mapped_column(Text, default="")
+    population: Mapped[str] = mapped_column(Text, default="")
+    intervention: Mapped[str] = mapped_column(Text, default="")
+    comparison: Mapped[str] = mapped_column(Text, default="")
+    outcome: Mapped[str] = mapped_column(Text, default="")
+    inclusion_md: Mapped[str] = mapped_column(Text, default="")
+    exclusion_md: Mapped[str] = mapped_column(Text, default="")
+    exclusion_reasons_json: Mapped[str] = mapped_column(Text, default="[]")
+    dual_screening: Mapped[bool] = mapped_column(default=False)
+    records_other_sources: Mapped[int] = mapped_column(Integer, default=0)
+    duplicates_removed: Mapped[int] = mapped_column(Integer, default=0)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
+
+
+class ScreeningDecision(Base):
+    """One reviewer's decision on one project paper at one stage
+    (``ta`` title/abstract, ``ft`` full text)."""
+
+    __tablename__ = "screening_decisions"
+    __table_args__ = (UniqueConstraint("project_id", "paper_id", "stage", "user_id"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id"), index=True)
+    paper_id: Mapped[int] = mapped_column(ForeignKey("papers.id"), index=True)
+    stage: Mapped[str] = mapped_column(String(4))
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    decision: Mapped[str] = mapped_column(String(10))  # include | exclude | maybe
+    reason: Mapped[str] = mapped_column(String(200), default="")
+    note: Mapped[str] = mapped_column(Text, default="")
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
+
+
+class ScreeningResolution(Base):
+    """The settled decision on a paper at a stage where reviewers disagreed
+    (or where someone settles it directly); overrides the votes."""
+
+    __tablename__ = "screening_resolutions"
+    __table_args__ = (UniqueConstraint("project_id", "paper_id", "stage"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id"), index=True)
+    paper_id: Mapped[int] = mapped_column(ForeignKey("papers.id"), index=True)
+    stage: Mapped[str] = mapped_column(String(4))
+    decision: Mapped[str] = mapped_column(String(10))
+    reason: Mapped[str] = mapped_column(String(200), default="")
+    resolved_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    resolved_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
+
+
+class MatrixColumn(Base):
+    """A column of a project's literature matrix (extraction table)."""
+
+    __tablename__ = "matrix_columns"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id"), index=True)
+    name: Mapped[str] = mapped_column(String(120))
+    kind: Mapped[str] = mapped_column(String(10), default="text")  # text|number|choice|yesno
+    options_json: Mapped[str] = mapped_column(Text, default="[]")
+    position: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class MatrixCell(Base):
+    __tablename__ = "matrix_cells"
+    __table_args__ = (UniqueConstraint("column_id", "paper_id"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    column_id: Mapped[int] = mapped_column(ForeignKey("matrix_columns.id"), index=True)
+    paper_id: Mapped[int] = mapped_column(ForeignKey("papers.id"), index=True)
+    value: Mapped[str] = mapped_column(Text, default="")
+    updated_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)

@@ -266,6 +266,13 @@ SETTINGS: tuple[Setting, ...] = (
         external=True,
     ),
     Setting(
+        "discovery_pubmed_enabled", "bool", "1", "privacy", "PubMed as a source",
+        "Search PubMed (eutils.ncbi.nlm.nih.gov) for projects whose domain is "
+        "biomedical or psychology. Sends those projects' keywords and the "
+        "contact email to the NCBI.",
+        external=True, depends_on="discovery_enabled",
+    ),
+    Setting(
         "discovery_feeds_enabled", "bool", "1", "privacy", "RSS/Atom feeds",
         "Fetch the journal-alert and blog feeds projects subscribe to. Each fetch "
         "contacts the feed's own host; nothing about your projects is sent.",
@@ -909,6 +916,14 @@ SERVICES: tuple[ExternalService, ...] = (
         ("discovery_enabled", "discovery_openalex_enabled", "discovery_scheduled",
          "contact_email"),
         switches=("discovery_enabled", "discovery_openalex_enabled"),
+    ),
+    ExternalService(
+        "discovery_pubmed", "PubMed (project discovery)", ("eutils.ncbi.nlm.nih.gov",),
+        "Filling the inboxes of biomedical and psychology projects.",
+        "Those projects' keywords and the contact email.",
+        ("discovery_enabled", "discovery_pubmed_enabled", "discovery_scheduled",
+         "contact_email"),
+        switches=("discovery_enabled", "discovery_pubmed_enabled"),
     ),
     ExternalService(
         "discovery_feeds", "RSS/Atom feeds", (),

@@ -25,6 +25,7 @@ from .routers import (
     notifications,
     papers,
     projects,
+    review,
     search,
     shares,
 )
@@ -95,6 +96,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(data.router)
     app.include_router(notebook.router)
     app.include_router(notebook.paper_router)
+    app.include_router(review.router)
+    app.include_router(review.domains_router)
 
     @app.get("/api/health", tags=["meta"])
     def health() -> dict:
