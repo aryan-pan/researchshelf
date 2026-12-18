@@ -20,6 +20,14 @@ Open <http://localhost:8340> and create the first account; it becomes the
 admin. Then create a library and upload some PDFs, or
 [import your Zotero library][zotero].
 
+No terminal? Download the **desktop app** from the
+[latest release](https://github.com/aryan-pan/researchshelf/releases/latest):
+a `.dmg` for macOS, an installer for Windows, an AppImage for Linux. It
+runs ResearchShelf from the menu bar or system tray and opens it in your
+browser. The apps aren't signed yet, so the first launch needs one extra
+step: on macOS right-click the app and choose **Open**; on Windows choose
+**More info → Run anyway**.
+
 Prefer containers or a checkout? See [Install](#install).
 
 ## What it does

@@ -48,6 +48,10 @@ docs = [
     "myst-parser",
     "furo",
 ]
+desktop = [
+    "pystray>=0.19",
+    "pillow>=10",
+]
 dev = [
     "pytest>=8.0",
     "python-docx>=1.1",
@@ -61,6 +65,7 @@ Changelog = "https://github.com/aryan-pan/researchshelf/releases"
 
 [project.scripts]
 researchshelf = "researchshelf.main:run"
+researchshelf-desktop = "researchshelf.desktop:run"
 researchshelf-connector = "researchshelf.connector:run"
 researchshelf-mcp = "researchshelf.mcp_server:run"
 
