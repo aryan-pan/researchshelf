@@ -149,7 +149,7 @@ const who = (authors) => (authors?.length ? `${authors[0]}${authors.length > 1 ?
         <label class="small">Export file (RIS, BibTeX or CSL-JSON)
           <input type="file" accept=".ris,.bib,.json,.txt,.nbib" required @change="form.file = $event.target.files[0]" />
         </label>
-        <label class="small">Add the records to library
+        <label v-if="libraries.length !== 1" class="small">Add the records to library
           <select v-model="form.library_id" required>
             <option value="" disabled>Choose a library</option>
             <option v-for="l in libraries" :key="l.id" :value="l.id">{{ l.name }}</option>

@@ -131,8 +131,8 @@ async function run(fn) {
         Saved ✓ <a :href="`/papers/${saved.id}`" target="_blank" rel="noopener">Open in ResearchShelf</a>
       </p>
       <template v-else>
-        <label class="small" for="clip-lib">Library</label>
-        <select id="clip-lib" v-model="libraryId">
+        <label v-if="editable.length > 1" class="small" for="clip-lib">Library</label>
+        <select v-if="editable.length > 1" id="clip-lib" v-model="libraryId">
           <option v-for="l in editable" :key="l.id" :value="l.id">{{ l.name }}</option>
         </select>
         <label class="small" for="clip-tags">Tags (comma-separated, optional)</label>

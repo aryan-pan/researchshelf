@@ -146,7 +146,7 @@ async function add(r) {
         placeholder="Search your shelf and arXiv/OpenAlex — title, author, note, topic…"
         class="find-input" @input="onInput" @keyup.enter="search"
       />
-      <select v-if="editable.length" v-model="libraryId" aria-label="Add to library" class="find-lib">
+      <select v-if="editable.length > 1" v-model="libraryId" aria-label="Add to library" class="find-lib">
         <option v-for="l in editable" :key="l.id" :value="l.id">Add to: {{ l.name }}</option>
       </select>
       <label class="find-external small">

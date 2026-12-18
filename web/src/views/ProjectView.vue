@@ -629,9 +629,71 @@ async function saveSettings() {
   }
 }
 
+// New papers land in the member's library and in this project in one step.
+const newPaper = ref({ query: '', busy: false, note: '', error: '', library: null })
+const addTargets = computed(() =>
+  pickerLibraries.value.filter((l) => ['editor', 'owner'].includes(l.my_role)))
+
+async function targetLibrary() {
+  if (newPaper.value.library) return newPaper.value.library
+  const chosen = addTargets.value[0] || await api('/api/libraries/default', { method: 'POST' })
+  newPaper.value.library = chosen.id
+  return chosen.id
+}
+
+async function linkNew(added) {
+  for (const paper of added) {
+    await api(`/api/projects/${props.id}/papers/${paper.id}`, { method: 'PUT' })
+  }
+  graph.value = null
+  papers.value = await api(`/api/projects/${props.id}/papers`)
+}
+
+async function addNew(work) {
+  newPaper.value = { ...newPaper.value, busy: true, note: '', error: '' }
+  try {
+    newPaper.value.note = await work(await targetLibrary())
+    await searchPicker()
+  } catch (e) {
+    newPaper.value.error = e.message
+  } finally {
+    newPaper.value.busy = false
+  }
+}
+
+function uploadNew(event) {
+  const files = [...event.target.files]
+  event.target.value = ''
+  if (!files.length) return
+  addNew(async (libraryId) => {
+    const form = new FormData()
+    for (const file of files) form.append('files', file)
+    const report = await apiForm(`/api/libraries/${libraryId}/upload`, form)
+    await linkNew(report.added)
+    const parts = [`Added ${report.added.length} paper${report.added.length === 1 ? '' : 's'} to the project`]
+    if (report.duplicates) parts.push(`${report.duplicates} already in your library (add from the list below)`)
+    if (report.invalid.length) parts.push(`${report.invalid.length} not readable as PDF`)
+    return parts.join(' · ')
+  })
+}
+
+function fetchNew() {
+  const query = newPaper.value.query.trim()
+  if (query.length < 3) return
+  addNew(async (libraryId) => {
+    const paper = await api(`/api/libraries/${libraryId}/resolve`, {
+      method: 'POST', body: { query, allow_fileless: true },
+    })
+    await linkNew([paper])
+    newPaper.value.query = ''
+    return `Added “${paper.title}” to the project`
+  })
+}
+
 async function openAddPapers() {
   showAddPapers.value = true
   pickerQuery.value = ''
+  newPaper.value = { query: '', busy: false, note: '', error: '', library: null }
   try {
     pickerLibraries.value = await api('/api/libraries')
   } catch (e) {
@@ -783,7 +845,7 @@ async function removeMember(member) {
 
     <section v-if="tab === 'papers'">
       <div v-if="canEdit" class="toolbar-line">
-        <button class="btn" @click="openAddPapers">+ Add from libraries</button>
+        <button class="btn" @click="openAddPapers">+ Add papers</button>
         <button
           v-if="papers.length" class="btn"
           @click="downloadText(`/api/projects/${id}/export.bib`, `${project.name}.bib`)"
@@ -811,7 +873,7 @@ async function removeMember(member) {
       <p v-if="bulkNote" class="small muted" role="status">{{ bulkNote }}</p>
       <div v-else class="empty card">
         <span class="glyph">🗂️</span>
-        No papers yet — add them from your libraries, or accept inbox suggestions.
+        No papers yet — add some with “Add papers”, or accept inbox suggestions.
       </div>
     </section>
 
@@ -928,9 +990,6 @@ async function removeMember(member) {
             <option v-for="l in shelves" :key="l.id" :value="l.id">{{ l.name }}</option>
           </select>
         </template>
-        <span v-else-if="shelves.length === 1" class="muted">
-          Accepted papers go to <strong>{{ shelves[0].name }}</strong>.
-        </span>
         <template v-else>
           <span class="muted">You don't have a library to add accepted papers to yet.</span>
           <button type="button" class="btn small-upload" @click="withLibrary(() => {}, 'Create library')">Create a library</button>
@@ -1169,8 +1228,28 @@ async function removeMember(member) {
     </Modal>
 
     <Modal v-if="showAddPapers" title="Add papers" @close="showAddPapers = false">
+      <div class="add-new">
+        <form class="add-fetch" @submit.prevent="fetchNew()">
+          <input v-model="newPaper.query" placeholder="DOI, arXiv id or link" aria-label="DOI, arXiv id or link" />
+          <button class="btn btn-primary" :disabled="newPaper.busy || newPaper.query.trim().length < 3">
+            {{ newPaper.busy ? 'Adding…' : 'Add' }}
+          </button>
+        </form>
+        <label class="btn add-upload" :class="{ disabled: newPaper.busy }">
+          ⤒ Upload PDFs
+          <input type="file" accept="application/pdf,.pdf" multiple class="hidden-input"
+            :disabled="newPaper.busy" @change="uploadNew" />
+        </label>
+        <select v-if="addTargets.length > 1" v-model="newPaper.library" aria-label="Library the new papers go to">
+          <option :value="null">Into: {{ addTargets[0].name }}</option>
+          <option v-for="l in addTargets.slice(1)" :key="l.id" :value="l.id">Into: {{ l.name }}</option>
+        </select>
+        <p v-if="newPaper.note" class="muted small" role="status">{{ newPaper.note }}</p>
+        <p v-if="newPaper.error" class="error-text small" role="alert">{{ newPaper.error }}</p>
+      </div>
+      <h3 class="add-existing">Already in your library</h3>
       <input
-        v-model="pickerQuery" type="search" placeholder="Search your libraries…"
+        v-model="pickerQuery" type="search" placeholder="Search the papers you already have…"
         class="picker-search" @input="searchPicker"
       />
       <ul v-if="pickerResults.length" class="picker-list">
@@ -1231,6 +1310,15 @@ async function removeMember(member) {
 .brief { margin-top: 10px; max-width: 680px; white-space: pre-line; }
 
 .tabs { margin: 18px 0 16px; }
+.add-new { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 14px; }
+.add-fetch { display: flex; gap: 8px; flex: 1 1 260px; }
+.add-fetch input { flex: 1; min-width: 0; }
+.add-upload { cursor: pointer; }
+.add-upload.disabled { opacity: 0.5; pointer-events: none; }
+.add-new select { width: auto; }
+.add-new p { flex-basis: 100%; margin: 0; }
+.add-existing { font-size: 12px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-2); margin: 0 0 8px; }
+.hidden-input { display: none; }
 .tool-choice { border: 0; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 8px; }
 .tool-choice legend { font-weight: 600; padding: 0; margin-bottom: 2px; }
 .tool-templates { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 4px; }

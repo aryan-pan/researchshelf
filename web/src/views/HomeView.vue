@@ -20,14 +20,9 @@ const steps = computed(() => {
   const hasPapers = libraries.value.some((l) => l.paper_count > 0)
   return [
     {
-      key: 'library', label: 'Create a library', done: hasLib,
-      hint: 'A home for your PDFs — managed for you, or an existing folder.',
-      cta: 'New library', act: () => openModal('library'),
-    },
-    {
       key: 'papers', label: 'Add papers', done: hasPapers,
       hint: 'Drag in PDFs, fetch by DOI/arXiv, or import from Zotero.',
-      cta: hasLib ? 'Open library' : 'Create a library first',
+      cta: 'Open your papers',
       act: () => (hasLib ? router.push(`/libraries/${libraries.value[0].id}`) : openModal('library')),
     },
     {
@@ -88,6 +83,11 @@ async function load() {
   ])
   const [libs, projs, cont, mss] = results.map((r) => (r.status === 'fulfilled' ? r.value : []))
   libraries.value = libs
+  // Everyone has a place for their papers from the start.
+  if (results[0].status === 'fulfilled' && !libs.length && online.value) {
+    await api('/api/libraries/default', { method: 'POST' }).catch(() => null)
+    libraries.value = await api('/api/libraries').catch(() => [])
+  }
   projects.value = projs
   reading.value = cont
   manuscripts.value = mss
@@ -212,7 +212,7 @@ async function createProject() {
       <div class="onboard-head">
         <div>
           <h2 class="display onboard-title">Welcome to ResearchShelf</h2>
-          <p class="muted small">Read, organize, and write — all in one place. Four steps to your workflow.</p>
+          <p class="muted small">Read, organize, and write — all in one place. Three steps to your workflow.</p>
         </div>
         <button class="btn btn-ghost btn-icon" aria-label="Dismiss getting started" @click="dismissOnboard">✕</button>
       </div>
@@ -293,7 +293,23 @@ async function createProject() {
       </div>
     </section>
 
-    <section>
+    <section v-if="libraries.length === 1">
+      <div class="section-head">
+        <h2 class="section-title">Papers</h2>
+        <button class="btn btn-ghost small-btn" title="A separate shelf with its own folder and members"
+          @click="openModal('library')">+ Separate library</button>
+      </div>
+      <div class="grid">
+        <router-link :to="`/libraries/${libraries[0].id}`" class="card tile">
+          <span class="display tile-name">All papers</span>
+          <span class="muted small">
+            {{ libraries[0].paper_count }} paper{{ libraries[0].paper_count === 1 ? '' : 's' }}
+            <template v-if="libraries[0].name !== 'My papers'"> · {{ libraries[0].name }}</template>
+          </span>
+        </router-link>
+      </div>
+    </section>
+    <section v-else>
       <div class="section-head">
         <h2 class="section-title">Libraries</h2>
         <button class="btn" @click="openModal('library')">+ New library</button>
