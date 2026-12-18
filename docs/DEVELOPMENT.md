@@ -81,6 +81,7 @@ also served in process at `/mcp`.
 | `manuscript_history.py` | Manuscript versions (session folding, pruning, named/sent versions, restore), submission status changes and timeline, reviewer-point splitting, the response-to-reviewers letter, manuscript-delete cleanup |
 | `richtext.py` | Rich-text (Markdown) manuscripts: mode table helpers, Markdown parse, Markdown→LaTeX, .docx render (optional `python-docx`) |
 | `itemtypes.py` | THE item-type table (book, chapter, thesis, dataset, …): labels, venue label and fields per type, mappings to/from BibTeX, CSL-JSON, RIS, Zotero and Crossref; `paper_details` storage (`set_details`, `details_for`, `decorate` for outputs) |
+| `projecttools.py` | Which optional tools a project shows as tabs (`project_tools`): the tool list, starting templates, the default set per field, and what counts as in use |
 | `domains.py` | Project field presets (`DOMAINS`): discovery sources, suggested matrix columns, exclusion reasons, citation style, review-first |
 | `review.py` | Systematic review: per-stage screening state (single/dual, blind, conflicts, resolutions), Cohen's κ, PRISMA counts, included set, lifecycle hooks |
 | `notebook.py` | Research notebook: access rules (`readable_entries`, `can_read`, `can_delete`), `/papers/<id>` link sync (`sync_links`), per-reader redaction of linked papers (`entries_out`), Markdown export, lifecycle hooks for project delete and duplicate merge |

@@ -292,6 +292,7 @@ member can't read are withheld. Viewers read, editors enter data.
 
 ```
 GET    /api/projects/{id}/synthesis            which of the two tools are in use (counts)
+GET/PUT /api/projects/{id}/tools               which optional tools show as tabs: {enabled, in_use, tools, templates}; PUT {enabled} (editor)
 GET    /api/projects/{id}/meta-analyses        analyses with studies and pooled results, eligible papers, measures
 POST   /api/projects/{id}/meta-analyses        editor: {name, outcome, measure, model, group1, group2}
 PATCH/DELETE /api/meta-analyses/{id}
@@ -1853,6 +1854,10 @@ many cite them and added by identifier in one click).
 - Semantic search, similar papers, and asking questions of a paper or a
   whole project, answered from retrieved passages with page-level
   citations (embeddings optional; keyword retrieval without them).
+
+- Project tools by choice: a new project shows Papers, Inbox, Graph and
+  Write; the other tools are switched on per project (settings, with
+  starting sets, or the ＋ menu) and stay visible once they hold something.
 
 - Systematic review for any project: protocol (PICO, criteria, reasons),
   two-stage screening with blind dual review, conflicts and Cohen's κ,

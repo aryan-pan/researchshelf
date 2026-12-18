@@ -681,6 +681,10 @@ class ProjectCreate(BaseModel):
     keywords: str = ""
 
 
+class ProjectToolsIn(BaseModel):
+    enabled: list[str] = Field(max_length=20)
+
+
 class ProjectPatch(BaseModel):
     name: str | None = None
     description_md: str | None = None

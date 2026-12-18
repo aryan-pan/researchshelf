@@ -31,28 +31,44 @@ const papers = ref([])
 const suggestions = ref([])
 const route = useRoute()
 const initialTab = route.query.tab
-const tab = ref(['inbox', 'graph', 'write'].includes(initialTab) ? initialTab : 'papers')
-if (['claims', 'notebook', 'review', 'matrix'].includes(initialTab)) tab.value = initialTab
-// Synthesis tools stay out of the tab bar until the project uses them.
-const EXTRA_TOOLS = [
-  { id: 'meta', label: '∑ Meta-analysis', hint: 'Pool effect sizes across studies, with a forest plot' },
-  { id: 'rob', label: '⚖ Risk of bias', hint: 'RoB 2, ROBINS-I or QUADAS-2 judgments by independent reviewers, with consensus' },
-]
-const EXTRA_IDS = EXTRA_TOOLS.map((t) => t.id)
-if (EXTRA_IDS.includes(initialTab)) tab.value = initialTab
+// Papers and the inbox are always there; the other tools are tabs only when
+// the project has them switched on (its settings) or already uses them.
+const TOOL_TABS = {
+  graph: '⌬ Graph', write: '✍ Write', notebook: '📓 Notebook', matrix: '▦ Matrix',
+  claims: '⚖ Claims', review: '☑ Review', meta: '∑ Meta-analysis', rob: '⚖ Risk of bias',
+}
+const tab = ref(initialTab === 'inbox' || initialTab in TOOL_TABS ? initialTab : 'papers')
+const tools = ref(null) // {enabled, in_use, tools, templates}
 const toolCounts = ref({})
-const opened = ref(new Set(EXTRA_IDS.includes(initialTab) ? [initialTab] : []))
+const opened = ref(new Set(initialTab in TOOL_TABS ? [initialTab] : []))
 const toolsMenu = ref(false)
-const shownTools = computed(() => EXTRA_TOOLS.filter((t) => toolCounts.value[t.id] > 0 || opened.value.has(t.id)))
-const hiddenTools = computed(() => EXTRA_TOOLS.filter((t) => !shownTools.value.includes(t)))
-function addTool(id) {
+const shownTools = computed(() => {
+  const on = new Set([...(tools.value?.enabled || []), ...(tools.value?.in_use || []), ...opened.value])
+  return Object.keys(TOOL_TABS).filter((id) => on.has(id)).map((id) => ({ id, label: TOOL_TABS[id] }))
+})
+const hiddenTools = computed(() =>
+  (tools.value?.tools || []).filter((t) => !shownTools.value.some((shown) => shown.id === t.id)))
+const tabCounts = computed(() => ({
+  ...toolCounts.value, write: manuscripts.value.length, claims: claimCount.value,
+  notebook: notebookEntries.value?.length,
+}))
+async function loadTools() {
+  tools.value = await api(`/api/projects/${props.id}/tools`).catch(() => null)
+}
+async function saveTools(enabled) {
+  tools.value = await api(`/api/projects/${props.id}/tools`, { method: 'PUT', body: { enabled } })
+}
+async function addTool(id) {
   opened.value = new Set([...opened.value, id])
   toolsMenu.value = false
   setTab(id)
+  await saveTools([...(tools.value?.enabled || []), id]).catch((e) => reportError(e, "Couldn't keep that tool on"))
 }
 function setCount(id, n) {
   toolCounts.value = { ...toolCounts.value, [id]: n }
 }
+const orderedTools = computed(() =>
+  Object.keys(TOOL_TABS).filter((id) => settingsForm.value?.tools?.includes(id)))
 const domainInfo = ref(null)
 const showAsk = ref(false)
 const domainChoices = ref([])
@@ -138,6 +154,7 @@ const visibleSuggestions = computed(() =>
 
 onMounted(async () => {
   api(`/api/projects/${props.id}/synthesis`).then((t) => (toolCounts.value = t.counts)).catch(() => {})
+  loadTools()
   await load()
   if (!project.value) return
   // Settings → Libraries & projects links straight to a panel: ?open=<panel>.
@@ -582,6 +599,7 @@ function openSettings() {
     keywords: project.value.keywords,
     description_md: project.value.description_md,
     domain: domainInfo.value?.id || 'general',
+    tools: [...(tools.value?.enabled || [])],
   }
   settingsError.value = ''
   showSettings.value = true
@@ -589,13 +607,21 @@ function openSettings() {
 
 async function saveSettings() {
   try {
-    const { domain, ...fields } = settingsForm.value
+    const { domain, tools: _ticked, ...fields } = settingsForm.value
+    const chosen = orderedTools.value
     project.value = await api(`/api/projects/${props.id}`, { method: 'PATCH', body: fields })
     if (domain && domain !== domainInfo.value?.id) {
       domainInfo.value = (await api(`/api/projects/${props.id}/domain`, {
         method: 'PUT', body: { domain },
       })).domain
       reviewKey.value++
+    }
+    if (tools.value && chosen.join() !== tools.value.enabled.join()) {
+      await saveTools(chosen)
+      opened.value = new Set()
+      if (tab.value in TOOL_TABS && !shownTools.value.some((t) => t.id === tab.value)) setTab('papers')
+    } else if (domain) {
+      loadTools()
     }
     showSettings.value = false
   } catch (e) {
@@ -720,7 +746,7 @@ async function removeMember(member) {
         </p>
       </div>
       <div class="actions">
-        <button v-if="canEdit" class="btn" @click="openSettings">Brief & keywords</button>
+        <button v-if="canEdit" class="btn" @click="openSettings">⚙ Settings</button>
         <button v-if="canOwn" class="btn" @click="openCollaborators">👥 Collaborators</button>
         <button v-if="canOwn" class="btn" @click="showShare = true">🔗 Share</button>
         <button class="btn" title="Ask a question answered from this project's papers"
@@ -739,30 +765,16 @@ async function removeMember(member) {
       <button class="chip" :class="{ active: tab === 'inbox' }" @click="setTab('inbox')">
         Inbox <span class="count" :class="{ highlight: suggestions.length }">{{ suggestions.length }}</span>
       </button>
-      <button class="chip" :class="{ active: tab === 'graph' }" @click="setTab('graph')">⌬ Graph</button>
-      <button class="chip" :class="{ active: tab === 'write' }" @click="setTab('write')">
-        ✍ Write <span v-if="manuscripts.length" class="count">{{ manuscripts.length }}</span>
-      </button>
-      <button class="chip" :class="{ active: tab === 'claims' }" @click="setTab('claims')">
-        ⚖ Claims <span v-if="claimCount" class="count">{{ claimCount }}</span>
-      </button>
-      <button class="chip" :class="{ active: tab === 'review' }" @click="setTab('review')"
-        title="Systematic review: protocol, screening, PRISMA">☑ Review</button>
-      <button class="chip" :class="{ active: tab === 'matrix' }" @click="setTab('matrix')"
-        title="Literature matrix: compare papers side by side">▦ Matrix</button>
-      <button class="chip" :class="{ active: tab === 'notebook' }" @click="setTab('notebook')">
-        📓 Notebook <span v-if="notebookEntries?.length" class="count">{{ notebookEntries.length }}</span>
-      </button>
       <button v-for="t in shownTools" :key="t.id" class="chip" :class="{ active: tab === t.id }"
-        :title="t.hint" @click="setTab(t.id)">
-        {{ t.label }} <span v-if="toolCounts[t.id]" class="count">{{ toolCounts[t.id] }}</span>
+        @click="setTab(t.id)">
+        {{ t.label }} <span v-if="tabCounts[t.id]" class="count">{{ tabCounts[t.id] }}</span>
       </button>
       <span v-if="canEdit && hiddenTools.length" class="tools-wrap">
-        <button class="chip" :aria-expanded="toolsMenu" aria-label="Add a tool" title="More tools: meta-analysis, risk of bias"
+        <button class="chip" :aria-expanded="toolsMenu" aria-label="Add a tool" title="Add a tool to this project"
           @click="toolsMenu = !toolsMenu">＋</button>
         <div v-if="toolsMenu" class="tools-menu card" role="menu">
           <button v-for="t in hiddenTools" :key="t.id" role="menuitem" class="tools-item" @click="addTool(t.id)">
-            <strong>{{ t.label }}</strong>
+            <strong>{{ TOOL_TABS[t.id] }}</strong>
             <span class="muted small">{{ t.hint }}</span>
           </button>
         </div>
@@ -995,7 +1007,7 @@ async function removeMember(member) {
         <span class="glyph">📭</span>
         <template v-if="suggestions.length">Nothing matches this filter.</template>
         <template v-else-if="project.keywords">Inbox is clear. New arXiv matches for your keywords land here.</template>
-        <template v-else>Set keywords in “Brief & keywords” to start watching arXiv, or let an agent post suggestions.</template>
+        <template v-else>Set keywords in “Settings” to start watching arXiv, or let an agent post suggestions.</template>
       </div>
 
       <div class="card feeds-box">
@@ -1099,8 +1111,8 @@ async function removeMember(member) {
       />
     </Modal>
 
-    <Modal v-if="showSettings" title="Brief & keywords" @close="showSettings = false">
-      <form class="modal-form" @submit.prevent="saveSettings">
+    <Modal v-if="showSettings" title="Project settings" @close="showSettings = false">
+      <form class="modal-form" @submit.prevent="saveSettings()">
         <div>
           <label for="p-name">Name</label>
           <input id="p-name" v-model="settingsForm.name" required />
@@ -1127,6 +1139,30 @@ async function removeMember(member) {
             placeholder="Research intent, scope, what counts as relevant. Agents read this." />
           <p class="muted small hint">Shared with agents via the brief endpoint, along with papers and your notes.</p>
         </div>
+        <fieldset v-if="tools" class="tool-choice">
+          <legend>Tools</legend>
+          <p class="muted small hint">
+            Papers and the inbox are always shown. Start from a set, then tick what this project needs;
+            the rest stays one click away under ＋.
+          </p>
+          <div class="tool-templates">
+            <button
+              v-for="t in tools.templates" :key="t.id" type="button" class="chip" :title="t.hint"
+              :class="{ active: t.tools.join() === orderedTools.join() }" @click="settingsForm.tools = [...t.tools]"
+            >{{ t.label }}</button>
+          </div>
+          <label v-for="t in tools.tools" :key="t.id" class="tool-row">
+            <input v-model="settingsForm.tools" type="checkbox" :value="t.id" />
+            <span>
+              <strong>{{ TOOL_TABS[t.id] }}</strong>
+              <span v-if="tools.in_use.includes(t.id)" class="badge">in use</span>
+              <span class="muted small tool-hint">{{ t.hint }}</span>
+            </span>
+          </label>
+          <p v-if="tools.in_use.length" class="muted small hint">
+            A tool marked “in use” holds something in this project and keeps its tab either way.
+          </p>
+        </fieldset>
         <p v-if="settingsError" class="error-text">{{ settingsError }}</p>
         <button class="btn btn-primary">Save</button>
       </form>
@@ -1195,6 +1231,13 @@ async function removeMember(member) {
 .brief { margin-top: 10px; max-width: 680px; white-space: pre-line; }
 
 .tabs { margin: 18px 0 16px; }
+.tool-choice { border: 0; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 8px; }
+.tool-choice legend { font-weight: 600; padding: 0; margin-bottom: 2px; }
+.tool-templates { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 4px; }
+.tool-row { display: flex; align-items: flex-start; gap: 10px; font-weight: 400; }
+.tool-row input { width: auto; min-height: 0; margin-top: 4px; flex: none; }
+.tool-row .badge { margin-left: 6px; }
+.tool-hint { display: block; }
 .tools-wrap { position: relative; }
 .tools-menu {
   position: absolute; top: calc(100% + 6px); left: 0; z-index: 30; width: min(300px, 86vw);

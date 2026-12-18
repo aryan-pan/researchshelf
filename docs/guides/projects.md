@@ -10,6 +10,13 @@ A project is a workspace around one research question:
 - **manuscripts** — the Write tab holds LaTeX drafts attached to the
   project.
 
+A new project shows only a few tabs: Papers, Inbox, Graph and Write. The
+other tools (Notebook, Matrix, Claims, Review, Meta-analysis, Risk of
+bias) are under the **＋** after the tabs, and in **⚙ Settings → Tools**,
+where you can also start from a set — Basic, Literature review,
+Systematic review or Everything. A tool that already holds something
+keeps its tab.
+
 ## The inbox
 
 Suggestions arrive from four sources, deduplicated against each other
@@ -72,7 +79,7 @@ paper's page.
 
 ## Field
 
-Each project has a field (in **Brief & keywords**, or when creating it):
+Each project has a field (in **⚙ Settings**, or when creating it):
 general, computer science, biomedical, psychology, social sciences,
 physical sciences or humanities. It only sets defaults — biomedical and
 psychology projects search PubMed for their keywords, each field suggests

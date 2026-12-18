@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 from .. import (
     itemtypes,
     notebook,
+    projecttools,
     retractionwatch,
     review,
     searches,
@@ -63,6 +64,7 @@ from ..schemas import (
     ProjectCreate,
     ProjectOut,
     ProjectPatch,
+    ProjectToolsIn,
     ReadingOrderOut,
     SuggestionBatchResult,
     SuggestionBulkIn,
@@ -248,6 +250,7 @@ def delete_project(
     notebook.detach_project(db, project.id)
     review.delete_project_review(db, project.id)
     searches.remove_project(db, project.id)
+    projecttools.remove_project(db, project.id)
     synthesis.remove_project(db, project.id)
     for model in (ProjectPaper, ProjectSuggestion, ProjectFeed, ProjectMember):
         for row in db.scalars(select(model).where(model.project_id == project.id)):
@@ -750,6 +753,28 @@ def project_gaps(
     fill them."""
     project = _get_project(db, user, project_id)
     return citation_gaps(db, user, project, min_shared)
+
+
+@router.get("/{project_id}/tools")
+def project_tools(
+    project_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user)
+):
+    """Which optional tools the project shows as tabs: the ones switched on
+    (``enabled``), the ones that already hold something and so stay visible
+    (``in_use``), and the tools and starting templates to choose from."""
+    project = _get_project(db, user, project_id)
+    return projecttools.out(db, project.id)
+
+
+@router.put("/{project_id}/tools")
+def set_project_tools(
+    project_id: int, body: ProjectToolsIn, db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    project = _get_project(db, user, project_id, Role.editor)
+    projecttools.set_enabled(db, project.id, body.enabled)
+    db.commit()
+    return projecttools.out(db, project.id)
 
 
 @router.post("/{project_id}/citations/refresh", response_model=JobOut, status_code=202)

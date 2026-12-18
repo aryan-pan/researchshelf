@@ -33,7 +33,7 @@ function libraryLinks(lib) {
 function projectLinks(project) {
   const base = `/projects/${project.id}`
   const links = []
-  if (['owner', 'editor'].includes(project.my_role)) links.push({ label: 'Brief & keywords', to: `${base}?open=settings` })
+  if (['owner', 'editor'].includes(project.my_role)) links.push({ label: 'Settings', to: `${base}?open=settings` })
   if (project.my_role === 'owner') links.push({ label: 'Share links', to: `${base}?open=share` })
   return links
 }
