@@ -400,6 +400,16 @@ def decide_duplicate(project_id: int, candidate_id: int, body: DuplicateDecision
     row = db.get(ReviewDuplicateCandidate, candidate_id)
     if row is None or row.project_id != project.id or row.status != "pending":
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Nothing to decide here")
+    if body.decision == "keep":
+        # Keeping the record files it in the library the search went into.
+        try:
+            get_library_with_role(db, user, row.library_id, Role.editor)
+        except HTTPException as exc:
+            raise HTTPException(
+                status.HTTP_403_FORBIDDEN,
+                "Keeping this record adds it to a library you can't add papers to. "
+                "Ask someone who can, such as whoever imported the search.",
+            ) from exc
     searches.decide(db, row, body.decision, user.id)
     return {"ok": True}
 

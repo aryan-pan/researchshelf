@@ -172,3 +172,29 @@ def test_deleting_the_matched_paper_unlinks_held_candidates(
     assert client.delete(f"/api/papers/{matched}", headers=auth(admin_token)).status_code == 204
     [after] = client.get(f"/api/projects/{pid}/duplicate-candidates", headers=auth(student)).json()
     assert after["id"] == held["id"] and after["match"] is None
+
+
+def test_keeping_a_held_record_needs_the_library(
+    client: TestClient, admin_token: str, tmp_path: Path
+):
+    project, student, *_ = _project(client, admin_token)
+    pid = project["id"]
+    folder = tmp_path / "review"
+    folder.mkdir()
+    library_id = create_library(client, admin_token, folder)
+    for text, source in ((PUBMED, "MEDLINE"), (EMBASE, "Embase")):
+        wait_job(client, admin_token, client.post(
+            f"/api/projects/{pid}/searches/import", headers=auth(admin_token),
+            files={"file": ("s.ris", text.encode(), "application/x-research-info-systems")},
+            data={"library_id": str(library_id), "source": source}).json())
+    papers = f"/api/libraries/{library_id}/papers"
+    before = len(client.get(papers, headers=auth(admin_token)).json())
+
+    # An editor of the project who isn't in the library can't add to it.
+    [held] = client.get(f"/api/projects/{pid}/duplicate-candidates", headers=auth(student)).json()
+    decide = f"/api/projects/{pid}/duplicate-candidates/{held['id']}"
+    assert client.put(decide, json={"decision": "keep"}, headers=auth(student)).status_code == 403
+    assert len(client.get(papers, headers=auth(admin_token)).json()) == before
+    assert client.put(decide, json={"decision": "keep"},
+                      headers=auth(admin_token)).status_code == 200
+    assert len(client.get(papers, headers=auth(admin_token)).json()) == before + 1
