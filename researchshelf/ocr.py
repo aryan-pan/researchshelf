@@ -20,7 +20,7 @@ from pathlib import Path
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from . import bibliography, fts
+from . import bibliography, fts, readerview
 from .models import Paper, PaperOcr
 from .server_settings import get_bool, get_int, get_str
 from .settings_registry import default_value
@@ -107,6 +107,7 @@ def _store_ocr_text(db: Session, paper: Paper, text: str, data_dir: Path) -> dic
 
     fts.index_paper(db, paper.id, cleaned)
     bibliography.remove(db, paper.id)
+    readerview.remove_paper(data_dir, paper.id)
 
     record = db.scalar(select(PaperOcr).where(PaperOcr.paper_id == paper.id))
     if record is None:
@@ -179,4 +180,5 @@ def delete_ocr(db: Session, paper: Paper, data_dir: Path) -> None:
     db.delete(record)
     bibliography.remove(db, paper.id)
     fts.index_paper(db, paper.id, "")
+    readerview.remove_paper(data_dir, paper.id)
     db.commit()

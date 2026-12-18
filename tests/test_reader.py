@@ -1,11 +1,12 @@
 from pathlib import Path
 
-from conftest import auth, wait_job
+from conftest import auth, make_pdf, make_text_pdf, scan, wait_job
 from fastapi.testclient import TestClient
+from pypdf import PdfWriter
 from test_ai import _paper
-from test_api import create_member
+from test_api import create_library, create_member
 
-from researchshelf import chatgpt, llm, readerview
+from researchshelf import chatgpt, fts, llm, ocr, readerview
 from researchshelf.settings_registry import DEFAULTS
 
 PNG = b"\x89PNG\r\n\x1a\n" + b"\0" * 64
@@ -40,6 +41,49 @@ def test_text_view(client: TestClient, admin_token: str, tmp_path: Path):
     outsider = create_member(client, admin_token, "out@lab.edu")
     assert client.get(f"/api/papers/{paper['id']}/text",
                       headers=auth(outsider)).status_code == 404
+
+
+def test_text_view_is_not_cut_at_the_search_index_size(
+    client: TestClient, admin_token: str, tmp_path: Path, monkeypatch
+):
+    folder = tmp_path / "long"
+    folder.mkdir()
+    writer = PdfWriter()
+    for n, body in enumerate(("The first chapter sets the scene.", "The last chapter concludes.")):
+        make_text_pdf(tmp_path / f"part{n}.pdf", "A Long Thesis", body)
+        writer.append(tmp_path / f"part{n}.pdf")
+    writer.write(folder / "thesis.pdf")
+    library_id = create_library(client, admin_token, folder)
+    scan(client, admin_token, library_id)
+    [paper] = client.get(f"/api/libraries/{library_id}/papers", headers=auth(admin_token)).json()
+
+    monkeypatch.setattr(fts, "MAX_CHARS", 20)
+    pages = client.get(f"/api/papers/{paper['id']}/text", headers=auth(admin_token)).json()["pages"]
+    assert [p["page"] for p in pages] == [1, 2]
+    assert "The last chapter concludes." in " ".join(pages[1]["paragraphs"])
+
+
+def test_text_view_follows_ocr(
+    client: TestClient, admin_token: str, tmp_path: Path, monkeypatch
+):
+    monkeypatch.setattr(ocr, "_ocr_pdf_text", lambda pdf_path, **_: "Recognized scanned text. " * 10)
+    monkeypatch.setattr(ocr, "ocr_available", lambda: (True, ""))
+    folder = tmp_path / "scans"
+    folder.mkdir()
+    make_pdf(folder / "scanned.pdf", title="Scanned Paper")
+    library_id = create_library(client, admin_token, folder)
+    scan(client, admin_token, library_id)
+    [paper] = client.get(f"/api/libraries/{library_id}/papers", headers=auth(admin_token)).json()
+    url = f"/api/papers/{paper['id']}/text"
+    assert client.get(url, headers=auth(admin_token)).json()["pages"] == []
+
+    wait_job(client, admin_token,
+             client.post(f"/api/papers/{paper['id']}/ocr", headers=auth(admin_token)).json())
+    [page] = client.get(url, headers=auth(admin_token)).json()["pages"]
+    assert page["page"] is None and "Recognized scanned text." in page["paragraphs"][0]
+
+    client.delete(f"/api/papers/{paper['id']}/ocr", headers=auth(admin_token))
+    assert client.get(url, headers=auth(admin_token)).json()["pages"] == []
 
 
 def test_transcribe_area(client: TestClient, admin_token: str, tmp_path: Path, monkeypatch):

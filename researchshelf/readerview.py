@@ -66,7 +66,7 @@ def page_texts(paper: Paper, data_dir: Path) -> list[dict]:
             pass
     pages = [
         {"page": number, "paragraphs": paragraphs(text)}
-        for number, text in semantic._page_texts(paper, data_dir)
+        for number, text in semantic._page_texts(paper, data_dir, max_chars=0)
     ]
     cache.parent.mkdir(parents=True, exist_ok=True)
     for old in cache.parent.glob(f"paper-{paper.id}-*.json"):
