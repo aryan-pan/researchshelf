@@ -22,7 +22,7 @@ from fastapi.responses import PlainTextResponse
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
-from .. import fts, integrity, itemtypes, ocr, refimport
+from .. import clipping, fts, integrity, itemtypes, ocr, refimport
 from .. import sync as sync_module
 from .. import watch as watch_module
 from ..bibtex import library_to_bibtex, scoped_bibtex
@@ -67,6 +67,7 @@ from ..scanner import scan_library
 from ..schemas import (
     ActivityEvent,
     CitationRefreshReport,
+    ClipIn,
     CollectionCreate,
     CollectionOut,
     GraphOut,
@@ -410,6 +411,26 @@ def resolve_paper(
         )
     except ResolveError as exc:
         raise HTTPException(exc.status_code, str(exc)) from exc
+    return paper_out(db, paper)
+
+
+@router.post("/{library_id}/clips", response_model=PaperOut, status_code=201)
+def save_clip(
+    library_id: int,
+    req: ClipIn,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """Save a web page from the browser button: a Web page item, its
+    readable text as a Markdown snapshot attachment (searchable), and the
+    selected passage as the caller's note. 409 when the address is already
+    saved in this library."""
+    library = get_library_with_role(db, user, library_id, Role.editor)
+    if existing := clipping.find_clip(db, library.id, req.url):
+        raise HTTPException(409, f"Already saved as “{existing.title}” (paper {existing.id}).")
+    paper = clipping.save_clip(db, library, user.id, req.model_dump())
+    db.commit()
+    db.refresh(paper)
     return paper_out(db, paper)
 
 

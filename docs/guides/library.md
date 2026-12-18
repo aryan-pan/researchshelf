@@ -30,6 +30,12 @@ its page, and filter the library by type.
   entries** ("Add without PDF") and get their file later — from the
   [browser connector](zotero.md#capture-from-the-browser) or one click on
   the paper page.
+- **From any web page** — Fetch paper → "Save from any web page with a
+  browser button" has a button to drag to your bookmarks bar. Click it on
+  a journal, arXiv or PubMed page to add that paper; on a blog post,
+  documentation or a news article it saves the page as a **Web page**
+  entry with its text as a searchable snapshot and your selection as your
+  note. Your browser sends what it shows; the server fetches nothing.
 - **By hand** — Fetch paper → "No DOI? Enter the details by hand" for a
   book, web page, dataset or anything without an identifier.
 - **Zotero** — [import, sync, or capture](zotero.md).

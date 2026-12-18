@@ -8,6 +8,8 @@ import ItemFields from '../components/ItemFields.vue'
 import NotebookCards from '../components/NotebookCards.vue'
 import AskPanel from '../components/AskPanel.vue'
 import PaperSummary from '../components/PaperSummary.vue'
+import CitationContexts from '../components/CitationContexts.vue'
+import { loadSemanticStatus, semanticStatus } from '../semantic.js'
 import { isSaved, offlineSupported, removeOffline, saveOffline } from '../offline.js'
 import { loadItemTypes, typeInfo, typeLabel } from '../itemTypes.js'
 
@@ -442,6 +444,7 @@ onMounted(loadItemTypes)
 const backlinks = ref([])
 const similar = ref([])
 const alertsOn = ref(false)
+loadSemanticStatus()
 const offlineBusy = ref(false)
 
 async function toggleOffline() {
@@ -795,6 +798,9 @@ async function saveEdit() {
         outside this library
       </p>
     </section>
+
+    <CitationContexts :key="paper.id" :paper-id="paper.id"
+      :ai-ready="!!semanticStatus?.ask_ready" />
 
     <section class="card block">
       <div class="block-head">
