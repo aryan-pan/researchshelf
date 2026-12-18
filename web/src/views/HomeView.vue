@@ -13,6 +13,13 @@ const projects = ref([])
 const reading = ref([])
 const loaded = ref(false)
 const searchWords = ref('')
+const summary = ref(null)
+const greeting = computed(() => {
+  const hour = new Date().getHours()
+  const part = hour < 5 ? 'Good evening' : hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening'
+  const first = (currentUser.value?.name || '').trim().split(/\s+/)[0]
+  return first ? `${part}, ${first}` : part
+})
 const onboardDismissed = ref(localStorage.getItem('rs_onboarded') === '1')
 
 const steps = computed(() => {
@@ -83,6 +90,7 @@ async function load() {
   ])
   const [libs, projs, cont, mss] = results.map((r) => (r.status === 'fulfilled' ? r.value : []))
   libraries.value = libs
+  api('/api/me/home').then((home) => (summary.value = home)).catch(() => {})
   // Everyone has a place for their papers from the start.
   if (results[0].status === 'fulfilled' && !libs.length && online.value) {
     await api('/api/libraries/default', { method: 'POST' }).catch(() => null)
@@ -184,14 +192,27 @@ async function createProject() {
 <template>
   <div v-if="loaded" class="home">
     <p v-if="loadError && online" class="error-text">{{ loadError }}</p>
-    <form class="home-search" role="search" @submit.prevent="openFind(searchWords)">
-      <span class="home-search-icon" aria-hidden="true">🔍</span>
-      <input
-        v-model="searchWords" type="search" aria-label="Search"
-        placeholder="Search your papers, notes and highlights, or find new papers"
-      />
-      <kbd class="home-search-key" aria-hidden="true">/</kbd>
-    </form>
+    <header class="hero">
+      <h1 class="display hero-title">{{ greeting }}</h1>
+      <form class="home-search" role="search" @submit.prevent="openFind(searchWords)">
+        <span class="home-search-icon" aria-hidden="true">🔍</span>
+        <input
+          v-model="searchWords" type="search" aria-label="Search"
+          placeholder="Search your papers, notes and highlights, or find new papers"
+        />
+        <kbd class="home-search-key" aria-hidden="true">/</kbd>
+      </form>
+      <div v-if="summary" class="hero-stats">
+        <router-link v-if="libraries.length" :to="`/libraries/${libraries[0].id}`" class="stat">
+          <strong>{{ summary.papers }}</strong> paper{{ summary.papers === 1 ? '' : 's' }}
+        </router-link>
+        <span class="stat"><strong>{{ summary.reading }}</strong> in progress</span>
+        <span class="stat"><strong>{{ summary.read }}</strong> read</span>
+        <span v-if="summary.read_this_week" class="stat accent">
+          <strong>{{ summary.read_this_week }}</strong> finished this week
+        </span>
+      </div>
+    </header>
     <div v-if="feedNew" class="home-nudges">
       <router-link v-if="feedNew" to="/alerts" class="card nudge">
         ✦ <strong>{{ feedNew }}</strong> new for you — followed authors, citations, recommendations
@@ -228,107 +249,107 @@ async function createProject() {
       </ol>
     </section>
 
-    <section v-if="reading.length">
-      <h2 class="section-title">Continue reading</h2>
-      <div class="reading-strip">
-        <router-link
-          v-for="item in reading" :key="item.paper.id"
-          :to="`/papers/${item.paper.id}/read`"
-          class="card reading-card"
-        >
-          <span class="display reading-title">{{ item.paper.title }}</span>
-          <span class="muted small">{{ item.library_name }} · page {{ item.page }}</span>
-        </router-link>
-      </div>
-    </section>
+    <div class="home-cols">
+      <div class="home-main">
+      <section v-if="reading.length">
+        <h2 class="section-title">Continue reading</h2>
+        <div class="reading-strip">
+          <router-link
+            v-for="item in reading" :key="item.paper.id"
+            :to="`/papers/${item.paper.id}/read`"
+            class="card reading-card"
+          >
+            <span class="display reading-title">{{ item.paper.title }}</span>
+            <span class="muted small">{{ item.library_name }} · page {{ item.page }}</span>
+          </router-link>
+        </div>
+      </section>
 
-    <section>
-      <div class="section-head">
-        <h2 class="section-title">Projects</h2>
-        <button class="btn" @click="openModal('project')">+ New project</button>
-      </div>
-      <div v-if="projects.length" class="grid">
-        <router-link
-          v-for="project in projects" :key="project.id"
-          :to="`/projects/${project.id}`" class="card tile"
-        >
-          <div class="tile-head">
-            <span class="display tile-name">{{ project.name }}</span>
-            <span v-if="project.pending_count" class="badge accent">{{ project.pending_count }} in inbox</span>
-          </div>
-          <span class="muted small">{{ project.paper_count }} paper{{ project.paper_count === 1 ? '' : 's' }}</span>
-          <span v-if="project.keywords" class="muted small keywords">{{ project.keywords }}</span>
-        </router-link>
-      </div>
-      <div v-else class="empty card">
-        <span class="glyph">🗂️</span>
-        A project is a workspace for one research question — collect papers,
-        keep notes, and let its inbox surface new work that matches.
-      </div>
-    </section>
+      <section>
+        <div class="section-head">
+          <h2 class="section-title">Projects</h2>
+          <button class="btn" @click="openModal('project')">+ New project</button>
+        </div>
+        <div v-if="projects.length" class="grid">
+          <router-link
+            v-for="project in projects" :key="project.id"
+            :to="`/projects/${project.id}`" class="card tile"
+          >
+            <div class="tile-head">
+              <span class="display tile-name">{{ project.name }}</span>
+              <span v-if="project.pending_count" class="badge accent">{{ project.pending_count }} in inbox</span>
+            </div>
+            <span class="muted small">{{ project.paper_count }} paper{{ project.paper_count === 1 ? '' : 's' }}</span>
+            <span v-if="project.keywords" class="muted small keywords">{{ project.keywords }}</span>
+          </router-link>
+        </div>
+        <div v-else class="empty card">
+          <span class="glyph">🗂️</span>
+          A project is a workspace for one research question — collect papers,
+          keep notes, and let its inbox surface new work that matches.
+        </div>
+      </section>
 
-    <section>
-      <div class="section-head">
-        <h2 class="section-title">Manuscripts</h2>
-        <button class="btn" @click="openNewManuscript()">+ New manuscript</button>
-      </div>
-      <div v-if="manuscripts.length" class="grid">
-        <router-link
-          v-for="ms in manuscripts" :key="ms.id"
-          :to="`/manuscripts/${ms.id}`" class="card tile"
-        >
-          <div class="tile-head">
-            <span class="display tile-name">{{ ms.name }}</span>
-            <span v-if="ms.has_pdf" class="badge read">PDF ✓</span>
-          </div>
-          <span v-if="ms.project_id && projectName[ms.project_id]" class="badge project-badge">◧ {{ projectName[ms.project_id] }}</span>
-          <span class="muted small">{{ ms.mode === 'rich' ? 'Rich text' : 'LaTeX' }} · updated {{ new Date(ms.updated_at + 'Z').toLocaleDateString() }}</span>
-        </router-link>
-      </div>
-      <div v-else class="empty card">
-        <span class="glyph">✍️</span>
-        Write in the browser — rich text for everyday drafting, LaTeX when a
-        journal demands it — and cite straight from your libraries. Export a
-        PDF or a Word file when you're ready.
-      </div>
-    </section>
+      <section>
+        <div class="section-head">
+          <h2 class="section-title">Manuscripts</h2>
+          <button class="btn" @click="openNewManuscript()">+ New manuscript</button>
+        </div>
+        <div v-if="manuscripts.length" class="grid">
+          <router-link
+            v-for="ms in manuscripts" :key="ms.id"
+            :to="`/manuscripts/${ms.id}`" class="card tile"
+          >
+            <div class="tile-head">
+              <span class="display tile-name">{{ ms.name }}</span>
+              <span v-if="ms.has_pdf" class="badge read">PDF ✓</span>
+            </div>
+            <span v-if="ms.project_id && projectName[ms.project_id]" class="badge project-badge">◧ {{ projectName[ms.project_id] }}</span>
+            <span class="muted small">{{ ms.mode === 'rich' ? 'Rich text' : 'LaTeX' }} · updated {{ new Date(ms.updated_at + 'Z').toLocaleDateString() }}</span>
+          </router-link>
+        </div>
+        <div v-else class="empty card">
+          <span class="glyph">✍️</span>
+          Write in the browser — rich text for everyday drafting, LaTeX when a
+          journal demands it — and cite straight from your libraries. Export a
+          PDF or a Word file when you're ready.
+        </div>
+      </section>
 
-    <section v-if="libraries.length === 1">
-      <div class="section-head">
-        <h2 class="section-title">Papers</h2>
       </div>
-      <div class="grid">
-        <router-link :to="`/libraries/${libraries[0].id}`" class="card tile">
-          <span class="display tile-name">All papers</span>
-          <span class="muted small">
-            {{ libraries[0].paper_count }} paper{{ libraries[0].paper_count === 1 ? '' : 's' }}
-            <template v-if="libraries[0].name !== 'My papers'"> · {{ libraries[0].name }}</template>
-          </span>
-        </router-link>
-      </div>
-    </section>
-    <section v-else>
-      <div class="section-head">
-        <h2 class="section-title">Libraries</h2>
-      </div>
-      <div v-if="libraries.length" class="grid">
-        <router-link
-          v-for="lib in libraries" :key="lib.id"
-          :to="`/libraries/${lib.id}`" class="card tile"
-        >
-          <div class="tile-head">
-            <span class="display tile-name">{{ lib.name }}</span>
-            <span class="badge">{{ lib.my_role }}</span>
-          </div>
-          <span class="muted small">{{ lib.paper_count }} paper{{ lib.paper_count === 1 ? '' : 's' }}</span>
-          <span class="muted small mono folder">{{ lib.folder_path }}</span>
-        </router-link>
-      </div>
-      <div v-else class="empty card">
-        <span class="glyph">📚</span>
-        No papers yet.
-      </div>
-    </section>
+      <aside class="home-side">
+        <section class="card side-card">
+          <h2 class="side-title">Papers</h2>
+          <template v-if="libraries.length <= 1">
+            <p class="side-count display">{{ summary?.papers ?? libraries[0]?.paper_count ?? 0 }}</p>
+            <div class="side-actions">
+              <router-link v-if="libraries.length" :to="`/libraries/${libraries[0].id}`" class="btn btn-primary">Open all papers</router-link>
+              <router-link v-if="libraries.length" :to="`/libraries/${libraries[0].id}?open=fetch`" class="btn">+ Add</router-link>
+            </div>
+          </template>
+          <ul v-else class="side-list">
+            <li v-for="lib in libraries" :key="lib.id">
+              <router-link :to="`/libraries/${lib.id}`">{{ lib.name }}</router-link>
+              <span class="muted small">{{ lib.paper_count }}</span>
+            </li>
+          </ul>
+        </section>
+        <section v-if="summary?.recent.length" class="card side-card">
+          <h2 class="side-title">Recently added</h2>
+          <ul class="side-list recent">
+            <li v-for="paper in summary.recent" :key="paper.id">
+              <router-link :to="paper.has_file ? `/papers/${paper.id}/read` : `/papers/${paper.id}`">
+                {{ paper.title }}
+              </router-link>
+              <span class="muted small">
+                {{ paper.authors[0] || '' }}<template v-if="paper.authors.length > 1"> et al.</template>
+                <template v-if="paper.year"> · {{ paper.year }}</template>
+              </span>
+            </li>
+          </ul>
+        </section>
+      </aside>
+    </div>
 
     <Modal v-if="showNewLibrary" title="New library" @close="showNewLibrary = false">
       <form class="modal-form" @submit.prevent="createLibrary()">
@@ -434,6 +455,36 @@ async function createProject() {
 .sk-section { display: flex; flex-direction: column; gap: 14px; }
 .sk-title { width: 120px; height: 14px; border-radius: 6px; }
 .sk-tile { height: 92px; }
+.hero { display: flex; flex-direction: column; align-items: center; gap: 16px; padding: 18px 0 4px; text-align: center; }
+.hero-title { font-size: clamp(26px, 4vw, 36px); margin: 0; }
+.hero .home-search { margin: 0; }
+.hero-stats { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
+.stat {
+  padding: 5px 12px; border-radius: 999px; background: var(--surface); border: 1px solid var(--border);
+  color: var(--text-2); font-size: 13px;
+}
+.stat strong { color: var(--text); font-weight: 650; }
+.stat.accent { background: var(--accent-soft); border-color: transparent; color: var(--accent-text); }
+.stat.accent strong { color: inherit; }
+a.stat:hover { text-decoration: none; border-color: var(--border-strong); }
+.home-cols { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 28px; align-items: start; }
+.home-main { display: flex; flex-direction: column; gap: 30px; min-width: 0; }
+.home-side { display: flex; flex-direction: column; gap: 16px; position: sticky; top: 16px; }
+.side-card { padding: 16px; display: flex; flex-direction: column; gap: 10px; }
+.side-title { font-size: 12px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--text-2); font-weight: 650; margin: 0; }
+.side-count { font-size: 40px; line-height: 1; margin: 0; }
+.side-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.side-list { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 10px; }
+.side-list li { display: flex; justify-content: space-between; gap: 8px; min-width: 0; }
+.side-list.recent li { flex-direction: column; gap: 1px; }
+.side-list.recent a {
+  color: var(--text); font-size: 14px; display: -webkit-box; -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical; overflow: hidden;
+}
+@media (max-width: 900px) {
+  .home-cols { grid-template-columns: 1fr; }
+  .home-side { position: static; }
+}
 .home-search {
   position: relative; width: min(640px, 100%); margin: 6px auto 0;
 }

@@ -775,6 +775,7 @@ function openRequestedPanel() {
     watch: [canOwn, openWatch],
     share: [canOwn, () => (showShare.value = true)],
     import: [canEdit, openImport],
+    fetch: [canEdit, () => (showFetch.value = true)],
   }
   const [allowed, open] = panels[route.query.open] || []
   if (allowed?.value) open()

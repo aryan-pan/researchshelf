@@ -1855,6 +1855,10 @@ many cite them and added by identifier in one click).
   whole project, answered from retrieved passages with page-level
   citations (embeddings optional; keyword retrieval without them).
 
+- Home: a greeting with search and reading counts, Continue reading,
+  projects and manuscripts, and a side column with the papers count and
+  the most recently added papers (`GET /api/me/home`).
+
 - One library by default: every member has a library from the start
   (`POST /api/libraries/default`), Home shows it as "Papers", the
   which-library choices appear only with more than one, and a project's
