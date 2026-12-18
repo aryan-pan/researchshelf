@@ -85,8 +85,6 @@ Prefer containers or a checkout? See [Install](#install).
   diagram and a literature matrix.
 - **A research notebook** and a claim ledger that link back to the papers
   and highlights behind them.
-- **Run the lab in a project**: a task board, thesis milestones with
-  supervisor sign-off, a journal club with RSVPs, and a wiki.
 
 ### Own it
 
