@@ -1,11 +1,13 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
-import { api, pollJob } from '../api.js'
+import { api, apiForm, pollJob } from '../api.js'
 import { renderMarkdown } from '../markdown.js'
 
 const props = defineProps({
   paperId: { type: [Number, String], required: true },
-  quote: { type: String, required: true },
+  quote: { type: String, default: '' },
+  // A boxed area (a figure, a chart) to explain instead of a passage.
+  image: { type: Blob, default: null },
   page: { type: Number, default: null },
   x: { type: Number, default: 0 },
   y: { type: Number, default: 0 },
@@ -17,7 +19,8 @@ const MODES = [
   { id: 'define', label: 'Define' },
   { id: 'simplify', label: 'Simplify' },
   { id: 'translate', label: 'Translate' },
-]
+].filter((m) => !props.image || ['explain', 'simplify'].includes(m.id))
+const thumb = props.image ? URL.createObjectURL(props.image) : ''
 const LANG_KEY = 'rs_explain_language'
 
 function defaultLanguage() {
@@ -63,7 +66,7 @@ async function ask(m) {
   const mine = ++run
   busy.value = true
   try {
-    const job = await api(`/api/papers/${props.paperId}/explain`, {
+    const job = props.image ? await askAboutArea(m) : await api(`/api/papers/${props.paperId}/explain`, {
       method: 'POST',
       body: { text: props.quote, mode: m, page: props.page, language: language.value },
     })
@@ -76,6 +79,14 @@ async function ask(m) {
   } finally {
     if (mine === run) busy.value = false
   }
+}
+
+function askAboutArea(m) {
+  const form = new FormData()
+  form.append('file', props.image, 'area.png')
+  form.append('mode', m)
+  if (props.page) form.append('page', String(props.page))
+  return apiForm(`/api/papers/${props.paperId}/explain-area`, form)
 }
 
 async function copyAnswer() {
@@ -95,11 +106,12 @@ onMounted(() => {
 onBeforeUnmount(() => {
   alive = false
   window.removeEventListener('keydown', onKey)
+  if (thumb) URL.revokeObjectURL(thumb)
 })
 </script>
 
 <template>
-  <div class="explain card" :style="style" role="dialog" aria-label="Explain the selection">
+  <div class="explain card" :style="style" role="dialog" :aria-label="image ? 'Explain the selected area' : 'Explain the selection'">
     <div class="explain-head">
       <div class="modes" role="tablist">
         <button
@@ -114,7 +126,8 @@ onBeforeUnmount(() => {
       <input id="explain-lang" v-model="language" maxlength="60" class="lang-input" />
       <button class="btn small-btn">Go</button>
     </form>
-    <blockquote class="quote muted small">{{ quote.length > 220 ? quote.slice(0, 220) + '…' : quote }}</blockquote>
+    <img v-if="image" :src="thumb" class="area" alt="The area you selected" />
+    <blockquote v-else class="quote muted small">{{ quote.length > 220 ? quote.slice(0, 220) + '…' : quote }}</blockquote>
     <div class="explain-body" aria-live="polite">
       <p v-if="busy" class="muted small thinking">Thinking…</p>
       <p v-else-if="error" class="error-text small" role="alert">{{ error }}</p>
@@ -141,6 +154,10 @@ onBeforeUnmount(() => {
   box-sizing: border-box;
 }
 .explain-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.area {
+  align-self: flex-start; max-width: 100%; max-height: 110px; object-fit: contain;
+  border: 1px solid var(--border); border-radius: var(--radius-sm); background: #fff;
+}
 .modes { display: flex; gap: 2px; background: var(--surface-2); border-radius: var(--radius-sm); padding: 2px; }
 .mode {
   border: 0; background: transparent; color: var(--text-2); font-size: 12.5px;

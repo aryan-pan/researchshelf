@@ -1,6 +1,8 @@
 """“Explain this” in the reader: a passage the reader selected, explained,
 defined, simplified or translated by the caller's model, grounded in the
-text around it on the same page."""
+text around it on the same page; or an area they boxed (a figure, a chart,
+a diagram), explained from its image and the page's text by a model that
+reads images."""
 
 from pathlib import Path
 
@@ -37,6 +39,30 @@ TASKS = {
 }
 
 
+AREA_MODES = ("explain", "simplify")
+AREA_SYSTEM = (
+    "You help a researcher read a paper. You get an image of an area they boxed "
+    "on a page (a figure, chart, diagram, table or equation), the text of that "
+    "page, and a task. Say what the image itself shows, and use the page's text "
+    "(the caption, the sentences that discuss it) for what its axes, symbols, "
+    "colours and panels mean and what the authors conclude from it. Keep to a few "
+    "short paragraphs or a short list. Read values off the image only as "
+    "precisely as it allows, and say when something can't be made out or the "
+    "text doesn't cover it. Write mathematics in plain Unicode, not LaTeX. No "
+    "preamble."
+)
+AREA_TASKS = {
+    "explain": (
+        "Explain what this shows, how to read it, and the point the authors make "
+        "with it."
+    ),
+    "simplify": (
+        "Explain this to a reader new to the field: what is being shown, and the "
+        "one or two things to take away from it."
+    ),
+}
+
+
 def page_context(db: Session, paper: Paper, data_dir: Path, page: int | None) -> str:
     """Text of the selection's page and its neighbours, up to the budget."""
     chunks = semantic.ensure_chunks(db, paper, data_dir)
@@ -66,3 +92,12 @@ def explain(
         + f"Selected passage:\n\n{selection[:MAX_SELECTION]}\n\nTask: {task}"
     )
     return llm.complete(conf, SYSTEM, prompt).strip()
+
+
+def explain_area(conf: dict, title: str, png: bytes, context: str, mode: str) -> str:
+    prompt = (
+        f"Paper: {title}\n\n"
+        + (f"Text of the page:\n\n{context}\n\n" if context else "")
+        + f"Task: {AREA_TASKS[mode]}"
+    )
+    return llm.complete(conf, AREA_SYSTEM, prompt, image=png).strip()

@@ -533,7 +533,10 @@ supported route.
 **Explain this**: selecting text in the reader offers ✨ Explain when a
 model is available to the reader (it is not shown otherwise). A small card
 explains, defines, simplifies or translates the selection, grounded in the
-text of its page and the neighbouring pages; answers are not stored.
+text of its page and the neighbouring pages; answers are not stored. A boxed
+area (a figure, chart or diagram, drawn with the area tool) can be explained
+or simplified the same way: its snapshot goes to the model with the page's
+text, so the model needs to read images.
 
 ```
 GET    /api/me/ai                        what powers my AI features, what I may connect, my connection
@@ -544,6 +547,7 @@ POST   /api/me/ai/chatgpt/start          {url, redirect_uri, automatic} to open 
 POST   /api/me/ai/chatgpt/finish         {url}: the address the sign-in ended on
 GET    /api/me/ai/chatgpt/models         models my plan may use
 POST   /api/papers/{id}/explain          202 job: {text, mode, page, language} → {answer}
+POST   /api/papers/{id}/explain-area     202 job: PNG snapshot + mode (explain|simplify), page → {answer}
 GET    /api/papers/{id}/text             reflowable text: {pages: [{page, paragraphs}]}
 POST   /api/papers/{id}/citation-contexts  202 job: {classify} → {items, classified}
 POST   /api/libraries/{id}/clips         editor: save a web page {url, title, text, selection, …}

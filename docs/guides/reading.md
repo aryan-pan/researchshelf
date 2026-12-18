@@ -53,6 +53,11 @@ rewritten for a newcomer, or translated. The answer draws on the text
 around the selection and isn't saved; Esc closes it. The button appears
 only when an AI model is available to you — the server's, or your own.
 
+Figures work too: switch on the area tool (**▭**), drag a box around a
+figure, chart or diagram, and choose **✨ Explain**. The model sees the
+boxed area together with the page's text, so it can use the caption; it
+needs to be a model that reads images.
+
 ### Using your own model
 
 Under **Settings → AI connection** you can use your own model for your

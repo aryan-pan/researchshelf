@@ -123,6 +123,42 @@ def test_transcribe_area(client: TestClient, admin_token: str, tmp_path: Path, m
     assert report["ok"] is False and "no table" in report["error"]
 
 
+def test_explain_area(client: TestClient, admin_token: str, tmp_path: Path, monkeypatch):
+    _, paper = _paper(client, admin_token, tmp_path)
+    url = f"/api/papers/{paper['id']}/explain-area"
+
+    def post(mode="explain", data=PNG, token=admin_token):
+        return client.post(url, files={"file": ("a.png", data, "image/png")},
+                           data={"mode": mode, "page": "1"}, headers=auth(token))
+
+    assert post().status_code == 422
+    client.put("/api/server-settings",
+               json={"llm_provider": "anthropic", "llm_api_key": "sk-ant-test"},
+               headers=auth(admin_token))
+    assert post(mode="translate").status_code == 422
+    assert post(data=b"GIF89a").status_code == 422
+    outsider = create_member(client, admin_token, "out@lab.edu")
+    assert post(token=outsider).status_code == 404
+
+    seen = []
+
+    def fake(chat, params, timeout):
+        seen.append(params)
+        return {"text": "Attention weights fall off with distance.", "stop_reason": "end_turn"}
+
+    monkeypatch.setattr(llm, "_anthropic_message", fake)
+    report = wait_job(client, admin_token, post().json())
+    assert report["ok"] and report["answer"] == "Attention weights fall off with distance."
+    assert report["model"]
+    image, prompt = seen[0]["messages"][0]["content"]
+    assert image["type"] == "image" and image["source"]["media_type"] == "image/png"
+    # The page's own text goes along, for the caption and the discussion.
+    assert "square root of d_k" in prompt["text"] and "how to read it" in prompt["text"]
+
+    wait_job(client, admin_token, post("simplify").json())
+    assert "new to the field" in seen[1]["messages"][0]["content"][1]["text"]
+
+
 def test_images_reach_openai_and_ollama(monkeypatch):
     sent = []
 

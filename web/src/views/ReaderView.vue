@@ -60,7 +60,7 @@ const replyText = ref({})
 const popover = ref(null) // {x, y, page, rects, quote, mode, text}
 // “Explain this”: offered only when an AI model is available to this reader.
 const aiReady = ref(false)
-const explaining = ref(null) // {quote, page, x, y}
+const explaining = ref(null) // {quote | image, page, x, y, key}
 const transcribing = ref(null) // {image, target, x, y}
 const textMode = ref(false)
 
@@ -882,7 +882,16 @@ async function toggleTextMode() {
 function explainSelection() {
   const draft = popover.value
   if (!draft?.quote) return
-  explaining.value = { quote: draft.quote, page: draft.page, x: draft.x, y: draft.y }
+  explaining.value = { quote: draft.quote, page: draft.page, x: draft.x, y: draft.y, key: draft.quote }
+  popover.value = null
+}
+
+async function explainArea() {
+  const draft = popover.value
+  if (!draft?.rects?.length) return
+  const image = await cropArea(draft.page, draft.rects[0])
+  if (!image) return
+  explaining.value = { image, page: draft.page, x: draft.x, y: draft.y, key: Date.now() }
   popover.value = null
 }
 
@@ -1269,6 +1278,8 @@ async function setZoom(delta) {
           title="Copy a link that opens the reader at this passage" @click="copyPassageLink"
         >🔗 Link</button>
         <template v-if="aiReady && popover.kind === 'area'">
+          <button class="btn btn-ghost popover-comment" title="Explain the figure, chart or diagram in this area"
+            @click="explainArea">✨ Explain</button>
           <button class="btn btn-ghost popover-comment" title="Transcribe the equation in this area into LaTeX"
             @click="transcribeArea('latex')">∑ LaTeX</button>
           <button class="btn btn-ghost popover-comment" title="Transcribe the table in this area into CSV"
@@ -1293,7 +1304,8 @@ async function setZoom(delta) {
       :target="transcribing.target" :x="transcribing.x" :y="transcribing.y" @close="transcribing = null"
     />
     <ExplainCard
-      v-if="explaining" :key="explaining.quote" :paper-id="Number(id)" :quote="explaining.quote"
+      v-if="explaining" :key="explaining.key" :paper-id="Number(id)" :quote="explaining.quote || ''"
+      :image="explaining.image || null"
       :page="explaining.page" :x="explaining.x" :y="explaining.y" @close="explaining = null"
     />
   </div>
