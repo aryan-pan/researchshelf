@@ -314,29 +314,39 @@ def build_server(
     @mcp.tool()
     async def read_paper_text(
         paper_id: int, first_page: int = 1, last_page: int | None = None,
-        max_chars: int = 30000,
+        max_chars: int = 30000, start_char: int = 0,
     ) -> dict:
         """The paper's text extracted from its PDF, page by page (paragraphs
         rejoined), from first_page to last_page. Long papers are cut at
-        max_chars: continue from next_page. Figures, tables and equations
-        are only in the PDF."""
+        max_chars: continue from next_page, passing next_start_char as
+        start_char when it is not 0 (a page longer than max_chars, as with a
+        scanned paper's text, is cut inside the page). Figures, tables and
+        equations are only in the PDF."""
         pages = (await get(f"/api/papers/{paper_id}/text"))["pages"]
-        out, used, next_page = [], 0, None
+        max_chars = max(1000, max_chars)
+        out, used, next_page, next_start = [], 0, None, 0
         for entry in pages:
             number = entry.get("page") or 1
             if number < first_page or (last_page is not None and number > last_page):
                 continue
             text = "\n\n".join(entry["paragraphs"])
-            if out and used + len(text) > max_chars:
+            skipped = max(0, start_char) if not out else 0
+            text = text[skipped:]
+            room = max_chars - used
+            if len(text) > room:
                 next_page = number
+                if not out:
+                    out.append(f"--- page {number} ---\n{text[:room]}")
+                    next_start = skipped + room
                 break
-            out.append(f"--- page {number} ---\n{text[:max_chars]}")
+            out.append(f"--- page {number} ---\n{text}")
             used += len(text)
         return {
             "paper_id": paper_id,
             "pages": len(pages),
             "text": "\n\n".join(out) or "(No extractable text on these pages.)",
             "next_page": next_page,
+            "next_start_char": next_start,
         }
 
     @mcp.tool()

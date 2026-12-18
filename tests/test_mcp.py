@@ -6,7 +6,7 @@ import pytest
 from conftest import make_text_pdf
 from fastapi.testclient import TestClient
 
-from researchshelf import llm, mcp_server
+from researchshelf import llm, mcp_server, readerview
 from researchshelf.config import Settings
 from researchshelf.main import create_app
 
@@ -281,6 +281,22 @@ async def test_reading_linking_editing_and_undo(mcp_setup, monkeypatch):
     text = unwrap(await mcp.call_tool("read_paper_text", {"paper_id": paper["id"]}))
     assert "--- page 1 ---" in text["text"] and "quadratic cost" in text["text"]
     assert text["next_page"] is None
+
+    # One page longer than the limit (a scanned paper's text) is read in parts.
+    long = "word " * 600
+    real_page_texts = readerview.page_texts
+    monkeypatch.setattr(readerview, "page_texts",
+                        lambda paper, data_dir: [{"page": None, "paragraphs": [long]}])
+    args = {"paper_id": paper["id"], "max_chars": 1000}
+    first = unwrap(await mcp.call_tool("read_paper_text", args))
+    assert first["next_page"] == 1 and first["next_start_char"] == 1000
+    parts = [first["text"].split("\n", 1)[1]]
+    while first["next_page"]:
+        first = unwrap(await mcp.call_tool("read_paper_text", {
+            **args, "first_page": first["next_page"], "start_char": first["next_start_char"]}))
+        parts.append(first["text"].split("\n", 1)[1])
+    assert "".join(parts) == long
+    monkeypatch.setattr(readerview, "page_texts", real_page_texts)
 
     linked = unwrap(await mcp.call_tool(
         "link_to_passage", {"paper_id": paper["id"], "quote": "LSH attention reduces the"}))
