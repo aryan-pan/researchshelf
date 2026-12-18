@@ -413,7 +413,10 @@ def test_tectonic_runs_in_the_macos_sandbox(tmp_path: Path, monkeypatch):
     assert profile[1:4] == ["(allow default)", "(deny file-write*)", "(deny file-read-data)"]
     own = f'(subpath "{work.resolve()}") (subpath "{(tmp_path / "cache").resolve()}")'
     assert profile[5] == f"(allow file-read* file-write* {own})"
-    assert str(Path.home()) not in profile[4] and '"/Users"' not in profile[4]
+    # The folders above the scratch directory can be listed, never read into.
+    assert f'(literal "{work.resolve().parent}")' in profile[4]
+    assert f'(subpath "{work.resolve().parent}")' not in profile[4]
+    assert f'(subpath "{Path.home()}")' not in profile[4]
     assert '(subpath "/opt/homebrew/lib")' in profile[4]
     assert all("file-write" not in line or line in (profile[2], profile[5], profile[6])
                for line in profile)

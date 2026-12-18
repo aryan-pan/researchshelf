@@ -262,6 +262,10 @@ def macos_profile(binary: str, cache: str, workdir: str) -> str:
     if Path(binary).parent.name == "bin":
         readable.append(f"(subpath {_quoted(str(libraries))})")
     own = f"(subpath {_quoted(workdir)}) (subpath {_quoted(cache)})"
+    # Finding its own working directory makes a program list the folders
+    # above it; that takes the folders themselves, not what else is in them.
+    above = sorted({str(parent) for path in (workdir, cache) for parent in Path(path).parents})
+    readable += [f"(literal {_quoted(path)})" for path in above if path != "/"]
     return "\n".join([
         "(version 1)",
         "(allow default)",
