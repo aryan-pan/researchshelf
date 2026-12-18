@@ -420,10 +420,23 @@ async function createProject() {
       </form>
     </Modal>
   </div>
+  <div v-else class="home" aria-busy="true" aria-label="Loading your shelf">
+    <div class="skeleton-block sk-search"></div>
+    <div v-for="row in 3" :key="row" class="sk-section">
+      <div class="skeleton-block sk-title"></div>
+      <div class="grid">
+        <div v-for="tile in 3 - (row % 2)" :key="tile" class="skeleton-block sk-tile"></div>
+      </div>
+    </div>
+  </div>
 </template>
 
 <style scoped>
 .home { display: flex; flex-direction: column; gap: 34px; }
+.sk-search { width: min(640px, 100%); height: 52px; margin: 6px auto 0; border-radius: 999px; }
+.sk-section { display: flex; flex-direction: column; gap: 14px; }
+.sk-title { width: 120px; height: 14px; border-radius: 6px; }
+.sk-tile { height: 92px; }
 .home-search {
   position: relative; width: min(640px, 100%); margin: 6px auto 0;
 }

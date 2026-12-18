@@ -1855,6 +1855,12 @@ many cite them and added by identifier in one click).
   whole project, answered from retrieved passages with page-level
   citations (embeddings optional; keyword retrieval without them).
 
+- One library by default: every member has a library from the start
+  (`POST /api/libraries/default`), Home shows it as "Papers", the
+  which-library choices appear only with more than one, and a project's
+  Add papers dialog uploads or fetches into the library and the project
+  together. Separate libraries remain for separate folders or members.
+
 - Project tools by choice: a new project shows Papers, Inbox, Graph and
   Write; the other tools are switched on per project (settings, with
   starting sets, or the ＋ menu) and stay visible once they hold something.

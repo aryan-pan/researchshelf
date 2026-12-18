@@ -10,6 +10,10 @@ A project is a workspace around one research question:
 - **manuscripts** — the Write tab holds LaTeX drafts attached to the
   project.
 
+**Add papers** in a project takes a DOI, arXiv id or link, or PDFs you
+upload, and files them in your library and the project in one go; below
+that it lists papers you already have.
+
 A new project shows only a few tabs: Papers, Inbox, Graph and Write. The
 other tools (Notebook, Matrix, Claims, Review, Meta-analysis, Risk of
 bias) are under the **＋** after the tabs, and in **⚙ Settings → Tools**,
