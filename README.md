@@ -93,8 +93,9 @@ Prefer containers or a checkout? See [Install](#install).
   or as a digest.
 - **Systematic reviews**: protocol, blind two-reviewer screening, a PRISMA
   diagram and a literature matrix.
-- **Evidence synthesis**: meta-analyses with forest plots, and
-  dual-reviewer risk of bias (RoB 2, ROBINS-I).
+- **Evidence synthesis**: meta-analyses with forest plots, dual-reviewer
+  risk of bias (RoB 2, ROBINS-I, QUADAS-2), GRADE certainty ratings and a
+  PRISMA-S search log.
 - **A research notebook** and a claim ledger that link back to the papers
   and highlights behind them.
 

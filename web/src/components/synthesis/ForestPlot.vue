@@ -13,18 +13,21 @@ const PLOT_X = LABEL_W + 10
 const PLOT_W = 330
 const TEXT_X = PLOT_X + PLOT_W + 18
 const WEIGHT_X = W - 50
-const ROB_COLORS = { low: '#2f9e44', some: '#f08c00', moderate: '#f08c00', high: '#e03131', serious: '#e03131', critical: '#862e9c' }
+const ROB_COLORS = { low: '#2f9e44', low_ex: '#74b816', some: '#f08c00', moderate: '#f08c00', unclear: '#f08c00', high: '#e03131', serious: '#e03131', critical: '#862e9c' }
+const TAU2 = { reml: 'REML', pm: 'Paule–Mandel', dl: 'DerSimonian–Laird' }
 
 const rows = computed(() => props.analysis.studies.filter((s) => s.estimate !== null))
 const pooled = computed(() => props.analysis.pooled)
 const ratio = computed(() => props.analysis.ratio)
 const hasRob = computed(() => rows.value.some((s) => s.rob))
-const height = computed(() => 60 + (rows.value.length + (pooled.value ? 2 : 0)) * ROW + 50)
+const hasPi = computed(() => pooled.value?.pi_lower != null)
+const height = computed(() => 60 + (rows.value.length + (pooled.value ? 2 : 0)) * ROW + 50 + (hasPi.value ? 20 : 0) + (pooled.value ? 14 : 0))
 
 const t = (v) => (ratio.value ? Math.log(v) : v)
 const domain = computed(() => {
   const values = rows.value.flatMap((s) => [t(s.lower), t(s.upper)])
   if (pooled.value) values.push(t(pooled.value.lower), t(pooled.value.upper))
+  if (hasPi.value) values.push(t(pooled.value.pi_lower), t(pooled.value.pi_upper))
   values.push(0)
   let lo = Math.min(...values)
   let hi = Math.max(...values)
@@ -116,10 +119,24 @@ defineExpose({ download })
         <polygon :points="diamond" fill="#4263eb" />
         <text :x="TEXT_X" :y="pooledY + 4" font-weight="600" fill="#222">{{ ci(pooled) }}</text>
         <text :x="WEIGHT_X" :y="pooledY + 4" text-anchor="end" fill="#555">100%</text>
-        <text x="8" :y="pooledY + 22" fill="#555" font-size="11">
+        <g v-if="hasPi">
+          <text x="8" :y="pooledY + 24" fill="#555" font-size="11">95% prediction interval</text>
+          <line :x1="Math.max(PLOT_X, x(pooled.pi_lower))" :x2="Math.min(PLOT_X + PLOT_W, x(pooled.pi_upper))"
+            :y1="pooledY + 20" :y2="pooledY + 20" stroke="#4263eb" stroke-width="2" />
+          <line v-for="end in [pooled.pi_lower, pooled.pi_upper]" :key="end" :x1="x(end)" :x2="x(end)"
+            :y1="pooledY + 15" :y2="pooledY + 25" stroke="#4263eb" stroke-width="2" />
+          <text :x="TEXT_X" :y="pooledY + 24" fill="#555" font-size="11">[{{ fmt(pooled.pi_lower) }}, {{ fmt(pooled.pi_upper) }}]</text>
+        </g>
+        <text x="8" :y="pooledY + (hasPi ? 42 : 22)" fill="#555" font-size="11">
           Heterogeneity: I² = {{ pooled.i2.toFixed(0) }}%, τ² = {{ pooled.tau2.toFixed(3) }},
           Q = {{ pooled.q.toFixed(2) }} (df {{ pooled.df }}, p = {{ pooled.q_p < 0.001 ? '< 0.001' : pooled.q_p.toFixed(3) }});
           overall effect p = {{ pooled.p < 0.001 ? '< 0.001' : pooled.p.toFixed(3) }}
+        </text>
+        <text x="8" :y="pooledY + (hasPi ? 56 : 36)" fill="#555" font-size="11">
+          <template v-if="pooled.pooling === 'mh'">Mantel–Haenszel, fixed effect</template>
+          <template v-else-if="pooled.pooling === 'peto'">Peto, fixed effect</template>
+          <template v-else-if="analysis.model === 'random'">Inverse variance, random effects, τ² by {{ TAU2[pooled.tau2_method] }}<template v-if="pooled.ci_method === 'hksj'">, Hartung–Knapp–Sidik–Jonkman CI (t, df {{ pooled.t_df }})</template></template>
+          <template v-else>Inverse variance, fixed effect</template>
         </text>
       </g>
 

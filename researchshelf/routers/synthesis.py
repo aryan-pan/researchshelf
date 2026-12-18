@@ -7,11 +7,11 @@ import io
 import json
 
 from fastapi import APIRouter, Depends, HTTPException
-from fastapi.responses import PlainTextResponse
+from fastapi.responses import HTMLResponse, PlainTextResponse, Response
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from .. import review, synthesis
+from .. import grade, review, richtext, synthesis
 from ..deps import (
     accessible_library_ids,
     get_current_user,
@@ -21,6 +21,7 @@ from ..deps import (
 )
 from ..models import (
     ROLE_ORDER,
+    GradeAssessment,
     MetaAnalysis,
     MetaStudy,
     Paper,
@@ -31,6 +32,7 @@ from ..models import (
     User,
 )
 from ..schemas import (
+    GradeIn,
     MetaAnalysisIn,
     MetaAnalysisPatch,
     MetaStudyIn,
@@ -122,11 +124,20 @@ def _finals(db: Session, user: User, project: Project, tool: str) -> dict[int, d
     return {paper_id: final for paper_id, final in finals.items() if paper_id in seen}
 
 
+def _rob_overall(db: Session, user: User, project: Project) -> dict[int, str]:
+    """Each paper's final overall risk of bias, from whichever tool judged
+    it, as far as the caller may see it."""
+    rob: dict[int, str] = {}
+    for tool in synthesis.ROB_TOOLS:
+        for pid, final in _finals(db, user, project, tool).items():
+            if final["overall"]:
+                rob[pid] = final["overall"]
+    return rob
+
+
 def _out(db: Session, user: User, project: Project, analysis: MetaAnalysis) -> dict:
     papers = _study_papers(db, user, project)
-    finals = _finals(db, user, project, "rob2")
-    finals.update(_finals(db, user, project, "robins_i"))
-    rob = {pid: f["overall"] for pid, f in finals.items() if f["overall"]}
+    rob = _rob_overall(db, user, project)
     titles = _titles(papers)
     others = _Papers(db, user)
     for row in db.scalars(select(MetaStudy.paper_id).where(MetaStudy.analysis_id == analysis.id)):
@@ -149,6 +160,7 @@ def list_analyses(project_id: int, db: Session = Depends(get_db),
         "papers": _study_papers(db, user, project),
         "measures": [{"id": k, "label": v["label"], "data": v["data"], "ratio": v["ratio"]}
                      for k, v in synthesis.MEASURES.items()],
+        "docx": richtext.docx_available(),
     }
 
 
@@ -156,9 +168,12 @@ def list_analyses(project_id: int, db: Session = Depends(get_db),
 def create_analysis(project_id: int, body: MetaAnalysisIn, db: Session = Depends(get_db),
                     user: User = Depends(get_current_user)):
     project = get_project_with_role(db, user, project_id, Role.editor)
+    methods = {k: getattr(body, k) for k in ("tau2_method", "hksj", "pooling")}
     analysis = MetaAnalysis(project_id=project.id, created_by=user.id,
-                            **body.model_dump())
+                            **body.model_dump(exclude=set(methods)))
     db.add(analysis)
+    db.flush()
+    synthesis.set_methods(db, analysis, **methods)
     db.commit()
     return _out(db, user, project, analysis)
 
@@ -167,8 +182,14 @@ def create_analysis(project_id: int, body: MetaAnalysisIn, db: Session = Depends
 def update_analysis(analysis_id: int, body: MetaAnalysisPatch, db: Session = Depends(get_db),
                     user: User = Depends(get_current_user)):
     analysis, project = _analysis(db, user, analysis_id, Role.editor)
-    for key, value in body.model_dump(exclude_unset=True).items():
+    changes = body.model_dump(exclude_unset=True)
+    methods = {k: changes.pop(k) for k in ("tau2_method", "hksj", "pooling")
+               if changes.get(k) is not None}
+    changes = {k: v for k, v in changes.items() if v is not None}
+    for key, value in changes.items():
         setattr(analysis, key, value)
+    if methods:
+        synthesis.set_methods(db, analysis, **methods)
     db.commit()
     return _out(db, user, project, analysis)
 
@@ -235,12 +256,85 @@ def studies_csv(analysis_id: int, db: Session = Depends(get_db),
         "Content-Disposition": f'attachment; filename="meta-analysis-{analysis.id}.csv"'})
 
 
+# ---------------------------------------------------------------- GRADE
+
+
+def _grade(db: Session, analysis: dict) -> dict:
+    return grade.assessment_out(grade.row_for(db, analysis["id"]), analysis)
+
+
+@router.get("/meta-analyses/{analysis_id}/grade")
+def get_grade(analysis_id: int, db: Session = Depends(get_db),
+              user: User = Depends(get_current_user)):
+    analysis, project = _analysis(db, user, analysis_id, Role.viewer)
+    return _grade(db, _out(db, user, project, analysis))
+
+
+@router.put("/meta-analyses/{analysis_id}/grade")
+def put_grade(analysis_id: int, body: GradeIn, db: Session = Depends(get_db),
+              user: User = Depends(get_current_user)):
+    """Save the GRADE rating. Domains left out of ``ratings`` keep following
+    the suggestion worked out from the analysis."""
+    analysis, project = _analysis(db, user, analysis_id, Role.editor)
+    row = grade.row_for(db, analysis.id)
+    if row is None:
+        row = GradeAssessment(analysis_id=analysis.id)
+        db.add(row)
+    row.start = body.start
+    row.ratings_json = json.dumps(grade.clean_ratings(body.ratings))
+    row.importance = body.importance
+    row.comment = body.comment.strip()
+    row.updated_by = user.id
+    db.commit()
+    return _grade(db, _out(db, user, project, analysis))
+
+
+def _sof(db: Session, user: User, project: Project) -> tuple[list[dict], str]:
+    rows = db.scalars(select(MetaAnalysis).where(MetaAnalysis.project_id == project.id)
+                      .order_by(MetaAnalysis.id)).all()
+    analyses = [_out(db, user, project, a) for a in rows]
+    grades = {a["id"]: _grade(db, a) for a in analyses}
+    protocol = review.protocol_for(db, project.id)
+    return grade.sof_rows(analyses, grades), (protocol.question if protocol else "") or ""
+
+
+@router.get("/projects/{project_id}/summary-of-findings")
+def summary_of_findings(project_id: int, db: Session = Depends(get_db),
+                        user: User = Depends(get_current_user)):
+    project = get_project_with_role(db, user, project_id, Role.viewer)
+    rows, question = _sof(db, user, project)
+    return {"rows": rows, "question": question, "docx": richtext.docx_available()}
+
+
+@router.get("/projects/{project_id}/summary-of-findings.html", response_class=HTMLResponse)
+def summary_of_findings_html(project_id: int, db: Session = Depends(get_db),
+                             user: User = Depends(get_current_user)):
+    project = get_project_with_role(db, user, project_id, Role.viewer)
+    rows, question = _sof(db, user, project)
+    return HTMLResponse(grade.sof_html(project.name, question, rows), headers={
+        "Content-Disposition": 'attachment; filename="summary-of-findings.html"'})
+
+
+@router.get("/projects/{project_id}/summary-of-findings.docx")
+def summary_of_findings_docx(project_id: int, db: Session = Depends(get_db),
+                             user: User = Depends(get_current_user)):
+    project = get_project_with_role(db, user, project_id, Role.viewer)
+    if not richtext.docx_available():
+        raise HTTPException(422, "Word export needs the optional python-docx package "
+                                 "(pip install \"researchshelf[docx]\"). The HTML table "
+                                 "opens in Word too.")
+    rows, question = _sof(db, user, project)
+    return Response(grade.sof_docx(project.name, question, rows), headers={
+        "Content-Disposition": 'attachment; filename="summary-of-findings.docx"'},
+        media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document")
+
+
 # ---------------------------------------------------------------- risk of bias
 
 
 def _tool(tool: str) -> str:
     if tool not in synthesis.ROB_TOOLS:
-        raise HTTPException(422, "tool must be rob2 or robins_i")
+        raise HTTPException(422, "tool must be one of " + ", ".join(synthesis.ROB_TOOLS))
     return tool
 
 

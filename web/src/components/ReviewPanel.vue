@@ -3,6 +3,7 @@
 // dual-reviewer conflicts) and the PRISMA flow.
 import { computed, onMounted, ref, watch } from 'vue'
 import { api, downloadText, reportError } from '../api.js'
+import SearchLog from './SearchLog.vue'
 
 const props = defineProps({ projectId: { type: [Number, String], required: true } })
 const emit = defineEmits(['changed'])
@@ -20,6 +21,7 @@ const protocolSaved = ref(false)
 const protocolError = ref('')
 
 const canScreen = computed(() => overview.value?.can_screen)
+const loggedTotal = computed(() => (prisma.value?.sources || []).reduce((n, src) => n + src.records, 0))
 const reasons = computed(() => overview.value?.protocol.exclusion_reasons || [])
 
 async function loadOverview() {
@@ -184,20 +186,24 @@ function prismaSvg() {
   )
   const reasonsLines = p.fulltext_exclusion_reasons.map((r) => `  ${r.reason} (n = ${r.count})`)
   const exH = Math.max(60, 40 + reasonsLines.length * 18)
-  box(20, 20, 320, 60, [`Records identified (n = ${p.identified})`, p.from_other_sources ? `incl. other sources (n = ${p.from_other_sources})` : ''])
+  const sourceLines = p.sources.map((s) => `  ${s.source} (n = ${s.records})`)
+  const idH = Math.max(60, 40 + sourceLines.length * 18 + (p.from_other_sources ? 18 : 0))
+  box(20, 20, 320, idH, [`Records identified (n = ${p.identified})`, ...sourceLines, p.from_other_sources ? `incl. other sources (n = ${p.from_other_sources})` : ''])
   box(380, 20, 320, 60, [`Duplicates removed (n = ${p.duplicates_removed})`])
   arrow(340, 50, 380, 50)
-  box(20, 120, 320, 60, [`Records screened (n = ${p.screened})`])
-  box(380, 120, 320, 60, [`Records excluded (n = ${p.screen_excluded})`])
-  arrow(180, 80, 180, 120)
-  arrow(340, 150, 380, 150)
-  box(20, 220, 320, 60, [`Full texts assessed for eligibility (n = ${p.fulltext_assessed})`])
-  box(380, 220, 320, exH, [`Full texts excluded (n = ${p.fulltext_excluded})`, ...reasonsLines])
-  arrow(180, 180, 180, 220)
-  arrow(340, 250, 380, 250)
-  const incY = Math.max(320, 220 + exH + 30)
+  const y1 = idH + 60
+  box(20, y1, 320, 60, [`Records screened (n = ${p.screened})`])
+  box(380, y1, 320, 60, [`Records excluded (n = ${p.screen_excluded})`])
+  arrow(180, idH + 20, 180, y1)
+  arrow(340, y1 + 30, 380, y1 + 30)
+  const y2 = y1 + 100
+  box(20, y2, 320, 60, [`Full texts assessed for eligibility (n = ${p.fulltext_assessed})`])
+  box(380, y2, 320, exH, [`Full texts excluded (n = ${p.fulltext_excluded})`, ...reasonsLines])
+  arrow(180, y1 + 60, 180, y2)
+  arrow(340, y2 + 30, 380, y2 + 30)
+  const incY = Math.max(y2 + 100, y2 + exH + 30)
   box(20, incY, 320, 60, [`Studies included in review (n = ${p.included})`])
-  arrow(180, 280, 180, incY)
+  arrow(180, y2 + 60, 180, incY)
   const H = incY + 80
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">` +
     '<defs><marker id="a" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L8,3 L0,6 z" fill="#333"/></marker></defs>' +
@@ -225,6 +231,10 @@ function downloadPrisma() {
           <span v-if="prisma && (prisma.conflicts.ta + prisma.conflicts.ft)" class="count highlight">
             {{ prisma.conflicts.ta + prisma.conflicts.ft }}
           </span>
+        </button>
+        <button class="chip" :class="{ active: view === 'searches' }" @click="view = 'searches'">
+          Searches
+          <span v-if="prisma?.pending_duplicates" class="count highlight" title="Probable duplicates to check">{{ prisma.pending_duplicates }}</span>
         </button>
         <button class="chip" :class="{ active: view === 'prisma' }" @click="view = 'prisma'">PRISMA</button>
       </div>
@@ -266,7 +276,7 @@ function downloadPrisma() {
       </label>
       <div class="pico">
         <div>
-          <label for="rv-dup">Duplicates removed before screening</label>
+          <label for="rv-dup">Other duplicates removed before screening</label>
           <input id="rv-dup" v-model="protocolForm.duplicates_removed" type="number" min="0" :readonly="!canScreen" />
         </div>
         <div>
@@ -274,6 +284,7 @@ function downloadPrisma() {
           <input id="rv-other" v-model="protocolForm.records_other_sources" type="number" min="0" :readonly="!canScreen" />
         </div>
       </div>
+      <p class="muted small hint">For searches handled outside ResearchShelf. Searches imported or logged under Searches are counted on their own.</p>
       <p v-if="protocolError" class="error-text">{{ protocolError }}</p>
       <div v-if="canScreen" class="actions">
         <span v-if="protocolSaved" class="muted small">Saved</span>
@@ -362,11 +373,25 @@ function downloadPrisma() {
       </ul>
     </template>
 
+    <SearchLog v-else-if="view === 'searches'" :project-id="projectId" :can-edit="canScreen"
+      @changed="loadPrisma().catch(() => {}); loadScreening().catch(() => {}); emit('changed')" />
+
     <!-- PRISMA -->
     <section v-else-if="view === 'prisma' && prisma" class="prisma card">
       <div class="prisma-flow">
-        <div class="pbox">Records identified<b>{{ prisma.identified }}</b><span v-if="prisma.from_other_sources" class="muted small">incl. {{ prisma.from_other_sources }} from other sources</span></div>
-        <div class="pside">Duplicates removed<b>{{ prisma.duplicates_removed }}</b></div>
+        <div class="pbox">Records identified<b>{{ prisma.identified }}</b>
+          <ul v-if="prisma.sources.length" class="small sources">
+            <li v-for="s in prisma.sources" :key="s.source">{{ s.source }}: {{ s.records }}</li>
+          </ul>
+          <span v-if="prisma.from_other_sources" class="muted small">incl. {{ prisma.from_other_sources }} from other sources</span>
+          <span v-if="loggedTotal > prisma.identified" class="small mismatch">
+            The logged searches found {{ loggedTotal }} records but {{ prisma.identified }} are in the review.
+            Import the remaining exports under Searches so the counts add up.
+          </span>
+        </div>
+        <div class="pside">Duplicates removed<b>{{ prisma.duplicates_removed }}</b>
+          <span v-if="prisma.pending_duplicates" class="small">{{ prisma.pending_duplicates }} probable {{ prisma.pending_duplicates === 1 ? 'duplicate' : 'duplicates' }} still to check (<a href="#" @click.prevent="view = 'searches'">Searches</a>)</span>
+        </div>
         <div class="pbox">Records screened (title & abstract)<b>{{ prisma.screened }}</b><span v-if="prisma.screen_pending" class="muted small">{{ prisma.screen_pending }} still to settle</span></div>
         <div class="pside">Records excluded<b>{{ prisma.screen_excluded }}</b></div>
         <div class="pbox">Full texts assessed<b>{{ prisma.fulltext_assessed }}</b><span v-if="prisma.fulltext_pending" class="muted small">{{ prisma.fulltext_pending }} still to settle</span></div>
@@ -426,7 +451,9 @@ function downloadPrisma() {
 .pbox b, .pside b { font-size: 1.4rem; }
 .pbox.included { border-color: var(--accent); background: var(--accent-soft); }
 .pside { color: var(--text-2); }
-.pside ul { margin: 4px 0 0; padding-left: 18px; }
+.pside ul, .pbox ul { margin: 4px 0 0; padding-left: 18px; }
+.sources { color: var(--text-2); }
+.mismatch { color: var(--danger); margin-top: 4px; }
 @media (max-width: 600px) {
   .prisma-flow { grid-template-columns: 1fr; }
   .my-label { margin-left: 0; width: 100%; }

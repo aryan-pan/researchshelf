@@ -35,7 +35,7 @@ if (['claims', 'notebook', 'review', 'matrix'].includes(initialTab)) tab.value =
 // Synthesis tools stay out of the tab bar until the project uses them.
 const EXTRA_TOOLS = [
   { id: 'meta', label: '∑ Meta-analysis', hint: 'Pool effect sizes across studies, with a forest plot' },
-  { id: 'rob', label: '⚖ Risk of bias', hint: 'RoB 2 or ROBINS-I judgments by independent reviewers, with consensus' },
+  { id: 'rob', label: '⚖ Risk of bias', hint: 'RoB 2, ROBINS-I or QUADAS-2 judgments by independent reviewers, with consensus' },
 ]
 const EXTRA_IDS = EXTRA_TOOLS.map((t) => t.id)
 if (EXTRA_IDS.includes(initialTab)) tab.value = initialTab
