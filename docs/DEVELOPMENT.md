@@ -284,9 +284,13 @@ at the address users open.
 
 ## Current state & where to go next
 
-- Version: see `pyproject.toml`; releases are tagged `v*` by the repo
-  owner (tag pushes are restricted), which triggers `release.yml`
-  (SPA build → wheel/sdist → GitHub release). There is no CI on pushes
+- Version: `researchshelf/__init__.py` is the one place it is written
+  (`pyproject.toml` reads it). To release: set it, add a `## <version>`
+  section at the top of `CHANGELOG.md`, merge, then tag `v<version>` on
+  that commit. The tag triggers `release.yml` (SPA build → wheel/sdist →
+  GitHub release with the changelog section as notes → PyPI), which
+  refuses a tag that differs from the version. Tags are pushed by the
+  repo owner (tag pushes are restricted). There is no CI on pushes
   or pull requests right now: run the test, lint, and build commands
   above locally before pushing.
 - Feature state and roadmap: the **Roadmap** section at the bottom of
