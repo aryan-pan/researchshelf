@@ -448,3 +448,40 @@ def test_api_key_is_masked_for_the_browser_but_used_for_requests(
     # Clearing the field removes the key.
     client.put("/api/server-settings", json={"llm_api_key": ""}, headers=auth(admin_token))
     assert client.get("/api/server-settings", headers=auth(admin_token)).json()["llm_api_key"] == ""
+
+
+def test_draft_sentences_link_to_their_closest_passage(
+    client: TestClient, admin_token: str, tmp_path: Path, monkeypatch
+):
+    from conftest import make_text_pdf, scan
+    from test_api import create_library
+
+    folder = tmp_path / "support"
+    folder.mkdir()
+    make_text_pdf(folder / "a.pdf", "Spindles Paper",
+                  "Sleep spindles predict overnight memory consolidation in older adults. "
+                  "Results replicate across three cohorts.")
+    make_text_pdf(folder / "b.pdf", "Graph Paper", "Graph neural networks fold proteins.")
+    library_id = create_library(client, admin_token, folder)
+    scan(client, admin_token, library_id)
+    papers = _by_title(client.get(f"/api/libraries/{library_id}/papers",
+                                  headers=auth(admin_token)).json())
+    keys = _keys(client, admin_token)
+    a, b = keys[papers["Spindles Paper"]["id"]], keys[papers["Graph Paper"]["id"]]
+    manuscript = _manuscript(client, admin_token, rf"See \cite{{{a}}} and \cite{{{b}}}.")
+    _configure(client, admin_token)
+    monkeypatch.setattr(llm, "_post_json", FakeModel(
+        rf"Sleep spindles predict memory consolidation in older adults \cite{{{a}}}. "
+        rf"Transformers dominate machine translation benchmarks \cite{{{b}}}."))
+    report = _draft(client, admin_token, manuscript)
+    first, second = report["support"]
+    assert first["citekey"] == a and first["supported"] and first["kind"] == "text"
+    assert "Sleep spindles predict overnight memory consolidation" in first["quote"]
+    anchor = client.get(f"/api/anchors/{first['anchor_id']}", headers=auth(admin_token)).json()
+    assert anchor["page"] == 1 and anchor["source"] == "draft"
+    assert second["citekey"] == b and not second["supported"] and second["quote"] is None
+
+    monkeypatch.setattr(llm, "_post_json", FakeModel("NOT_FOUND"))
+    report = _draft(client, admin_token, manuscript)
+    assert report["text"] == "" and "don't support" in report["error"]
+    assert report["support"] == []

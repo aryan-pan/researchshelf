@@ -16,7 +16,7 @@ from pathlib import Path
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
-from . import alerts, fts, readerview, semantic, study
+from . import alerts, anchors, fts, readerview, semantic, study
 from .claims import delete_annotation_evidence, delete_paper_evidence
 from .models import (
     AlertItem,
@@ -112,6 +112,9 @@ def _remember_removal(db: Session, library_id: int, file_sha256: str) -> None:
 
 def delete_paper(db: Session, paper: Paper, data_dir: Path) -> None:
     """Delete a paper and everything that hangs off it. The caller commits."""
+    # journal imports ingest, which imports this module.
+    from . import journal
+
     library = paper.library
     root = Path(library.folder_path).resolve()
     managed = is_managed(library, data_dir)
@@ -180,5 +183,7 @@ def delete_paper(db: Session, paper: Paper, data_dir: Path) -> None:
     alerts.remove_paper(db, paper.id)
     study.remove_paper(db, paper.id)
     readerview.remove_paper(data_dir, paper.id)
+    anchors.remove_paper(db, paper.id)
+    journal.forget_paper(db, library.id, paper.id)
     db.flush()
     db.delete(paper)

@@ -22,7 +22,7 @@ from fastapi.responses import PlainTextResponse
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
-from .. import clipping, fts, integrity, itemtypes, ocr, refimport
+from .. import clipping, fts, integrity, itemtypes, journal, ocr, refimport
 from .. import sync as sync_module
 from .. import watch as watch_module
 from ..bibtex import library_to_bibtex, scoped_bibtex
@@ -1459,6 +1459,10 @@ def merge_duplicates(
     papers = [keep, *merge]
     if any(p is None or p.library_id != library.id for p in papers):
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Paper not in this library")
+    others = ", ".join(journal.paper_title(p) for p in merge)
+    journal.record(db, user, library.id, "merge",
+                   f"Merged {others} into {journal.paper_title(keep)}", {}, [],
+                   undoable=False)
     return merge_papers(db, keep, merge, settings.data_dir)
 
 
@@ -1537,7 +1541,11 @@ def add_paper_to_collection(
         )
     )
     if exists is None:
+        before = journal.snapshot(db, [paper], [f"collection:{collection.id}"])
         db.add(CollectionPaper(collection_id=collection.id, paper_id=paper.id))
+        journal.record(db, user, paper.library_id, "collection",
+                       f"Added {journal.paper_title(paper)} to “{collection.name}”",
+                       before, [paper])
         db.commit()
 
 
@@ -1556,7 +1564,12 @@ def remove_paper_from_collection(
         )
     )
     if link is not None:
+        paper = db.get(Paper, paper_id)
+        before = journal.snapshot(db, [paper], [f"collection:{collection.id}"])
         db.delete(link)
+        journal.record(db, user, paper.library_id, "collection",
+                       f"Removed {journal.paper_title(paper)} from “{collection.name}”",
+                       before, [paper])
         db.commit()
 
 

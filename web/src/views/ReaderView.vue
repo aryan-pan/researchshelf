@@ -105,7 +105,8 @@ onMounted(async () => {
     // A deep link (?page=N&hl=ID, e.g. from a claim's evidence) wins over
     // the saved reading position.
     const savedPage = prefs.value.reader_reopen_last_page ? state?.page : null
-    const startPage = Number(route.query.page) || savedPage || 1
+    await resolvePassage()
+    const startPage = passage.value?.page || Number(route.query.page) || savedPage || 1
     if (route.query.hl) {
       activeId.value = Number(route.query.hl)
       panelOpen.value = window.innerWidth > 760
@@ -142,6 +143,111 @@ onMounted(async () => {
     error.value = e.message || 'Could not load PDF'
   }
 })
+
+/* ---------- show me where: a passage from a link ---------- */
+
+// ?anchor=ID (a kept quote) or ?quote=…[&page=N] (found on the server).
+const passage = ref(null) // {page, quote}
+const passageNote = ref('')
+
+async function resolvePassage() {
+  try {
+    if (route.query.anchor) {
+      const anchor = await api(`/api/anchors/${Number(route.query.anchor)}`)
+      if (anchor.paper_id === Number(props.id) && anchor.page) passage.value = anchor
+    } else if (route.query.quote) {
+      const params = new URLSearchParams({ quote: String(route.query.quote) })
+      if (route.query.page) params.set('page', String(route.query.page))
+      passage.value = await api(`/api/papers/${props.id}/locate?${params}`)
+    }
+  } catch {
+    passageNote.value = "Couldn't find that passage in this paper's text."
+  }
+}
+
+const keyOf = (text) => {
+  const chars = []
+  const where = []
+  for (let i = 0; i < text.length; i++) {
+    for (const c of text[i].normalize('NFKC').toLowerCase()) {
+      if (/[\p{L}\p{N}]/u.test(c)) { chars.push(c); where.push(i) }
+    }
+  }
+  return { key: chars.join(''), where }
+}
+
+// Mark the text-layer spans that hold the passage. Text layers split words
+// differently from the server's extraction, so the match is on letters and
+// digits only, falling back to the passage's first and last words.
+function markPassage(layer, quote) {
+  const nodes = []
+  const walker = document.createTreeWalker(layer, NodeFilter.SHOW_TEXT)
+  let text = ''
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    nodes.push({ node, start: text.length })
+    text += node.textContent
+  }
+  const hay = keyOf(text)
+  const needle = keyOf(quote).key
+  if (needle.length < 8) return false
+  let from = hay.key.indexOf(needle)
+  let to = from + needle.length - 1
+  if (from < 0) {
+    const probe = Math.min(30, Math.floor(needle.length / 3))
+    from = hay.key.indexOf(needle.slice(0, probe))
+    const tail = hay.key.indexOf(needle.slice(-probe), Math.max(0, from))
+    if (from < 0 || tail < 0 || tail - from > needle.length * 1.5) return false
+    to = tail + probe - 1
+  }
+  const lo = hay.where[from]
+  const hi = hay.where[to] + 1
+  let first = null
+  for (const { node, start } of nodes) {
+    const end = start + node.textContent.length
+    if (end <= lo || start >= hi) continue
+    // Wrap exactly the passage's characters within this text node.
+    const range = document.createRange()
+    range.setStart(node, Math.max(0, lo - start))
+    range.setEnd(node, Math.min(node.textContent.length, hi - start))
+    const mark = document.createElement('span')
+    mark.className = 'passage-hit'
+    try {
+      range.surroundContents(mark)
+    } catch {
+      continue
+    }
+    first ||= mark
+  }
+  first?.scrollIntoView({ block: 'center' })
+  return Boolean(first)
+}
+
+function showPassage(pageNum, layer) {
+  if (!passage.value || passage.value.page !== pageNum || passage.value.shown) return
+  passage.value.shown = markPassage(layer, passage.value.quote)
+  if (!passage.value.shown) passageNote.value = 'The passage is on this page; the PDF\'s text layer didn\'t match it exactly.'
+}
+
+async function copyPassageLink() {
+  const draft = popover.value
+  popover.value = null
+  window.getSelection()?.removeAllRanges()
+  let link = ''
+  try {
+    const anchor = await api(`/api/papers/${props.id}/anchors`, {
+      method: 'POST', body: { quote: draft.quote, page: draft.page },
+    })
+    link = `${location.origin}/papers/${props.id}/read?anchor=${anchor.id}`
+    await navigator.clipboard.writeText(link)
+    passageNote.value = 'Link to this passage copied.'
+  } catch (e) {
+    // Without clipboard access (plain-HTTP servers), show the link to copy.
+    passageNote.value = link ? `Link to this passage: ${link}`
+      : e.status === 404 ? "This selection isn't in the paper's extracted text, so it can't be linked."
+        : (e.message || "Couldn't make the link.")
+  }
+  setTimeout(() => (passageNote.value = ''), link && !passageNote.value.endsWith('copied.') ? 15000 : 3500)
+}
 
 /* ---------- listen: narration follows the text ---------- */
 
@@ -350,6 +456,7 @@ async function renderPage(pageNum, holder) {
     }
     drawHighlights(pageNum, highlightLayer)
     markCitations(textLayerDiv)
+    showPassage(pageNum, textLayerDiv)
   } catch {
     rendered.delete(pageNum)
   }
@@ -1018,7 +1125,8 @@ async function setZoom(delta) {
     </div>
 
     <div class="reader-body">
-      <TextView v-if="textMode" :paper-id="Number(id)" :page="currentPage" @page="currentPage = $event" />
+      <p v-if="passageNote" class="passage-note small" role="status">{{ passageNote }}</p>
+      <TextView v-if="textMode" :paper-id="Number(id)" :page="currentPage" :passage="passage?.quote || ''" @page="currentPage = $event" />
       <div v-show="!textMode" ref="scroller" class="scroller" :class="{ 'area-mode': areaMode }"
         @scroll.passive="onScroll" @pointerdown="onAreaDown" />
 
@@ -1156,6 +1264,10 @@ async function setZoom(delta) {
           v-if="audioInfo && popover.kind !== 'area'" class="btn btn-ghost popover-comment"
           @click="listenFromSelection"
         >🎧 From here</button>
+        <button
+          v-if="popover.kind !== 'area' && (popover.quote || '').length >= 12" class="btn btn-ghost popover-comment"
+          title="Copy a link that opens the reader at this passage" @click="copyPassageLink"
+        >🔗 Link</button>
         <template v-if="aiReady && popover.kind === 'area'">
           <button class="btn btn-ghost popover-comment" title="Transcribe the equation in this area into LaTeX"
             @click="transcribeArea('latex')">∑ LaTeX</button>
@@ -1242,7 +1354,7 @@ async function setZoom(delta) {
   .listen-hint { display: none; }
 }
 
-.reader-body { flex: 1; display: flex; min-height: 0; }
+.reader-body { flex: 1; display: flex; min-height: 0; position: relative; }
 
 .scroller {
   flex: 1;
@@ -1353,6 +1465,21 @@ async function setZoom(delta) {
 
 .reply-form { margin-top: 8px; }
 .reply-input { min-height: 32px; padding: 5px 11px; font-size: 13px; border-radius: 999px; }
+
+.scroller :deep(.textLayer .passage-hit) {
+  background: color-mix(in srgb, var(--accent) 32%, transparent);
+  border-radius: 2px;
+  animation: passage-flash 1.2s ease-out 2;
+}
+@keyframes passage-flash {
+  0% { background: color-mix(in srgb, var(--accent) 70%, transparent); }
+}
+.passage-note {
+  position: absolute; z-index: 5; left: 50%; transform: translateX(-50%); top: 8px;
+  margin: 0; padding: 6px 12px; background: var(--surface); border: 1px solid var(--border);
+  border-radius: var(--radius); box-shadow: var(--shadow, 0 2px 8px rgba(0,0,0,.12));
+  max-width: 90%; overflow-wrap: anywhere; user-select: text;
+}
 
 /* ---------- popover ---------- */
 .hl-popover {

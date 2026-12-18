@@ -6,6 +6,8 @@ import { prefs, savePrefs } from '../prefs.js'
 const props = defineProps({
   paperId: { type: Number, required: true },
   page: { type: Number, default: 1 },
+  // A passage to show (from a "show me where" link).
+  passage: { type: String, default: '' },
 })
 const emit = defineEmits(['page'])
 
@@ -30,8 +32,27 @@ onMounted(async () => {
     return
   }
   await nextTick()
-  root.value?.querySelector(`[data-tv-page="${props.page}"]`)?.scrollIntoView()
+  const hit = props.passage && passageParagraph()
+  if (hit) hit.scrollIntoView({ block: 'center' })
+  else root.value?.querySelector(`[data-tv-page="${props.page}"]`)?.scrollIntoView()
 })
+
+const squash = (text) => text.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '')
+
+// The paragraph that holds the passage (or its opening words), marked.
+function passageParagraph() {
+  const needle = squash(props.passage)
+  if (needle.length < 8) return null
+  const probe = needle.slice(0, 40)
+  for (const el of root.value?.querySelectorAll('.tv-body p[data-para]') || []) {
+    const text = squash(el.textContent)
+    if (text.includes(needle) || text.includes(probe)) {
+      el.classList.add('tv-passage')
+      return el
+    }
+  }
+  return null
+}
 
 function size(delta) {
   const next = Math.min(32, Math.max(12, (prefs.value.reader_text_size || 18) + delta))
@@ -81,7 +102,7 @@ function onScroll() {
       </p>
       <section v-for="p in pages || []" :key="p.page ?? 0" :data-tv-page="p.page ?? 1">
         <div v-if="p.page" class="tv-page">Page {{ p.page }}</div>
-        <p v-for="(para, i) in p.paragraphs" :key="i">{{ para }}</p>
+        <p v-for="(para, i) in p.paragraphs" :key="i" data-para>{{ para }}</p>
       </section>
       <p class="small muted tv-note">
         Reflowed from the PDF's text: figures, tables and equations are only in the PDF view.
@@ -91,6 +112,12 @@ function onScroll() {
 </template>
 
 <style scoped>
+.tv-body .tv-passage {
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  box-shadow: -10px 0 0 color-mix(in srgb, var(--accent) 16%, transparent),
+    10px 0 0 color-mix(in srgb, var(--accent) 16%, transparent);
+  border-radius: 4px;
+}
 .textview { flex: 1; overflow-y: auto; background: var(--bg); color: var(--text); }
 .tint-sepia { background: #f4ecd8; color: #3b2f1e; }
 .tint-blue { background: #e3edf7; color: #1d2a38; }
