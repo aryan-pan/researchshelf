@@ -3,6 +3,7 @@ import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { api, currentUser, flash, loadCurrentUser, logout, token } from './api.js'
 import { loadPrefs } from './prefs.js'
+import { online } from './offline.js'
 import FindPapers from './components/FindPapers.vue'
 import NotificationBell from './components/NotificationBell.vue'
 
@@ -51,6 +52,9 @@ onUnmounted(() => {
   <div v-if="flash" class="flash" role="alert">
     <span>{{ flash }}</span>
     <button class="btn btn-ghost btn-icon" aria-label="Dismiss" @click="flash = ''">✕</button>
+  </div>
+  <div v-if="!online" class="offline-bar" role="status">
+    Offline — papers you saved for offline reading still open; changes won't save until you reconnect.
   </div>
   <div v-if="bare" class="bare">
     <router-view :key="route.path" />
@@ -163,4 +167,5 @@ onUnmounted(() => {
   margin: 0 auto;
   padding: clamp(16px, 3vw, 32px) clamp(16px, 4vw, 40px) 56px;
 }
+.offline-bar { position: fixed; bottom: 12px; left: 50%; transform: translateX(-50%); z-index: 90; background: var(--text); color: var(--bg); padding: 8px 14px; border-radius: 999px; font-size: 13px; max-width: calc(100vw - 24px); text-align: center; box-shadow: var(--shadow-lg, 0 4px 18px rgba(0,0,0,.2)); }
 </style>

@@ -46,6 +46,8 @@ Prefer containers or a checkout? See [Install](#install).
 - **Listen**: narrate a paper and start from any sentence, with a local
   voice or an API one.
 - **Summaries** with page references, written by a model you choose.
+- **Install it like an app** on your phone or desktop, and save papers to
+  read offline.
 
 ### Write
 
@@ -74,8 +76,9 @@ Prefer containers or a checkout? See [Install](#install).
 
 - **Libraries and projects with roles** (viewer, editor, owner), an
   activity feed, and public read-only share links.
-- **Notifications** in the app, by email, [ntfy](https://ntfy.sh) or a
-  Slack, Discord or Matrix webhook, right away or as a digest.
+- **Notifications** in the app, in your browser, by email,
+  [ntfy](https://ntfy.sh) or a Slack, Discord or Matrix webhook, right away
+  or as a digest.
 - **Systematic reviews**: protocol, blind two-reviewer screening, a PRISMA
   diagram and a literature matrix.
 - **A research notebook** and a claim ledger that link back to the papers

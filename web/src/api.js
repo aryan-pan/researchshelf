@@ -125,6 +125,8 @@ export async function loadCurrentUser() {
 }
 
 export function logout() {
+  // Papers saved for offline reading belong to this account.
+  import('./offline.js').then((m) => m.clearOffline()).catch(() => {})
   // End the session on the server too, so the token stops working even if
   // a copy of it lingers somewhere.
   if (token.value) {

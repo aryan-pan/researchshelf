@@ -62,3 +62,12 @@ With the writing assistant set up, a paper's page has **✦ Summarize this
 paper**: a short summary with TL;DR, contributions, methods, results and
 limitations, each claim with its page. Everyone who can read the paper
 sees it; check it against the paper.
+
+## Reading offline
+
+On a paper's page, **⤓ Save offline** keeps the PDF, your highlights and
+your place in this browser. Saved papers are listed on Home and open in
+the reader with no connection (on a plane, say); highlights and notes you
+make while offline won't save until you reconnect. Signing out removes
+the saved copies. To get an app icon, use your browser's **Install** or
+**Add to Home Screen**.
