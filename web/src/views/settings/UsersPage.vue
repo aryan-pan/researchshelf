@@ -44,6 +44,20 @@ async function setAdmin(user, isAdmin) {
   }
 }
 
+async function setActive(user, active) {
+  const prompt = active
+    ? `Turn ${user.name}'s account back on?`
+    : `Deactivate ${user.name}? They are signed out and can't sign in or use API keys. Their papers, notes and projects stay.`
+  if (!window.confirm(prompt)) return
+  error.value = ''
+  try {
+    await api(`/api/users/${user.id}`, { method: 'PATCH', body: { active } })
+    await load()
+  } catch (e) {
+    error.value = e.message
+  }
+}
+
 async function resetPassword(user) {
   const password = window.prompt(
     `New password for ${user.name} (at least 8 characters). Their other sign-ins end.`
@@ -75,10 +89,13 @@ async function resetPassword(user) {
           <span class="muted small">{{ u.email }}</span>
         </span>
         <span class="user-actions">
+          <span v-if="!u.active" class="badge">deactivated</span>
           <span v-if="u.is_admin" class="badge accent">admin</span>
           <button v-if="!u.is_admin" type="button" class="btn small-btn" @click="setAdmin(u, true)">Make admin</button>
           <button v-else-if="u.id !== currentUser?.id" type="button" class="btn small-btn" @click="setAdmin(u, false)">Remove admin</button>
           <button type="button" class="btn small-btn" @click="resetPassword(u)">Reset password</button>
+          <button v-if="!u.active" type="button" class="btn small-btn" @click="setActive(u, true)">Reactivate</button>
+          <button v-else-if="u.id !== currentUser?.id" type="button" class="btn small-btn" @click="setActive(u, false)">Deactivate</button>
         </span>
       </li>
     </ul>

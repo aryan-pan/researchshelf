@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 from .. import oidc, sessions
 from ..config import Settings
 from ..deps import get_db, get_settings_dep
-from ..models import OidcLogin
+from ..models import OidcLogin, User
 from ..schemas import TokenResponse
 from ..server_settings import all_settings, get_str
 
@@ -85,6 +85,11 @@ def exchange(
     user_id = oidc.exchange(db, req.code)
     if user_id is None:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "That sign-in has expired. Try again.")
+    account = db.get(User, user_id)
+    if account is None or not account.active:
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN, "This account is deactivated. Ask an admin to turn it on."
+        )
     token, expires_at = sessions.start_session(
         db, user_id, settings, request.headers.get("user-agent", "")
     )

@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session
 
-from .. import backup
+from .. import backup, texinstall
 from ..config import Settings
 from ..deps import get_current_user, get_db, get_settings_dep, require_admin
 from ..models import User
@@ -105,6 +105,22 @@ def take_backup(
         return backup.create_backup(job_db, data_dir, req.include_files)
 
     return request.app.state.jobs.start("backup", 0, work, user_id=admin.id)
+
+
+@router.post("/admin/latex-engine", response_model=JobOut, status_code=202)
+def install_latex_engine(request: Request, admin: User = Depends(require_admin)):
+    """Download tectonic into the data directory (from github.com, checked
+    against a pinned checksum). Background job; the report says whether it
+    is installed."""
+
+    def work(job_db: Session) -> dict:
+        try:
+            texinstall.install()
+        except texinstall.InstallError as exc:
+            return {"installed": False, "error": str(exc)}
+        return {"installed": True, "version": texinstall.VERSION}
+
+    return request.app.state.jobs.start("latex-engine", 0, work, user_id=admin.id)
 
 
 def _backup(db: Session, settings: Settings, name: str):

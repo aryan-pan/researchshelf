@@ -38,6 +38,7 @@ from ..models import (
     Role,
     Share,
     User,
+    UserDeactivation,
 )
 from ..schemas import (
     AdminShareCreator,
@@ -646,6 +647,16 @@ def patch_user(
                 status.HTTP_400_BAD_REQUEST, "You cannot remove your own admin role"
             )
         user.is_admin = req.is_admin
+    if req.active is not None and req.active != user.active:
+        if user.id == admin.id:
+            raise HTTPException(
+                status.HTTP_400_BAD_REQUEST, "You cannot deactivate your own account"
+            )
+        if req.active:
+            db.delete(user.deactivation)
+        else:
+            db.add(UserDeactivation(user_id=user.id, by_id=admin.id))
+            sessions.end_sessions(db, user.id)
     if req.password:
         user.password_hash = hash_password(req.password)
         # A reset password must lock out whoever held the old one; the

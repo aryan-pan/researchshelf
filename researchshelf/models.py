@@ -50,6 +50,13 @@ class User(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
     memberships: Mapped[list["LibraryMember"]] = relationship(back_populates="user")
+    deactivation: Mapped["UserDeactivation | None"] = relationship(
+        uselist=False, foreign_keys="UserDeactivation.user_id"
+    )
+
+    @property
+    def active(self) -> bool:
+        return self.deactivation is None
 
 
 class AuthToken(Base):
@@ -1440,3 +1447,16 @@ class ProjectTools(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     project_id: Mapped[int] = mapped_column(ForeignKey("projects.id"), unique=True, index=True)
     tools_json: Mapped[str] = mapped_column(Text, default="[]")
+
+
+class UserDeactivation(Base):
+    """An account an admin switched off: it cannot sign in or use tokens
+    or API keys, and everything it made stays. Deleting the row turns the
+    account back on."""
+
+    __tablename__ = "user_deactivations"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), unique=True, index=True)
+    by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)

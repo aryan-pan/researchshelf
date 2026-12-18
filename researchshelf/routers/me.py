@@ -23,6 +23,7 @@ from ..models import (
     ReadingStatus,
     SessionInfo,
     User,
+    UserDeactivation,
     UserPref,
     utcnow,
 )
@@ -267,7 +268,11 @@ def people(db: Session = Depends(get_db), user: User = Depends(get_current_user)
     """Accounts to pick from when adding someone to a library or project:
     everyone for admins or when the member directory is on, otherwise the
     people the caller already shares a library or project with."""
-    query = select(User).where(User.id != user.id).order_by(User.name, User.email)
+    off = select(UserDeactivation.user_id)
+    query = (
+        select(User).where(User.id != user.id, User.id.not_in(off))
+        .order_by(User.name, User.email)
+    )
     if not (user.is_admin or get_bool(db, "member_directory")):
         my_libraries = select(LibraryMember.library_id).where(LibraryMember.user_id == user.id)
         my_projects = select(ProjectMember.project_id).where(ProjectMember.user_id == user.id)

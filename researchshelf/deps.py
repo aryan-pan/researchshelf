@@ -44,9 +44,11 @@ def resolve_token(db: Session, raw_token: str, user_agent: str | None = None) ->
     if token is None:
         # API keys (agents/integrations) are long-lived and never expire.
         api_key = db.scalar(select(ApiKey).where(ApiKey.token_hash == token_hash))
-        return api_key.user if api_key is not None else None
+        return api_key.user if api_key is not None and api_key.user.active else None
     if sessions.as_utc(token.expires_at) < datetime.now(timezone.utc):
         sessions.end_session(db, token_hash)
+        return None
+    if not token.user.active:
         return None
     sessions.touch(db, token, user_agent)
     return token.user

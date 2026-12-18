@@ -25,6 +25,7 @@ from ..latex import (
     compile_manuscript,
     detect_engine,
     files_dir,
+    installable,
     missing_engine_message,
     papers_with_citekeys,
     safe_project_filename,
@@ -160,6 +161,7 @@ def create_manuscript(
     detail = ManuscriptDetail.model_validate(manuscript)
     detail.mode = req.mode
     detail.engine = detect_engine(get_str(db, "latex_engine"))
+    detail.engine_installable = detail.engine is None and installable()
     detail.docx_available = docx_available()
     return detail
 
@@ -210,6 +212,7 @@ def get_manuscript(
     detail.has_docx = docx_path(settings.data_dir, manuscript).is_file()
     detail.mode = get_mode(db, manuscript.id)
     detail.engine = detect_engine(get_str(db, "latex_engine"))
+    detail.engine_installable = detail.engine is None and installable()
     detail.docx_available = docx_available()
     detail.role = _caller_role(db, user, manuscript).value
     return detail

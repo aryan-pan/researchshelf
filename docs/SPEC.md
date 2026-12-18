@@ -1865,6 +1865,15 @@ many cite them and added by identifier in one click).
   and buttons for deleting a project and a manuscript. The author search
   says why it got no answer (502 with the reason) instead of an empty list.
 
+- Deactivating an account (admin, Settings → Users): the member is signed
+  out and can't sign in or use API keys; everything they made stays, and
+  the account can be turned back on (`PATCH /api/users/{id}` `active`).
+
+- LaTeX engine on request: with no engine installed, an admin can have the
+  server download the official tectonic build for its computer
+  (`POST /api/admin/latex-engine`; github.com, pinned checksum, kept under
+  the data directory). Linux still needs bubblewrap for the sandbox.
+
 - One library by default: every member has a library from the start
   (`POST /api/libraries/default`), Home shows it as "Papers", the
   which-library choices appear only with more than one, and a project's

@@ -6,7 +6,7 @@ import { StreamLanguage } from '@codemirror/language'
 import { keymap } from '@codemirror/view'
 import { stex } from '@codemirror/legacy-modes/mode/stex'
 import { markdown } from '@codemirror/lang-markdown'
-import { api, apiBlob, apiForm, reportError, saveBlob } from '../api.js'
+import { api, apiBlob, apiForm, currentUser, pollJob, reportError, saveBlob } from '../api.js'
 import { prefs } from '../prefs.js'
 import { formatSize } from '../format.js'
 import { citedKeys, renderMarkdown, wordCount } from '../markdown.js'
@@ -109,6 +109,25 @@ watch(
 )
 
 const engineMissing = computed(() => manuscript.value && !manuscript.value.engine)
+const canInstallEngine = computed(() =>
+  engineMissing.value && manuscript.value.engine_installable && currentUser.value?.is_admin)
+const installing = ref(false)
+const installError = ref('')
+
+async function installEngine() {
+  installing.value = true
+  installError.value = ''
+  try {
+    const report = await pollJob(await api('/api/admin/latex-engine', { method: 'POST' }))
+    if (!report.installed) throw new Error(report.error || "Couldn't install tectonic")
+    const fresh = await api(`/api/manuscripts/${props.id}`)
+    manuscript.value = { ...manuscript.value, engine: fresh.engine, engine_installable: false }
+  } catch (e) {
+    installError.value = e.message
+  } finally {
+    installing.value = false
+  }
+}
 // Numeric styles number citations in order of first use in the live text.
 const liveLabels = computed(() => {
   if (!citeInfo.value?.numeric) return citationLabels.value
@@ -605,7 +624,15 @@ async function rename() {
         </template>
       </div>
     </header>
-    <p v-if="engineMissing && !rich" class="error-text small ms-note">
+    <p v-if="canInstallEngine" class="small ms-note engine-offer">
+      No LaTeX engine on this server yet.
+      <button class="btn btn-primary" :disabled="installing" @click="installEngine()">
+        {{ installing ? 'Installing…' : 'Install tectonic' }}
+      </button>
+      <span class="muted">A 20 MB download from github.com, kept in the server's data folder.</span>
+      <span v-if="installError" class="error-text">{{ installError }}</span>
+    </p>
+    <p v-else-if="engineMissing && !rich" class="error-text small ms-note">
       No LaTeX engine on the server — install
       <a href="https://tectonic-typesetting.github.io" target="_blank" rel="noopener">tectonic</a>
       (a single binary; on Linux it also needs bubblewrap) or TeX Live, then restart ResearchShelf.
@@ -794,6 +821,7 @@ async function rename() {
 .style-select { max-width: 170px; }
 .panel-toggle-active { color: var(--accent-text); background: var(--accent-soft); }
 .ms-note { padding: 8px 14px; background: var(--bg); }
+.engine-offer { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 
 .md-toolbar {
   display: flex;

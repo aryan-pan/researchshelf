@@ -407,19 +407,21 @@ def test_tectonic_runs_in_the_macos_sandbox(tmp_path: Path, monkeypatch):
     assert env["TMPDIR"] == env["HOME"] == str(work.resolve())
     assert "RESEARCHSHELF_TEST_SECRET" not in env and "hunter2" not in " ".join(cmd)
 
-    # File contents are readable only for the system, tectonic and the
-    # compile's two directories, which are also the only writable places.
+    # Home folders, other disks, temporary files and the data directory are
+    # closed; the compile's two directories and tectonic are opened after.
     profile = cmd[2].splitlines()
-    assert profile[1:4] == ["(allow default)", "(deny file-write*)", "(deny file-read-data)"]
+    assert profile[1] == "(allow default)"
+    assert profile[2].startswith("(deny file-read-data file-write* ")
+    for closed in ("/Users", "/Volumes", os.path.realpath(tempfile.gettempdir())):
+        assert f'(subpath "{closed}")' in profile[2]
     own = f'(subpath "{work.resolve()}") (subpath "{(tmp_path / "cache").resolve()}")'
-    assert profile[5] == f"(allow file-read* file-write* {own})"
-    # The folders above the scratch directory can be listed, never read into.
-    assert f'(literal "{work.resolve().parent}")' in profile[4]
-    assert f'(subpath "{work.resolve().parent}")' not in profile[4]
-    assert f'(subpath "{Path.home()}")' not in profile[4]
-    assert '(subpath "/opt/homebrew/lib")' in profile[4]
-    assert all("file-write" not in line or line in (profile[2], profile[5], profile[6])
-               for line in profile)
+    assert profile[4] == f"(allow file-read* file-write* {own})"
+    assert profile[3] == ('(allow file-read-data (literal "/opt/homebrew/bin/tectonic") '
+                          '(subpath "/opt/homebrew/lib"))')
+    assert len(profile) == 5
+
+    cmd, _ = latex_module.tectonic_command(str(work), (str(tmp_path / "data"),))
+    assert f'(subpath "{(tmp_path / "data").resolve()}")' in cmd[2].splitlines()[2]
 
 
 @pytest.mark.skipif(shutil.which("bwrap") is None, reason="bubblewrap not installed")

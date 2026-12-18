@@ -24,6 +24,7 @@ from researchshelf import (
     resolver,
     retractionwatch,
     semscholar,
+    texinstall,
     tts,
     webpush,
 )
@@ -85,6 +86,7 @@ NETWORK_ENTRY_POINTS = [
     (openalex, "_http_get", _none),
     (semscholar, "_http_get", _none),
     (retractionwatch, "_download", _none),
+    (texinstall, "_download", _blocked),
 ]
 _REAL = {(module, name): getattr(module, name) for module, name, _ in NETWORK_ENTRY_POINTS}
 
