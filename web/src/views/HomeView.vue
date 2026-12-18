@@ -296,8 +296,6 @@ async function createProject() {
     <section v-if="libraries.length === 1">
       <div class="section-head">
         <h2 class="section-title">Papers</h2>
-        <button class="btn btn-ghost small-btn" title="A separate shelf with its own folder and members"
-          @click="openModal('library')">+ Separate library</button>
       </div>
       <div class="grid">
         <router-link :to="`/libraries/${libraries[0].id}`" class="card tile">
@@ -312,7 +310,6 @@ async function createProject() {
     <section v-else>
       <div class="section-head">
         <h2 class="section-title">Libraries</h2>
-        <button class="btn" @click="openModal('library')">+ New library</button>
       </div>
       <div v-if="libraries.length" class="grid">
         <router-link
@@ -329,7 +326,7 @@ async function createProject() {
       </div>
       <div v-else class="empty card">
         <span class="glyph">📚</span>
-        A library is a folder of PDFs on the server. Create one and scan it to get started.
+        No papers yet.
       </div>
     </section>
 
