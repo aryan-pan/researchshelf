@@ -28,6 +28,7 @@ class UserOut(BaseModel):
     email: str
     name: str
     is_admin: bool
+    active: bool = True
 
     model_config = {"from_attributes": True}
 
@@ -181,6 +182,7 @@ class ManuscriptOut(BaseModel):
 class ManuscriptDetail(ManuscriptOut):
     content: str
     engine: str | None = None  # LaTeX engine available on the server, if any
+    engine_installable: bool = False  # an admin can have the server fetch tectonic
     docx_available: bool = False  # optional python-docx extra installed
     role: Literal["viewer", "editor", "owner"] = "owner"  # the caller's access
 
@@ -598,6 +600,7 @@ class SetupStatus(BaseModel):
 
 class UserPatch(BaseModel):
     is_admin: bool | None = None
+    active: bool | None = None
     password: str | None = Field(default=None, min_length=8)
 
 

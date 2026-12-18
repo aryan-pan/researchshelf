@@ -26,7 +26,7 @@ also served in process at `/mcp`.
 | `config.py` | `Settings` dataclass from `RESEARCHSHELF_*` env vars |
 | `models.py` | All SQLAlchemy models (SQLAlchemy 2 style, `Mapped`/`mapped_column`) |
 | `schemas.py` | All Pydantic request/response models |
-| `deps.py` | Auth dependencies: `get_current_user`, `resolve_token` (raw token → user), `current_session_hash`, `PasswordGuard` (429 brute-force guard around a password check), `require_admin`, `get_library_with_role` |
+| `deps.py` | Auth dependencies: `get_current_user`, `resolve_token` (raw token → user), `current_session_hash`, `PasswordGuard` (429 brute-force guard around a password check), `require_admin`, `get_library_with_role`. A deactivated account (`user_deactivations` row, `User.active`) resolves to no user |
 | `security.py` | scrypt password hashing (`verify_password_or_dummy` for equal-cost misses), token generation/hashing, `AttemptLimiter` (in-memory failed-password throttle) |
 | `sessions.py` | Sign-in sessions: `start_session` (the one place tokens are minted; TTL via `session_ttl_days`), last-used tracking, list/end sessions (never API keys), User-Agent → client label |
 | `settings_registry.py` | THE declaration of every admin setting (type, default, section, help, bounds, unit, `advanced`, `external`, `depends_on`, env backing); derives `DEFAULTS`, the `/api/server-settings` models, validation, the `/schema` listing, and `SERVICES` (the outbound-integration overview) |
@@ -59,7 +59,8 @@ also served in process at `/mcp`.
 | `exports.py` | CSL-JSON and RIS export |
 | `annotated_pdf.py` | Embeds shared highlights as standard PDF annotations (pypdf; top-left fractions → bottom-up points) |
 | `tts.py` | Narration: text cleanup, sentence chunking, providers (kokoro/openai/elevenlabs), transcript sidecar |
-| `latex.py` | Manuscript compile: engine detection (tectonic in a sandbox/latexmk/pdflatex), generated `references.bib`, confined scratch-dir compile (TeX Live paranoid env, tectonic in a bwrap sandbox or macOS `sandbox-exec`) |
+| `latex.py` | Manuscript compile: engine detection (tectonic in a sandbox/latexmk/pdflatex), generated `references.bib`, confined scratch-dir compile (TeX Live paranoid env, tectonic in a bwrap sandbox, or under macOS `sandbox-exec` with home folders, other disks, temp files and the data directory closed) |
+| `texinstall.py` | The LaTeX engine the server fetches for itself: the official tectonic build for this computer, pinned by version and SHA-256, under `data_dir/tools` (`install`, `installed`; a tectonic on PATH wins); `_download` is the network call |
 | `manuscript_audit.py` | Pre-submission audit: LaTeX cite-key parsing, unresolved keys, cited retractions/supersessions, uncited project papers |
 | `llm.py` | AI client: providers (ollama / openai_compatible / openai / anthropic, plus a member's chatgpt plan), `for_user` (lays a member's own connection over the server settings as `member_ai_*`), `chat_config`, `readiness`, `is_remote` (disclosure), key masking, `embed` (always the server's endpoint); `_post_json` and `_anthropic_message` (official SDK) are the network calls |
 | `chatgpt.py` | A member's ChatGPT plan: Sign in with ChatGPT (PKCE, agent registration, loopback callback caught by `listen` on the server's own computer or pasted otherwise), token refresh and revocation, model list, Responses API streaming; `_post_form`, `_get_json`, `_stream` are the network calls |

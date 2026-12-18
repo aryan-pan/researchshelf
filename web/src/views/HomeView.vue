@@ -256,7 +256,7 @@ async function createProject() {
         <div class="reading-strip">
           <router-link
             v-for="item in reading" :key="item.paper.id"
-            :to="`/papers/${item.paper.id}/read`"
+            :to="`/papers/${item.paper.id}`"
             class="card reading-card"
           >
             <span class="display reading-title">{{ item.paper.title }}</span>
@@ -338,7 +338,7 @@ async function createProject() {
           <h2 class="side-title">Recently added</h2>
           <ul class="side-list recent">
             <li v-for="paper in summary.recent" :key="paper.id">
-              <router-link :to="paper.has_file ? `/papers/${paper.id}/read` : `/papers/${paper.id}`">
+              <router-link :to="`/papers/${paper.id}`">
                 {{ paper.title }}
               </router-link>
               <span class="muted small">

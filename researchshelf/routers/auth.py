@@ -87,6 +87,10 @@ def login(
         guard.failed()
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid credentials")
     guard.succeeded()
+    if not user.active:
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN, "This account is deactivated. Ask an admin to turn it on."
+        )
     token, expires_at = sessions.start_session(
         db, user.id, settings, request.headers.get("user-agent", "")
     )
