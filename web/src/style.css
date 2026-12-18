@@ -224,6 +224,7 @@ label { display: block; font-size: 13px; font-weight: 550; color: var(--text-2);
 .badge.reading { background: var(--reading-soft); color: var(--reading); }
 .badge.read { background: var(--read-soft); color: var(--read); }
 .badge.accent { background: var(--accent-soft); color: var(--accent-text); }
+.badge.retracted { background: var(--danger-soft); color: var(--danger); }
 
 .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--text-3); flex: none; }
 .dot.reading { background: var(--reading); }

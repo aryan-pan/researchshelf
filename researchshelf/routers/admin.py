@@ -6,7 +6,18 @@ from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from .. import __version__, llm, ocr, server_settings, sessions, settings_registry, shares, tts
+from .. import (
+    __version__,
+    llm,
+    ocr,
+    openalex,
+    retractionwatch,
+    server_settings,
+    sessions,
+    settings_registry,
+    shares,
+    tts,
+)
 from ..config import Settings
 from ..deps import (
     current_session_hash,
@@ -145,6 +156,26 @@ def setup_status(
             if eff.crossref_enabled
             else "Turn on Crossref metadata under External services & privacy to "
             "complete metadata automatically.",
+        )
+    )
+    openalex_used = any(
+        server_settings.conf_value(s, k) for k in (
+            "discovery_openalex_enabled", "alerts_enabled", "integrity_cited_by_enabled"))
+    items.append(
+        SetupItem(
+            key="openalex_key",
+            title="OpenAlex key",
+            ready=bool(s["openalex_api_key"]) or not openalex_used,
+            summary=(
+                "Set — discovery, alerts and citation counts have a full daily allowance."
+                if s["openalex_api_key"]
+                else "Not needed — nothing uses OpenAlex." if not openalex_used
+                else "Not set — OpenAlex allows keyless servers only a tenth of the "
+                "free daily usage, so discovery and alerts may stop early in the day."
+            ),
+            action=None
+            if s["openalex_api_key"] or not openalex_used
+            else "Get a free OpenAlex key and add it under External services & privacy.",
         )
     )
     items.append(_discovery_item(s))
@@ -289,6 +320,7 @@ _FIXED_IN: dict[str, tuple[str, str | None]] = {
     "discovery": ("privacy", "discovery_enabled"),
     "search": ("privacy", "external_search_enabled"),
     "contact_email": ("privacy", "contact_email"),
+    "openalex_key": ("privacy", "openalex_api_key"),
     "latex": ("latex", "latex_engine"),
     "ocr": ("ocr", "ocr_enabled"),
     "tts": ("listening", "tts_provider"),
@@ -454,9 +486,18 @@ def external_services(
                 enabled=enabled,
                 configured=configured,
                 remote=remote,
+                note=_service_note(db, service.id, hosts) if enabled else None,
             )
         )
     return out
+
+
+def _service_note(db: Session, service_id: str, hosts: list[str]) -> str | None:
+    if service_id == "retraction_mirror":
+        return retractionwatch.note(db)
+    if "api.openalex.org" in hosts:
+        return openalex.note()
+    return None
 
 
 def _admin_share(db: Session, share: Share, sharing_on: bool) -> AdminShareOut:

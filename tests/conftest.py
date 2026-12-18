@@ -19,8 +19,11 @@ from researchshelf import (
     metadata,
     notify,
     oidc,
+    openalex,
     publishers,
     resolver,
+    retractionwatch,
+    semscholar,
     tts,
     webpush,
 )
@@ -79,6 +82,9 @@ NETWORK_ENTRY_POINTS = [
     (webpush, "_post", _blocked),
     (oidc, "_get_json", _none),
     (oidc, "_post_form", _none),
+    (openalex, "_http_get", _none),
+    (semscholar, "_http_get", _none),
+    (retractionwatch, "_download", _none),
 ]
 _REAL = {(module, name): getattr(module, name) for module, name, _ in NETWORK_ENTRY_POINTS}
 
@@ -113,6 +119,7 @@ def no_external_lookups(monkeypatch):
     monkeypatch.setattr(httpx2.AsyncHTTPTransport, "handle_async_request", block_async_request)
     for module, name, stub in NETWORK_ENTRY_POINTS:
         monkeypatch.setattr(module, name, stub)
+    openalex.reset()
     yield
     # Product code fails soft and would swallow the error, so check here.
     assert not attempts, f"test attempted network requests: {attempts}"

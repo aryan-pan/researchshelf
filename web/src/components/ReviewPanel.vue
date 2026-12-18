@@ -319,6 +319,7 @@ function downloadPrisma() {
         <li v-for="r in shown" :key="r.paper_id" class="card record" :class="r.status">
           <div class="record-head">
             <router-link :to="`/papers/${r.paper_id}`" class="record-title">{{ r.title }}</router-link>
+            <span v-if="r.retracted" class="badge retracted" title="Marked as retracted: verify before citing">Retracted</span>
             <span class="badge status-badge" :class="r.status">{{ STATUS[r.status] }}<template v-if="r.resolved"> (resolved)</template></span>
           </div>
           <p class="muted small">
