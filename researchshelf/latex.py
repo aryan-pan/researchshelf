@@ -15,14 +15,16 @@ TeX Live is confined by kpathsea's paranoid mode (``openin_any=p`` /
 pdflatex, latexmk and bibtex all honour. Tectonic has no equivalent:
 ``--untrusted`` only turns off shell escape and extra search paths, and its
 file layer still opens absolute and ``..`` paths. So tectonic runs inside a
-bubblewrap sandbox that exposes only system libraries, its package cache
-and the scratch directory, and is not used when bubblewrap is missing.
+sandbox that exposes only system libraries, its package cache and the
+scratch directory: bubblewrap on Linux, the system's own ``sandbox-exec``
+on macOS. It is not used where neither exists.
 """
 
 import os
 import re
 import shutil
 import subprocess
+import sys
 from datetime import datetime, timezone
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -93,11 +95,25 @@ your libraries at compile time.
 """
 
 
+def _on_macos() -> bool:
+    return sys.platform == "darwin"
+
+
+def sandbox() -> str | None:
+    """The tool tectonic is confined with here: ``bwrap``, macOS's
+    ``sandbox-exec``, or None."""
+    if shutil.which("bwrap"):
+        return "bwrap"
+    if _on_macos() and shutil.which("sandbox-exec"):
+        return "sandbox-exec"
+    return None
+
+
 def usable(engine: str) -> bool:
     if not shutil.which(engine):
         return False
     # tectonic can't confine file reads on its own.
-    return engine != "tectonic" or shutil.which("bwrap") is not None
+    return engine != "tectonic" or sandbox() is not None
 
 
 def detect_engine(preferred: str = "auto") -> str | None:
@@ -114,7 +130,7 @@ def preference_note(preferred: str, engine: str | None) -> str | None:
     if preferred not in ENGINES or engine == preferred or engine is None:
         return None
     if preferred == "tectonic" and shutil.which("tectonic"):
-        reason = "tectonic is installed but bubblewrap (the bwrap command) is not"
+        reason = "tectonic is installed but there is no sandbox to confine it with"
     else:
         reason = f"{preferred} is not installed"
     return f"{preferred} is preferred, but {reason}, so compiles use {engine}."
@@ -122,12 +138,25 @@ def preference_note(preferred: str, engine: str | None) -> str | None:
 
 def missing_engine_message() -> str:
     """Why no compile engine is usable, phrased for whoever installs one."""
+    if shutil.which("tectonic") and _on_macos():
+        return (
+            "tectonic is installed but macOS's sandbox-exec command, which "
+            "confines a compile to the manuscript's own files, was not found. "
+            "Install TeX Live instead (MacTeX or BasicTeX with latexmk), then "
+            "restart ResearchShelf."
+        )
     if shutil.which("tectonic"):
         return (
             "tectonic is installed but can't confine a compile to the "
             "manuscript's own files without bubblewrap. Install bubblewrap "
             "(the bwrap command, e.g. apt install bubblewrap) or TeX Live "
             "(latexmk/pdflatex), then restart ResearchShelf."
+        )
+    if _on_macos():
+        return (
+            "Install tectonic (brew install tectonic) or TeX Live (MacTeX or "
+            "BasicTeX with latexmk), then restart ResearchShelf from a "
+            "terminal where that command is found."
         )
     return (
         "Install tectonic (a single binary from tectonic-typesetting.github.io) "
@@ -199,17 +228,66 @@ _SANDBOX_RO_PATHS = (
 )
 
 
+# What a compile may read on macOS besides its own two directories: the
+# system, its fonts and certificates, and where package managers put
+# libraries. Home folders, other volumes and temporary files stay out.
+_MACOS_READABLE = (
+    "/usr", "/bin", "/sbin", "/System", "/Library", "/opt", "/dev",
+    "/private/etc", "/private/var/db", "/private/var/run",
+)
+
+
 def tectonic_cache_dir() -> Path:
     if os.environ.get("TECTONIC_CACHE_DIR"):
         return Path(os.environ["TECTONIC_CACHE_DIR"])
+    if _on_macos():
+        return Path.home() / "Library" / "Caches" / "Tectonic"
     base = os.environ.get("XDG_CACHE_HOME") or str(Path.home() / ".cache")
     return Path(base) / "Tectonic"
 
 
+def _quoted(path: str) -> str:
+    return '"' + path.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+def macos_profile(binary: str, cache: str, workdir: str) -> str:
+    """The sandbox-exec profile for a compile: everything but files works
+    as usual (network for fetching packages, system services), no file can
+    be written or have its contents read except under the scratch directory
+    and the package cache, and reading is also allowed for the system and
+    for tectonic itself with the libraries beside it."""
+    readable = [f"(subpath {_quoted(path)})" for path in _MACOS_READABLE]
+    readable += ['(literal "/")', f"(literal {_quoted(binary)})"]
+    libraries = Path(binary).parent.parent / "lib"
+    if Path(binary).parent.name == "bin":
+        readable.append(f"(subpath {_quoted(str(libraries))})")
+    own = f"(subpath {_quoted(workdir)}) (subpath {_quoted(cache)})"
+    return "\n".join([
+        "(version 1)",
+        "(allow default)",
+        "(deny file-write*)",
+        "(deny file-read-data)",
+        f"(allow file-read-data {' '.join(readable)})",
+        f"(allow file-read* file-write* {own})",
+        '(allow file-write-data (literal "/dev/null") (literal "/dev/dtracehelper"))',
+    ])
+
+
+def _macos_tectonic_command(binary: str, cache: Path, workdir: str,
+                            env: dict[str, str]) -> tuple[list[str], dict[str, str]]:
+    # The profile matches real paths; /var and /tmp are links on macOS.
+    real_workdir, real_cache = os.path.realpath(workdir), os.path.realpath(cache)
+    env = {**env, "TMPDIR": real_workdir}
+    profile = macos_profile(binary, real_cache, real_workdir)
+    return (["sandbox-exec", "-p", profile, binary, "--untrusted", "--keep-logs", "main.tex"],
+            env)
+
+
 def tectonic_command(workdir: str) -> tuple[list[str], dict[str, str]]:
-    """The tectonic invocation in untrusted mode, wrapped in a bubblewrap
-    sandbox whose only visible user paths are the scratch directory and
-    tectonic's package cache."""
+    """The tectonic invocation in untrusted mode, wrapped in a sandbox
+    whose only visible user paths are the scratch directory and tectonic's
+    package cache. The returned environment is the whole environment of
+    the run."""
     binary = str(Path(shutil.which("tectonic") or "tectonic").resolve())
     cache = tectonic_cache_dir()
     cache.mkdir(parents=True, exist_ok=True)
@@ -219,6 +297,8 @@ def tectonic_command(workdir: str) -> tuple[list[str], dict[str, str]]:
     env["HOME"] = str(Path.home())
     env["TECTONIC_CACHE_DIR"] = str(cache)
     env["TECTONIC_UNTRUSTED_MODE"] = "1"
+    if sandbox() == "sandbox-exec":
+        return _macos_tectonic_command(binary, cache, workdir, env)
 
     cmd = ["bwrap", "--unshare-all", "--share-net", "--die-with-parent",
            "--new-session", "--clearenv"]

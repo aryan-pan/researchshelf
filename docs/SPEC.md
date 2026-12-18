@@ -596,8 +596,11 @@ Manuscript sources are untrusted, so a compile can only read and write its
 own scratch directory and the engine's packages: TeX Live runs in kpathsea's
 paranoid mode (`openin_any=p`/`openout_any=p`, covering bibtex too) and
 latexmk ignores rc files; tectonic runs with `--untrusted` inside a
-bubblewrap (`bwrap`) sandbox, and is skipped when bubblewrap is missing
-because its own file layer still opens absolute and `..` paths.
+sandbox (bubblewrap, `bwrap`, on Linux; the system's `sandbox-exec` on
+macOS, with a profile that lets file contents be read only for the system,
+tectonic and the compile's own two directories), and is skipped where
+neither exists because its own file layer still opens absolute and `..`
+paths.
 LaTeX errors are a normal outcome delivered in the job report's log tail,
 not a job failure, and missing packages/files are parsed out of the log
 into `missing_files` so the UI can name them with install guidance.

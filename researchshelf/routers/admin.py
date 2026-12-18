@@ -27,7 +27,7 @@ from ..deps import (
     get_settings_dep,
     require_admin,
 )
-from ..latex import detect_engine, missing_engine_message, preference_note
+from ..latex import detect_engine, missing_engine_message, preference_note, sandbox
 from ..models import (
     Annotation,
     ApiKey,
@@ -696,5 +696,6 @@ def revoke_key(
 def _confinement(engine: str) -> str:
     """How a compile is kept to the manuscript's own files, for the admin."""
     if engine == "tectonic":
-        return "sandboxed with bubblewrap"
+        tool = "macOS's sandbox" if sandbox() == "sandbox-exec" else "bubblewrap"
+        return f"sandboxed with {tool}"
     return "with TeX Live's file access restricted to the manuscript"
