@@ -3,6 +3,7 @@ import { formatSize, online, removeOffline, savedPapers } from '../offline.js'
 import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { api, currentUser } from '../api.js'
+import { openFind } from '../find.js'
 import { prefs } from '../prefs.js'
 import Modal from '../components/Modal.vue'
 
@@ -11,6 +12,7 @@ const libraries = ref([])
 const projects = ref([])
 const reading = ref([])
 const loaded = ref(false)
+const searchWords = ref('')
 const onboardDismissed = ref(localStorage.getItem('rs_onboarded') === '1')
 
 const steps = computed(() => {
@@ -182,6 +184,14 @@ async function createProject() {
 <template>
   <div v-if="loaded" class="home">
     <p v-if="loadError && online" class="error-text">{{ loadError }}</p>
+    <form class="home-search" role="search" @submit.prevent="openFind(searchWords)">
+      <span class="home-search-icon" aria-hidden="true">🔍</span>
+      <input
+        v-model="searchWords" type="search" aria-label="Search"
+        placeholder="Search your papers, notes and highlights, or find new papers"
+      />
+      <kbd class="home-search-key" aria-hidden="true">/</kbd>
+    </form>
     <div v-if="feedNew" class="home-nudges">
       <router-link v-if="feedNew" to="/alerts" class="card nudge">
         ✦ <strong>{{ feedNew }}</strong> new for you — followed authors, citations, recommendations
@@ -398,6 +408,23 @@ async function createProject() {
 
 <style scoped>
 .home { display: flex; flex-direction: column; gap: 34px; }
+.home-search {
+  position: relative; width: min(640px, 100%); margin: 6px auto 0;
+}
+.home-search input {
+  width: 100%; box-sizing: border-box; min-height: 52px; padding: 0 48px 0 48px;
+  font-size: 16px; border-radius: 999px; background: var(--surface);
+  border: 1px solid var(--border-strong); box-shadow: var(--shadow-sm, none);
+}
+.home-search input:focus { border-color: var(--accent); }
+.home-search-icon {
+  position: absolute; left: 18px; top: 50%; transform: translateY(-50%); pointer-events: none;
+}
+.home-search-key {
+  position: absolute; right: 18px; top: 50%; transform: translateY(-50%); pointer-events: none;
+  font: 12px var(--mono, ui-monospace, monospace); color: var(--text-2);
+  border: 1px solid var(--border); border-radius: 5px; padding: 1px 6px;
+}
 
 .onboard { padding: 20px 22px; border-left: 3px solid var(--accent); }
 .onboard-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; margin-bottom: 16px; }

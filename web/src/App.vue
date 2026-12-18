@@ -6,12 +6,12 @@ import { loadPrefs } from './prefs.js'
 import { online } from './offline.js'
 import { hideToast, toast } from './undo.js'
 import FindPapers from './components/FindPapers.vue'
+import { findOpen as showFind, findStart, openFind } from './find.js'
 import NotificationBell from './components/NotificationBell.vue'
 
 const route = useRoute()
 const bare = computed(() => route.meta.bare)
 const serverName = ref('ResearchShelf')
-const showFind = ref(false)
 let flashTimer = null
 
 watch(flash, (message) => {
@@ -28,7 +28,7 @@ function onKey(e) {
   const slash = e.key === '/' && !typing
   if (cmdK || slash) {
     e.preventDefault()
-    showFind.value = true
+    openFind()
   }
 }
 
@@ -74,7 +74,7 @@ onUnmounted(() => {
         <span class="brand-mark">{{ serverName.slice(0, 2) }}</span>{{ serverName.slice(2) }}
       </router-link>
       <div class="topbar-right" v-if="currentUser">
-        <button class="btn btn-ghost find-btn" @click="showFind = true"
+        <button v-if="route.path !== '/'" class="btn btn-ghost find-btn" @click="openFind()"
           title="Search your shelf and arXiv/OpenAlex (press / or ⌘K)">
           🔍 <span class="find-label">Search</span>
         </button>
@@ -93,7 +93,7 @@ onUnmounted(() => {
     <main class="content">
       <router-view :key="route.meta.viewKey || route.path" />
     </main>
-    <FindPapers v-if="showFind" @close="showFind = false" />
+    <FindPapers v-if="showFind" :start="findStart" @close="showFind = false" />
   </div>
 </template>
 
