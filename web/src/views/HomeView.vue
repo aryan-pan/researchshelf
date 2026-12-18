@@ -3,6 +3,7 @@ import { formatSize, online, removeOffline, savedPapers } from '../offline.js'
 import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { api, currentUser } from '../api.js'
+import { openFind } from '../find.js'
 import { prefs } from '../prefs.js'
 import Modal from '../components/Modal.vue'
 
@@ -11,6 +12,7 @@ const libraries = ref([])
 const projects = ref([])
 const reading = ref([])
 const loaded = ref(false)
+const searchWords = ref('')
 const onboardDismissed = ref(localStorage.getItem('rs_onboarded') === '1')
 
 const steps = computed(() => {
@@ -18,14 +20,9 @@ const steps = computed(() => {
   const hasPapers = libraries.value.some((l) => l.paper_count > 0)
   return [
     {
-      key: 'library', label: 'Create a library', done: hasLib,
-      hint: 'A home for your PDFs — managed for you, or an existing folder.',
-      cta: 'New library', act: () => openModal('library'),
-    },
-    {
       key: 'papers', label: 'Add papers', done: hasPapers,
       hint: 'Drag in PDFs, fetch by DOI/arXiv, or import from Zotero.',
-      cta: hasLib ? 'Open library' : 'Create a library first',
+      cta: 'Open your papers',
       act: () => (hasLib ? router.push(`/libraries/${libraries.value[0].id}`) : openModal('library')),
     },
     {
@@ -86,6 +83,11 @@ async function load() {
   ])
   const [libs, projs, cont, mss] = results.map((r) => (r.status === 'fulfilled' ? r.value : []))
   libraries.value = libs
+  // Everyone has a place for their papers from the start.
+  if (results[0].status === 'fulfilled' && !libs.length && online.value) {
+    await api('/api/libraries/default', { method: 'POST' }).catch(() => null)
+    libraries.value = await api('/api/libraries').catch(() => [])
+  }
   projects.value = projs
   reading.value = cont
   manuscripts.value = mss
@@ -182,6 +184,14 @@ async function createProject() {
 <template>
   <div v-if="loaded" class="home">
     <p v-if="loadError && online" class="error-text">{{ loadError }}</p>
+    <form class="home-search" role="search" @submit.prevent="openFind(searchWords)">
+      <span class="home-search-icon" aria-hidden="true">🔍</span>
+      <input
+        v-model="searchWords" type="search" aria-label="Search"
+        placeholder="Search your papers, notes and highlights, or find new papers"
+      />
+      <kbd class="home-search-key" aria-hidden="true">/</kbd>
+    </form>
     <div v-if="feedNew" class="home-nudges">
       <router-link v-if="feedNew" to="/alerts" class="card nudge">
         ✦ <strong>{{ feedNew }}</strong> new for you — followed authors, citations, recommendations
@@ -202,7 +212,7 @@ async function createProject() {
       <div class="onboard-head">
         <div>
           <h2 class="display onboard-title">Welcome to ResearchShelf</h2>
-          <p class="muted small">Read, organize, and write — all in one place. Four steps to your workflow.</p>
+          <p class="muted small">Read, organize, and write — all in one place. Three steps to your workflow.</p>
         </div>
         <button class="btn btn-ghost btn-icon" aria-label="Dismiss getting started" @click="dismissOnboard">✕</button>
       </div>
@@ -283,10 +293,23 @@ async function createProject() {
       </div>
     </section>
 
-    <section>
+    <section v-if="libraries.length === 1">
+      <div class="section-head">
+        <h2 class="section-title">Papers</h2>
+      </div>
+      <div class="grid">
+        <router-link :to="`/libraries/${libraries[0].id}`" class="card tile">
+          <span class="display tile-name">All papers</span>
+          <span class="muted small">
+            {{ libraries[0].paper_count }} paper{{ libraries[0].paper_count === 1 ? '' : 's' }}
+            <template v-if="libraries[0].name !== 'My papers'"> · {{ libraries[0].name }}</template>
+          </span>
+        </router-link>
+      </div>
+    </section>
+    <section v-else>
       <div class="section-head">
         <h2 class="section-title">Libraries</h2>
-        <button class="btn" @click="openModal('library')">+ New library</button>
       </div>
       <div v-if="libraries.length" class="grid">
         <router-link
@@ -303,7 +326,7 @@ async function createProject() {
       </div>
       <div v-else class="empty card">
         <span class="glyph">📚</span>
-        A library is a folder of PDFs on the server. Create one and scan it to get started.
+        No papers yet.
       </div>
     </section>
 
@@ -394,10 +417,40 @@ async function createProject() {
       </form>
     </Modal>
   </div>
+  <div v-else class="home" aria-busy="true" aria-label="Loading your shelf">
+    <div class="skeleton-block sk-search"></div>
+    <div v-for="row in 3" :key="row" class="sk-section">
+      <div class="skeleton-block sk-title"></div>
+      <div class="grid">
+        <div v-for="tile in 3 - (row % 2)" :key="tile" class="skeleton-block sk-tile"></div>
+      </div>
+    </div>
+  </div>
 </template>
 
 <style scoped>
 .home { display: flex; flex-direction: column; gap: 34px; }
+.sk-search { width: min(640px, 100%); height: 52px; margin: 6px auto 0; border-radius: 999px; }
+.sk-section { display: flex; flex-direction: column; gap: 14px; }
+.sk-title { width: 120px; height: 14px; border-radius: 6px; }
+.sk-tile { height: 92px; }
+.home-search {
+  position: relative; width: min(640px, 100%); margin: 6px auto 0;
+}
+.home-search input {
+  width: 100%; box-sizing: border-box; min-height: 52px; padding: 0 48px 0 48px;
+  font-size: 16px; border-radius: 999px; background: var(--surface);
+  border: 1px solid var(--border-strong); box-shadow: var(--shadow-sm, none);
+}
+.home-search input:focus { border-color: var(--accent); }
+.home-search-icon {
+  position: absolute; left: 18px; top: 50%; transform: translateY(-50%); pointer-events: none;
+}
+.home-search-key {
+  position: absolute; right: 18px; top: 50%; transform: translateY(-50%); pointer-events: none;
+  font: 12px var(--mono, ui-monospace, monospace); color: var(--text-2);
+  border: 1px solid var(--border); border-radius: 5px; padding: 1px 6px;
+}
 
 .onboard { padding: 20px 22px; border-left: 3px solid var(--accent); }
 .onboard-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; margin-bottom: 16px; }

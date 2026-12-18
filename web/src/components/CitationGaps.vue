@@ -74,9 +74,7 @@ async function add(gap) {
       <div>
         <h3 class="gaps-title">Gaps in the chain</h3>
         <p class="muted small gaps-intro">
-          Works this project's papers cite that you don't have yet — the
-          citation chains you would otherwise walk by hand. Ranked by how many
-          of your {{ paperCount }} papers cite them.
+          Works this project's papers cite that you don't have yet, ranked by how many of your {{ paperCount }} papers cite them.
         </p>
       </div>
       <div class="gaps-controls">

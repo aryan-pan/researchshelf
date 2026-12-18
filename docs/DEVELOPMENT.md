@@ -59,10 +59,10 @@ also served in process at `/mcp`.
 | `exports.py` | CSL-JSON and RIS export |
 | `annotated_pdf.py` | Embeds shared highlights as standard PDF annotations (pypdf; top-left fractions → bottom-up points) |
 | `tts.py` | Narration: text cleanup, sentence chunking, providers (kokoro/openai/elevenlabs), transcript sidecar |
-| `latex.py` | Manuscript compile: engine detection (tectonic+bwrap/latexmk/pdflatex), generated `references.bib`, confined scratch-dir compile (TeX Live paranoid env, tectonic in a bwrap sandbox) |
+| `latex.py` | Manuscript compile: engine detection (tectonic in a sandbox/latexmk/pdflatex), generated `references.bib`, confined scratch-dir compile (TeX Live paranoid env, tectonic in a bwrap sandbox or macOS `sandbox-exec`) |
 | `manuscript_audit.py` | Pre-submission audit: LaTeX cite-key parsing, unresolved keys, cited retractions/supersessions, uncited project papers |
 | `llm.py` | AI client: providers (ollama / openai_compatible / openai / anthropic, plus a member's chatgpt plan), `for_user` (lays a member's own connection over the server settings as `member_ai_*`), `chat_config`, `readiness`, `is_remote` (disclosure), key masking, `embed` (always the server's endpoint); `_post_json` and `_anthropic_message` (official SDK) are the network calls |
-| `chatgpt.py` | A member's ChatGPT plan: Sign in with ChatGPT (PKCE, agent registration, pasted loopback callback), token refresh and revocation, model list, Responses API streaming; `_post_form`, `_get_json`, `_stream` are the network calls |
+| `chatgpt.py` | A member's ChatGPT plan: Sign in with ChatGPT (PKCE, agent registration, loopback callback caught by `listen` on the server's own computer or pasted otherwise), token refresh and revocation, model list, Responses API streaming; `_post_form`, `_get_json`, `_stream` are the network calls |
 | `citecontext.py` | How a paper is cited: candidate citing papers in its library, citing sentences via each one's bibliography and in-text markers, optional supports/contrasts/mentions labelling by the caller's model |
 | `clipping.py` | Web clips: the `webpage` item, a Markdown text snapshot attachment (full-text indexed), the selection as a note; duplicate-address lookup |
 | `readerview.py` | Reader extras: per-page paragraphs for the text view (cached under `data_dir/text/` by file hash), area-snapshot transcription to LaTeX or CSV via `llm.complete(..., image=)` |
@@ -81,6 +81,7 @@ also served in process at `/mcp`.
 | `manuscript_history.py` | Manuscript versions (session folding, pruning, named/sent versions, restore), submission status changes and timeline, reviewer-point splitting, the response-to-reviewers letter, manuscript-delete cleanup |
 | `richtext.py` | Rich-text (Markdown) manuscripts: mode table helpers, Markdown parse, Markdown→LaTeX, .docx render (optional `python-docx`) |
 | `itemtypes.py` | THE item-type table (book, chapter, thesis, dataset, …): labels, venue label and fields per type, mappings to/from BibTeX, CSL-JSON, RIS, Zotero and Crossref; `paper_details` storage (`set_details`, `details_for`, `decorate` for outputs) |
+| `projecttools.py` | Which optional tools a project shows as tabs (`project_tools`): the tool list, starting templates, the default set per field, and what counts as in use |
 | `domains.py` | Project field presets (`DOMAINS`): discovery sources, suggested matrix columns, exclusion reasons, citation style, review-first |
 | `review.py` | Systematic review: per-stage screening state (single/dual, blind, conflicts, resolutions), Cohen's κ, PRISMA counts, included set, lifecycle hooks |
 | `notebook.py` | Research notebook: access rules (`readable_entries`, `can_read`, `can_delete`), `/papers/<id>` link sync (`sync_links`), per-reader redaction of linked papers (`entries_out`), Markdown export, lifecycle hooks for project delete and duplicate merge |
@@ -103,6 +104,8 @@ also served in process at `/mcp`.
 - `api.js` — fetch wrapper (bearer token from `localStorage.rs_token`,
   `ApiError` with `.status`), `downloadText`/`downloadBlob`, `authorizedUrl`.
 - `clip.js` — the browser button (bookmarklet) that posts a page to `/clip` (`views/ClipView.vue`).
+- `components/SplitHandle.vue` + `splits.js` — the divider dragged between two neighbouring flex panes (a share of the pair, or a pixel width for a side panel), and the size remembered per browser (`storedSplit`). Used by the manuscript editor, the side-by-side reader and the reader's panel.
+- `graphFetch.js` — whether opening a graph should start the citation fetch unasked (no references yet; once a day per browser).
 - `undo.js` — the toast (`showToast`, rendered by `App.vue`), `offerUndo`
   after an edit, `undoLast`/`redoLast`, `undoKey` for Ctrl+Z, and
   `journalTick`, which views watch to reload after an undo or redo.

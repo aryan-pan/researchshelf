@@ -34,7 +34,8 @@ When a citation in the text points to a paper in your library, its
 popover offers **◫ Side by side**: the two papers open next to each
 other (one above the other on a phone), each with its own highlights,
 explanations and text view. **⇄ Swap** switches sides; **Second only**
-carries on with the cited paper.
+carries on with the cited paper. Drag the line between the two to resize
+them; the highlights panel resizes the same way.
 
 ## How a paper is cited
 
@@ -53,17 +54,24 @@ rewritten for a newcomer, or translated. The answer draws on the text
 around the selection and isn't saved; Esc closes it. The button appears
 only when an AI model is available to you — the server's, or your own.
 
+Figures work too: switch on the area tool (**▭**), drag a box around a
+figure, chart or diagram, and choose **✨ Explain**. The model sees the
+boxed area together with the page's text, so it can use the caption; it
+needs to be a model that reads images.
+
 ### Using your own model
 
 Under **Settings → AI connection** you can use your own model for your
 requests (if your admin allows it):
 
 - **Continue with ChatGPT** uses the AI allowance in your ChatGPT plan.
-  Sign in at ChatGPT and approve ResearchShelf. The tab then ends on a
-  page that doesn't load, at an address starting
-  `http://127.0.0.1:1455/auth/callback` — that's expected: copy the whole
-  address and paste it into the page. Usage counts against your plan;
-  “Manage usage” opens ChatGPT's settings.
+  Sign in at ChatGPT and approve ResearchShelf. If ResearchShelf runs on
+  the computer you are browsing from, it connects by itself. On a server
+  reached over the network the tab ends on a page that doesn't load, at an
+  address starting `http://127.0.0.1:1455/auth/callback` — that's expected
+  (ChatGPT only returns to your own computer): copy the whole address and
+  paste it into the page. Usage counts against your plan; “Manage usage”
+  opens ChatGPT's settings.
 - **Claude API key** or **OpenAI API key**, billed to that account.
   Claude subscriptions (Pro/Max) can't be used by other apps; an API key
   from the Claude Console works.

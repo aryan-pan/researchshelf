@@ -292,6 +292,7 @@ member can't read are withheld. Viewers read, editors enter data.
 
 ```
 GET    /api/projects/{id}/synthesis            which of the two tools are in use (counts)
+GET/PUT /api/projects/{id}/tools               which optional tools show as tabs: {enabled, in_use, tools, templates}; PUT {enabled} (editor)
 GET    /api/projects/{id}/meta-analyses        analyses with studies and pooled results, eligible papers, measures
 POST   /api/projects/{id}/meta-analyses        editor: {name, outcome, measure, model, group1, group2}
 PATCH/DELETE /api/meta-analyses/{id}
@@ -345,7 +346,7 @@ row is "general", so existing projects keep arXiv + OpenAlex.
 Any project can run a systematic review (Review tab;
 `/api/projects/{id}/review|screening|prisma`, `review.py`):
 
-- **Protocol**: question, PICO, inclusion and exclusion criteria, the
+- **Protocol**: question, PICO (shown for fields that frame reviews that way), inclusion and exclusion criteria, the
   exclusion reasons screeners choose from, single or dual screening, and
   the PRISMA counts that come from outside (duplicates removed before
   screening, records from other sources).
@@ -512,10 +513,13 @@ for their requests only (`ai_connections`, one row per member):
   for open-source apps. OAuth with PKCE against `auth.openai.com`; the
   first sign-in registers this server as an agent for the member
   (`dynamic_agent_client` → an issued client id kept with a stable host
-  id). The callback must be a loopback address, so the member pastes the
-  address the browser lands on back into the page and the server finishes
-  the exchange; the attempt (`chatgpt_logins`) is bound to that member
-  and lives fifteen minutes. The ID token is verified against OpenAI's
+  id). The callback must be a loopback address. When the member's browser
+  is on the server's own computer (the request came over loopback, to a
+  loopback name, through no proxy), the server listens on that address for
+  the sign-in's lifetime and finishes by itself; otherwise the member
+  pastes the address the browser lands on back into the page and the
+  server finishes the exchange. The attempt (`chatgpt_logins`) is bound to
+  that member and lives fifteen minutes. The ID token is verified against OpenAI's
   JWKS, plan usage (`chatgpt.tokens.use.direct`) must be granted, tokens
   refresh before expiry (serialized per member) and are revoked on
   disconnect. Requests go to the Responses API (streamed, `store: false`)
@@ -530,17 +534,21 @@ supported route.
 **Explain this**: selecting text in the reader offers ✨ Explain when a
 model is available to the reader (it is not shown otherwise). A small card
 explains, defines, simplifies or translates the selection, grounded in the
-text of its page and the neighbouring pages; answers are not stored.
+text of its page and the neighbouring pages; answers are not stored. A boxed
+area (a figure, chart or diagram, drawn with the area tool) can be explained
+or simplified the same way: its snapshot goes to the model with the page's
+text, so the model needs to read images.
 
 ```
 GET    /api/me/ai                        what powers my AI features, what I may connect, my connection
 PUT    /api/me/ai                        connect a Claude or OpenAI API key ({kind, api_key, model})
 PATCH  /api/me/ai                        change my model; dismiss the ChatGPT welcome
 DELETE /api/me/ai                        disconnect (revokes a ChatGPT sign-in)
-POST   /api/me/ai/chatgpt/start          {url, redirect_uri} to open for the ChatGPT sign-in
+POST   /api/me/ai/chatgpt/start          {url, redirect_uri, automatic} to open for the ChatGPT sign-in
 POST   /api/me/ai/chatgpt/finish         {url}: the address the sign-in ended on
 GET    /api/me/ai/chatgpt/models         models my plan may use
 POST   /api/papers/{id}/explain          202 job: {text, mode, page, language} → {answer}
+POST   /api/papers/{id}/explain-area     202 job: PNG snapshot + mode (explain|simplify), page → {answer}
 GET    /api/papers/{id}/text             reflowable text: {pages: [{page, paragraphs}]}
 POST   /api/papers/{id}/citation-contexts  202 job: {classify} → {items, classified}
 POST   /api/libraries/{id}/clips         editor: save a web page {url, title, text, selection, …}
@@ -589,8 +597,11 @@ Manuscript sources are untrusted, so a compile can only read and write its
 own scratch directory and the engine's packages: TeX Live runs in kpathsea's
 paranoid mode (`openin_any=p`/`openout_any=p`, covering bibtex too) and
 latexmk ignores rc files; tectonic runs with `--untrusted` inside a
-bubblewrap (`bwrap`) sandbox, and is skipped when bubblewrap is missing
-because its own file layer still opens absolute and `..` paths.
+sandbox (bubblewrap, `bwrap`, on Linux; the system's `sandbox-exec` on
+macOS, with a profile that lets file contents be read only for the system,
+tectonic and the compile's own two directories), and is skipped where
+neither exists because its own file layer still opens absolute and `..`
+paths.
 LaTeX errors are a normal outcome delivered in the job report's log tail,
 not a job failure, and missing packages/files are parsed out of the log
 into `missing_files` so the UI can name them with install guidance.
@@ -1843,6 +1854,16 @@ many cite them and added by identifier in one click).
 - Semantic search, similar papers, and asking questions of a paper or a
   whole project, answered from retrieved passages with page-level
   citations (embeddings optional; keyword retrieval without them).
+
+- One library by default: every member has a library from the start
+  (`POST /api/libraries/default`), Home shows it as "Papers", the
+  which-library choices appear only with more than one, and a project's
+  Add papers dialog uploads or fetches into the library and the project
+  together. Separate libraries remain for separate folders or members.
+
+- Project tools by choice: a new project shows Papers, Inbox, Graph and
+  Write; the other tools are switched on per project (settings, with
+  starting sets, or the ＋ menu) and stay visible once they hold something.
 
 - Systematic review for any project: protocol (PICO, criteria, reasons),
   two-stage screening with blind dual review, conflicts and Cohen's κ,

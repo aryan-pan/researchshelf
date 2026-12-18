@@ -14,6 +14,20 @@ onMounted(async () => {
 })
 
 const ROLE = { owner: 'Owner', editor: 'Editor', viewer: 'Viewer' }
+const PRIVATE_NAME = 'Private papers'
+const adding = ref(false)
+
+async function addPrivateLibrary() {
+  adding.value = true
+  try {
+    await api('/api/libraries', { method: 'POST', body: { name: PRIVATE_NAME } })
+    libraries.value = await api('/api/libraries')
+  } catch (e) {
+    reportError(e, "Couldn't create the private library")
+  } finally {
+    adding.value = false
+  }
+}
 
 function libraryLinks(lib) {
   const base = `/libraries/${lib.id}`
@@ -33,7 +47,7 @@ function libraryLinks(lib) {
 function projectLinks(project) {
   const base = `/projects/${project.id}`
   const links = []
-  if (['owner', 'editor'].includes(project.my_role)) links.push({ label: 'Brief & keywords', to: `${base}?open=settings` })
+  if (['owner', 'editor'].includes(project.my_role)) links.push({ label: 'Settings', to: `${base}?open=settings` })
   if (project.my_role === 'owner') links.push({ label: 'Share links', to: `${base}?open=share` })
   return links
 }
@@ -43,8 +57,7 @@ function projectLinks(project) {
   <section class="card block">
     <h2 class="block-title">Libraries & projects</h2>
     <p class="muted small intro">
-      Each library and project keeps its own settings on its page — members,
-      folders, automation, keywords and share links. Jump straight to them here.
+      Shortcuts to each library's and project's own settings.
     </p>
 
     <h3 class="sub-title">Libraries</h3>
@@ -63,6 +76,12 @@ function projectLinks(project) {
         </div>
       </li>
     </ul>
+
+    <p v-if="libraries && !libraries.some((l) => l.name === PRIVATE_NAME)" class="small private-offer">
+      <button type="button" class="btn small-btn" :disabled="adding"
+        title="A second shelf only you can see, for papers you'd rather keep out of a shared library"
+        @click="addPrivateLibrary">+ Private library</button>
+    </p>
 
     <h3 class="sub-title">Projects</h3>
     <p v-if="projects && !projects.length" class="muted small">You aren't in any project yet.</p>

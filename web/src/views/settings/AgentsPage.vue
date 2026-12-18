@@ -94,12 +94,7 @@ const briefCurl = computed(
       <button type="button" class="btn" @click="copy(connectorCommand, 'conn')">{{ copied === 'conn' ? 'Copied ✓' : 'Copy' }}</button>
     </div>
     <p class="muted small help">
-      The key goes in this command (<span class="mono">--token</span>) — there is
-      nothing to enter in the
-      <a href="https://www.zotero.org/download/connectors" target="_blank" rel="noopener">Zotero extension</a>
-      itself; it finds the relay automatically. Quit the Zotero desktop app first
-      (both use port 23119), set <span class="mono">--library</span> to the target
-      library's id, then click the Zotero button on any paper page.
+      Quit the Zotero desktop app first (both use port 23119) and set <span class="mono">--library</span> to the library's id. The <a href="https://www.zotero.org/download/connectors" target="_blank" rel="noopener">Zotero extension</a> then finds the relay by itself.
     </p>
 
     <h3 class="sub-title">Plain REST</h3>

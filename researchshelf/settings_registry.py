@@ -850,10 +850,10 @@ SETTINGS: tuple[Setting, ...] = (
     # ---------------- latex ----------------
     Setting(
         "latex_engine", "enum", "auto", "latex", "Preferred engine",
-        "Which installed engine compiles manuscripts. Auto picks tectonic (with "
-        "bubblewrap), then latexmk, then pdflatex. Tectonic is never used "
-        "without bubblewrap, which confines a compile to the manuscript's own "
-        "files; if the chosen engine can't run, the next usable one does. "
+        "Which installed engine compiles manuscripts. Auto picks tectonic, then "
+        "latexmk, then pdflatex. Tectonic only runs inside a sandbox that "
+        "confines a compile to the manuscript's own files (bubblewrap on Linux, "
+        "built in on macOS); if the chosen engine can't run, the next usable one does. "
         "Tectonic downloads missing TeX packages from its bundle host.",
         choices=(
             Choice("auto", "Auto"),

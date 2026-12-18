@@ -1,11 +1,14 @@
 <script setup>
 import { useRouter } from 'vue-router'
+import SplitHandle from '../components/SplitHandle.vue'
+import { storedSplit } from '../splits.js'
 
 const props = defineProps({
   a: { type: String, required: true },
   b: { type: String, required: true },
 })
 const router = useRouter()
+const split = storedSplit('rs_split_compare', 0.5, 0.2, 0.8)
 
 function only(id) {
   router.push(`/papers/${id}/read`)
@@ -25,8 +28,11 @@ function swap() {
       <button class="btn btn-ghost" title="Close the first paper and keep reading the second" @click="only(b)">Second only</button>
     </header>
     <div class="panes">
-      <iframe :key="`a${a}`" :src="`/papers/${a}/read?pane=1`" title="Left paper"></iframe>
-      <iframe :key="`b${b}`" :src="`/papers/${b}/read?pane=1`" title="Right paper"></iframe>
+      <iframe :key="`a${a}`" :src="`/papers/${a}/read?pane=1`" title="Left paper"
+        :style="{ flex: `${split} 1 0` }"></iframe>
+      <SplitHandle v-model="split" label="Resize the two papers" @reset="split = 0.5" />
+      <iframe :key="`b${b}`" :src="`/papers/${b}/read?pane=1`" title="Right paper"
+        :style="{ flex: `${1 - split} 1 0` }"></iframe>
     </div>
   </div>
 </template>
@@ -39,10 +45,10 @@ function swap() {
   background: var(--bg); border-bottom: 1px solid var(--border);
 }
 .spacer { flex: 1; }
-.panes { flex: 1; display: grid; grid-template-columns: 1fr 1fr; gap: 2px; min-height: 0; }
-.panes iframe { width: 100%; height: 100%; border: 0; background: var(--bg); }
+.panes { flex: 1; display: flex; min-height: 0; }
+.panes iframe { min-width: 0; min-height: 0; border: 0; background: var(--bg); }
 @media (max-width: 760px) {
-  .panes { grid-template-columns: 1fr; grid-template-rows: 1fr 1fr; }
+  .panes { flex-direction: column; }
   .compare-bar .small { display: none; }
 }
 </style>

@@ -681,6 +681,10 @@ class ProjectCreate(BaseModel):
     keywords: str = ""
 
 
+class ProjectToolsIn(BaseModel):
+    enabled: list[str] = Field(max_length=20)
+
+
 class ProjectPatch(BaseModel):
     name: str | None = None
     description_md: str | None = None
@@ -1903,6 +1907,7 @@ class AiConnectionPatch(BaseModel):
 class ChatgptStartOut(BaseModel):
     url: str
     redirect_uri: str
+    automatic: bool = False
 
 
 class ChatgptFinishIn(BaseModel):

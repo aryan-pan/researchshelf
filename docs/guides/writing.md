@@ -34,6 +34,8 @@ markup directly if you prefer. The preview pane shows the formatted
 document with citations rendered the way they will appear —
 `(Vaswani et al., 2017)` — and a live word count sits in the toolbar. The
 **Preview / PDF / Log** buttons switch what the right-hand pane shows.
+Drag the line between the editor and that pane to give either more room
+(double-click it to split evenly again); the split is remembered.
 
 Two exports, both background jobs:
 

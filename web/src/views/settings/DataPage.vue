@@ -52,9 +52,7 @@ async function discard() {
   <section class="card block">
     <h2 class="block-title">Download all your data</h2>
     <p class="muted small intro">
-      One zip of everything you've put into ResearchShelf, in formats other
-      tools read: each library's references (BibTeX and CSL-JSON), your notes
-      and highlights, project briefs, and your manuscripts with their files.
+      One zip of your references (BibTeX and CSL-JSON), notes, highlights, project briefs and manuscripts.
     </p>
     <label class="check small">
       <input v-model="includePdfs" type="checkbox" />

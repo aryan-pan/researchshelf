@@ -342,6 +342,7 @@ def test_tectonic_runs_untrusted_in_a_sandbox(
     monkeypatch.setenv("RESEARCHSHELF_TEST_SECRET", "hunter2")
     for name in latex_module._CA_ENV:
         monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(latex_module, "sandbox", lambda: "bwrap")
     calls = _capture_runs(monkeypatch, "tectonic")
     assert _start_compile(client, admin_token)["ok"] is True
 
@@ -372,6 +373,7 @@ def test_tectonic_runs_untrusted_in_a_sandbox(
 
 def test_tectonic_is_not_used_without_a_sandbox(monkeypatch):
     present = {"tectonic"}
+    monkeypatch.setattr(latex_module, "_on_macos", lambda: False)
     monkeypatch.setattr(
         latex_module.shutil, "which",
         lambda name: f"/usr/bin/{name}" if name in present else None,
@@ -382,6 +384,39 @@ def test_tectonic_is_not_used_without_a_sandbox(monkeypatch):
     assert latex_module.detect_engine() == "pdflatex"
     present.add("bwrap")
     assert latex_module.detect_engine() == "tectonic"
+
+
+def test_tectonic_runs_in_the_macos_sandbox(tmp_path: Path, monkeypatch):
+    present = {"tectonic": "/opt/homebrew/bin/tectonic"}
+    monkeypatch.setattr(latex_module, "_on_macos", lambda: True)
+    monkeypatch.setattr(latex_module.shutil, "which", present.get)
+    monkeypatch.setenv("TECTONIC_CACHE_DIR", str(tmp_path / "cache"))
+    monkeypatch.setenv("RESEARCHSHELF_TEST_SECRET", "hunter2")
+    assert latex_module.detect_engine() is None
+    assert "MacTeX" in latex_module.missing_engine_message()
+    assert "apt install" not in latex_module.missing_engine_message()
+
+    present["sandbox-exec"] = "/usr/bin/sandbox-exec"
+    assert latex_module.detect_engine() == "tectonic"
+    work = tmp_path / "work"
+    work.mkdir()
+    cmd, env = latex_module.tectonic_command(str(work))
+    assert cmd[:2] == ["sandbox-exec", "-p"]
+    assert cmd[3:] == ["/opt/homebrew/bin/tectonic", "--untrusted", "--keep-logs", "main.tex"]
+    assert env["TECTONIC_UNTRUSTED_MODE"] == "1"
+    assert env["TMPDIR"] == env["HOME"] == str(work.resolve())
+    assert "RESEARCHSHELF_TEST_SECRET" not in env and "hunter2" not in " ".join(cmd)
+
+    # File contents are readable only for the system, tectonic and the
+    # compile's two directories, which are also the only writable places.
+    profile = cmd[2].splitlines()
+    assert profile[1:4] == ["(allow default)", "(deny file-write*)", "(deny file-read-data)"]
+    own = f'(subpath "{work.resolve()}") (subpath "{(tmp_path / "cache").resolve()}")'
+    assert profile[5] == f"(allow file-read* file-write* {own})"
+    assert str(Path.home()) not in profile[4] and '"/Users"' not in profile[4]
+    assert '(subpath "/opt/homebrew/lib")' in profile[4]
+    assert all("file-write" not in line or line in (profile[2], profile[5], profile[6])
+               for line in profile)
 
 
 @pytest.mark.skipif(shutil.which("bwrap") is None, reason="bubblewrap not installed")

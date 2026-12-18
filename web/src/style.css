@@ -302,3 +302,87 @@ label { display: block; font-size: 13px; font-weight: 550; color: var(--text-2);
 ::-webkit-scrollbar { width: 10px; height: 10px; }
 ::-webkit-scrollbar-thumb { background: var(--border-strong); border-radius: 5px; border: 2px solid var(--bg); }
 ::-webkit-scrollbar-track { background: transparent; }
+
+/* ---------- resizing panes (SplitHandle) ---------- */
+body.rs-resizing { user-select: none; -webkit-user-select: none; }
+/* A frame under the pointer would swallow the drag. */
+body.rs-resizing iframe { pointer-events: none; }
+
+/* ---------- motion ----------
+   Small, quick movements that answer the pointer and show where new things
+   came from. All of it is switched off for people who ask for less motion. */
+@media (prefers-reduced-motion: no-preference) {
+  .btn, .chip {
+    transition: background 0.14s, border-color 0.14s, color 0.14s, opacity 0.14s,
+      transform 0.14s cubic-bezier(0.2, 0.7, 0.3, 1), box-shadow 0.14s;
+  }
+  .btn:not(:disabled):not(.btn-ghost):hover { transform: translateY(-1px); box-shadow: var(--shadow); }
+  .btn:not(:disabled):active, .chip:active { transform: translateY(0) scale(0.97); box-shadow: none; }
+
+  /* Cards that lead somewhere lift a little. */
+  a.card, button.card {
+    transition: transform 0.18s cubic-bezier(0.2, 0.7, 0.3, 1), box-shadow 0.18s, border-color 0.18s;
+  }
+  a.card:hover, button.card:hover { transform: translateY(-2px); box-shadow: var(--shadow-lg); }
+  a.card:active, button.card:active { transform: translateY(0); }
+
+  /* Dialogs, menus and floating cards arrive rather than appear. */
+  .modal-backdrop { animation: rs-fade 0.16s ease-out; }
+  .modal, .tools-menu, .explain, .transcribe, .toast {
+    animation: rs-rise 0.2s cubic-bezier(0.2, 0.7, 0.3, 1);
+  }
+  /* Placed with a transform of their own, so these only fade. */
+  .hl-popover, .cite-pop { animation: rs-fade 0.16s ease-out; }
+
+  /* Results come in one after another. */
+  .mine-list > li, .find-list > li, .picker-list > li, .cite-list > li {
+    animation: rs-rise 0.22s cubic-bezier(0.2, 0.7, 0.3, 1) backwards;
+  }
+  .mine-list > li:nth-child(2), .find-list > li:nth-child(2), .picker-list > li:nth-child(2), .cite-list > li:nth-child(2) { animation-delay: 0.03s; }
+  .mine-list > li:nth-child(3), .find-list > li:nth-child(3), .picker-list > li:nth-child(3), .cite-list > li:nth-child(3) { animation-delay: 0.06s; }
+  .mine-list > li:nth-child(4), .find-list > li:nth-child(4), .picker-list > li:nth-child(4), .cite-list > li:nth-child(4) { animation-delay: 0.09s; }
+  .mine-list > li:nth-child(5), .find-list > li:nth-child(5), .picker-list > li:nth-child(5), .cite-list > li:nth-child(5) { animation-delay: 0.12s; }
+  .mine-list > li:nth-child(n + 6), .find-list > li:nth-child(n + 6), .picker-list > li:nth-child(n + 6), .cite-list > li:nth-child(n + 6) { animation-delay: 0.15s; }
+
+  input, textarea, select { transition: border-color 0.14s, box-shadow 0.14s; }
+
+  /* A page settles in when you arrive on it. */
+  .content > * { animation: rs-rise 0.24s cubic-bezier(0.2, 0.7, 0.3, 1); }
+
+  /* Tiles and rows of a list follow one another in. */
+  .grid > .tile, .paper-list > * { animation: rs-rise 0.26s cubic-bezier(0.2, 0.7, 0.3, 1) backwards; }
+  .grid > .tile:nth-child(2), .paper-list > :nth-child(2) { animation-delay: 0.04s; }
+  .grid > .tile:nth-child(3), .paper-list > :nth-child(3) { animation-delay: 0.08s; }
+  .grid > .tile:nth-child(4), .paper-list > :nth-child(4) { animation-delay: 0.12s; }
+  .grid > .tile:nth-child(n + 5), .paper-list > :nth-child(n + 5) { animation-delay: 0.16s; }
+
+  /* Rows lean towards the pointer and show an accent edge. */
+  .paper-row { transition: border-color 0.14s, background 0.14s, transform 0.16s, box-shadow 0.16s; }
+  .paper-row:not(.locked):hover { transform: translateX(2px); box-shadow: inset 3px 0 0 var(--accent); }
+
+  /* Counts and badges that carry news pop once. */
+  .count.highlight, .bell-count { animation: rs-pop 0.32s cubic-bezier(0.3, 1.4, 0.5, 1); }
+  .bell-panel { animation: rs-rise 0.18s cubic-bezier(0.2, 0.7, 0.3, 1); }
+
+  /* An empty page's picture drifts a little, so it reads as waiting, not broken. */
+  .empty .glyph { animation: rs-drift 3.6s ease-in-out infinite; }
+
+  /* The place you are typing in glows. */
+  .home-search input:focus {
+    box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 18%, transparent), var(--shadow);
+  }
+
+  .skeleton-block { animation: rs-shimmer 1.3s ease-in-out infinite; }
+}
+
+/* ---------- loading skeletons ---------- */
+.skeleton-block {
+  border-radius: var(--radius); background: linear-gradient(
+    100deg, var(--surface-2) 30%, color-mix(in srgb, var(--surface-2) 55%, var(--surface)) 50%,
+    var(--surface-2) 70%) 0 0 / 200% 100%;
+}
+@keyframes rs-shimmer { to { background-position: -200% 0; } }
+@keyframes rs-pop { from { transform: scale(0.6); opacity: 0; } }
+@keyframes rs-drift { 50% { transform: translateY(-4px); } }
+@keyframes rs-fade { from { opacity: 0; } }
+@keyframes rs-rise { from { opacity: 0; transform: translateY(6px); } }

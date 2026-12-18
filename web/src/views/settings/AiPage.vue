@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { api, reportError } from '../../api.js'
 
 const CLAUDE_MODELS = ['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5', 'claude-fable-5-2']
@@ -12,7 +12,7 @@ const status = ref(null)
 const error = ref('')
 const choosing = ref('') // '' | 'chatgpt' | 'anthropic' | 'openai'
 const keyForm = ref({ api_key: '', model: '' })
-const plan = ref(null) // {url, redirect_uri, pasted, opened}
+const plan = ref(null) // {url, redirect_uri, automatic, pasted, opened}
 const models = ref([])
 const busy = ref(false)
 const modelDraft = ref('')
@@ -50,6 +50,7 @@ function choose(kind) {
   choosing.value = choosing.value === kind ? '' : kind
   keyForm.value = { api_key: '', model: kind === 'anthropic' ? CLAUDE_MODELS[0] : '' }
   plan.value = null
+  stopWatching()
 }
 
 async function saveKey() {
@@ -79,9 +80,31 @@ async function startPlan() {
     const started = await api('/api/me/ai/chatgpt/start', { method: 'POST' })
     plan.value = { ...started, pasted: '', opened: true }
     window.open(started.url, '_blank', 'noopener')
+    stopWatching()
+    if (started.automatic) watcher = setInterval(checkConnected, 2000)
   } catch (e) {
     error.value = e.message
   }
+}
+
+// The server is waiting for the sign-in itself: watch for it to arrive.
+let watcher = null
+function stopWatching() {
+  clearInterval(watcher)
+  watcher = null
+}
+onUnmounted(stopWatching)
+
+async function checkConnected() {
+  const fresh = await api('/api/me/ai').catch(() => null)
+  const signedIn = fresh?.connection?.kind === 'chatgpt' && !fresh.connection.needs_sign_in
+  if (!signedIn || !plan.value) return
+  stopWatching()
+  status.value = fresh
+  plan.value = null
+  choosing.value = ''
+  modelDraft.value = fresh.connection.model || ''
+  loadModels()
 }
 
 async function finishPlan() {
@@ -89,6 +112,7 @@ async function finishPlan() {
   busy.value = true
   try {
     status.value = await api('/api/me/ai/chatgpt/finish', { method: 'POST', body: { url: plan.value.pasted } })
+    stopWatching()
     plan.value = null
     choosing.value = ''
     modelDraft.value = status.value.connection?.model || ''
@@ -229,7 +253,24 @@ async function disconnect() {
                 {{ plan ? 'Open the sign-in again' : 'Sign in at ChatGPT ↗' }}
               </button>
             </li>
-            <li :class="{ muted: !plan }">
+            <li v-if="plan?.automatic">
+              <span class="waiting" role="status">
+                <span class="waiting-dot" aria-hidden="true"></span>
+                Approve in the tab that opened. This page connects by itself once you have.
+              </span>
+              <details class="paste-instead">
+                <summary>The tab ended on a page that doesn’t load?</summary>
+                Copy that page’s whole address and paste it here:
+                <form class="paste" @submit.prevent="finishPlan()">
+                  <input
+                    v-model="plan.pasted" placeholder="http://127.0.0.1:1455/auth/callback?code=…"
+                    aria-label="The address the sign-in ended on" autocomplete="off"
+                  />
+                  <button class="btn btn-primary" :disabled="busy || plan.pasted.trim().length < 20">Connect</button>
+                </form>
+              </details>
+            </li>
+            <li v-else :class="{ muted: !plan }">
               After you approve, the tab ends on a page that doesn’t load
               (its address starts with <code>{{ plan?.redirect_uri || 'http://127.0.0.1:1455' }}</code>).
               That’s expected — copy that page’s whole address and paste it here:
@@ -290,6 +331,14 @@ async function disconnect() {
 .panel-box { margin-top: 12px; padding: 12px 14px; border-radius: var(--radius-sm); background: var(--surface-2); display: flex; flex-direction: column; gap: 6px; }
 .panel-box p { margin: 0 0 4px; }
 .steps { margin: 4px 0 0; padding-left: 20px; display: flex; flex-direction: column; gap: 10px; }
+.waiting { display: inline-flex; align-items: center; gap: 8px; }
+.waiting-dot {
+  width: 8px; height: 8px; border-radius: 50%; background: var(--accent); flex: none;
+  animation: waiting-pulse 1.2s ease-in-out infinite;
+}
+@keyframes waiting-pulse { 50% { opacity: 0.25; } }
+.paste-instead { margin-top: 8px; color: var(--text-2); }
+.paste-instead summary { cursor: pointer; }
 .paste { display: flex; gap: 8px; margin-top: 6px; }
 .paste input { flex: 1; min-width: 0; }
 .row-actions { display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap; }

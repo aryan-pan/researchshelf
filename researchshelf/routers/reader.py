@@ -6,7 +6,7 @@ library (``citecontext``)."""
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 from sqlalchemy.orm import Session
 
-from .. import citecontext, llm, readerview
+from .. import citecontext, explain, llm, readerview
 from ..config import Settings
 from ..deps import get_current_user, get_db, get_paper_with_role, get_settings_dep
 from ..models import Paper, Role, User
@@ -46,9 +46,7 @@ async def transcribe_area(
     get_paper_with_role(db, user, paper_id, Role.viewer)
     if target not in readerview.TARGETS:
         raise HTTPException(422, "target must be latex or csv.")
-    png = await file.read(MAX_PNG + 1)
-    if len(png) > MAX_PNG or not png.startswith(b"\x89PNG\r\n\x1a\n"):
-        raise HTTPException(422, "Send the area as a PNG image under 5 MB.")
+    png = await _png(file)
     conf = llm.for_user(db, user.id)
     ready, reason = llm.readiness(conf)
     if not ready:
@@ -62,6 +60,51 @@ async def transcribe_area(
         return {"ok": True, "error": "", "target": target, "text": text}
 
     return request.app.state.jobs.start("transcribe", 0, work, user_id=user.id)
+
+
+async def _png(file: UploadFile) -> bytes:
+    png = await file.read(MAX_PNG + 1)
+    if len(png) > MAX_PNG or not png.startswith(b"\x89PNG\r\n\x1a\n"):
+        raise HTTPException(422, "Send the area as a PNG image under 5 MB.")
+    return png
+
+
+@router.post("/papers/{paper_id}/explain-area", response_model=JobOut, status_code=202)
+async def explain_area(
+    paper_id: int,
+    request: Request,
+    file: UploadFile = File(...),
+    mode: str = Form("explain"),
+    page: int | None = Form(None),
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+    settings: Settings = Depends(get_settings_dep),
+):
+    """Explain an area snapshot (PNG) — a figure, chart or diagram — with
+    the caller's model, which must read images, using the text of ``page``
+    for its caption and discussion. ``mode`` is explain or simplify. A
+    background job whose report carries ``answer``."""
+    paper = get_paper_with_role(db, user, paper_id, Role.viewer)
+    if mode not in explain.AREA_MODES:
+        raise HTTPException(422, "mode must be explain or simplify.")
+    png = await _png(file)
+    conf = llm.for_user(db, user.id)
+    ready, reason = llm.readiness(conf)
+    if not ready:
+        raise HTTPException(422, reason)
+    pid, data_dir = paper.id, settings.data_dir
+
+    def work(job_db: Session) -> dict:
+        job_paper = job_db.get(Paper, pid)
+        context = explain.page_context(job_db, job_paper, data_dir, page)
+        try:
+            answer = explain.explain_area(conf, job_paper.title, png, context, mode)
+        except llm.LLMError as exc:
+            return {"ok": False, "error": str(exc)}
+        return {"ok": True, "error": "", "answer": answer, "model": llm.model_name(conf),
+                "provider": llm.provider_label(conf)}
+
+    return request.app.state.jobs.start("explain", 0, work, user_id=user.id)
 
 
 @router.post("/papers/{paper_id}/citation-contexts", response_model=JobOut, status_code=202)

@@ -9,6 +9,8 @@ import AddToClaim from '../components/AddToClaim.vue'
 import AreaImage from '../components/AreaImage.vue'
 import CiteFacts from '../components/CiteFacts.vue'
 import ExplainCard from '../components/ExplainCard.vue'
+import SplitHandle from '../components/SplitHandle.vue'
+import { storedSplit } from '../splits.js'
 import TextView from '../components/TextView.vue'
 import TranscribeCard from '../components/TranscribeCard.vue'
 import { prefs } from '../prefs.js'
@@ -53,6 +55,7 @@ const audioSrc = computed(() =>
 
 const annotations = ref([])
 const panelOpen = ref(false)
+const panelWidth = storedSplit('rs_reader_panel_width', 320, 240, 640)
 const areaMode = ref(false)
 let areaDrag = null
 const activeId = ref(null)
@@ -60,7 +63,7 @@ const replyText = ref({})
 const popover = ref(null) // {x, y, page, rects, quote, mode, text}
 // “Explain this”: offered only when an AI model is available to this reader.
 const aiReady = ref(false)
-const explaining = ref(null) // {quote, page, x, y}
+const explaining = ref(null) // {quote | image, page, x, y, key}
 const transcribing = ref(null) // {image, target, x, y}
 const textMode = ref(false)
 
@@ -882,7 +885,16 @@ async function toggleTextMode() {
 function explainSelection() {
   const draft = popover.value
   if (!draft?.quote) return
-  explaining.value = { quote: draft.quote, page: draft.page, x: draft.x, y: draft.y }
+  explaining.value = { quote: draft.quote, page: draft.page, x: draft.x, y: draft.y, key: draft.quote }
+  popover.value = null
+}
+
+async function explainArea() {
+  const draft = popover.value
+  if (!draft?.rects?.length) return
+  const image = await cropArea(draft.page, draft.rects[0])
+  if (!image) return
+  explaining.value = { image, page: draft.page, x: draft.x, y: draft.y, key: Date.now() }
   popover.value = null
 }
 
@@ -1130,7 +1142,11 @@ async function setZoom(delta) {
       <div v-show="!textMode" ref="scroller" class="scroller" :class="{ 'area-mode': areaMode }"
         @scroll.passive="onScroll" @pointerdown="onAreaDown" />
 
-      <aside v-if="panelOpen" class="panel">
+      <SplitHandle
+        v-if="panelOpen" v-model="panelWidth" pixels :min="240" :max="640" class="panel-handle"
+        label="Resize the highlights panel" @reset="panelWidth = 320"
+      />
+      <aside v-if="panelOpen" class="panel" :style="{ '--panel-width': `${panelWidth}px` }">
         <h2 class="panel-title">Highlights & comments</h2>
         <p v-if="!annotations.length" class="muted small panel-empty">
           Select text in the paper to highlight it or start a comment thread.
@@ -1269,6 +1285,8 @@ async function setZoom(delta) {
           title="Copy a link that opens the reader at this passage" @click="copyPassageLink"
         >🔗 Link</button>
         <template v-if="aiReady && popover.kind === 'area'">
+          <button class="btn btn-ghost popover-comment" title="Explain the figure, chart or diagram in this area"
+            @click="explainArea">✨ Explain</button>
           <button class="btn btn-ghost popover-comment" title="Transcribe the equation in this area into LaTeX"
             @click="transcribeArea('latex')">∑ LaTeX</button>
           <button class="btn btn-ghost popover-comment" title="Transcribe the table in this area into CSV"
@@ -1293,7 +1311,8 @@ async function setZoom(delta) {
       :target="transcribing.target" :x="transcribing.x" :y="transcribing.y" @close="transcribing = null"
     />
     <ExplainCard
-      v-if="explaining" :key="explaining.quote" :paper-id="Number(id)" :quote="explaining.quote"
+      v-if="explaining" :key="explaining.key" :paper-id="Number(id)" :quote="explaining.quote || ''"
+      :image="explaining.image || null"
       :page="explaining.page" :x="explaining.x" :y="explaining.y" @close="explaining = null"
     />
   </div>
@@ -1403,10 +1422,9 @@ async function setZoom(delta) {
 
 /* ---------- panel ---------- */
 .panel {
-  width: 320px;
+  width: var(--panel-width, 320px);
   flex: none;
   overflow-y: auto;
-  border-left: 1px solid var(--border);
   background: var(--bg);
   padding: 14px;
   display: flex;
@@ -1414,6 +1432,7 @@ async function setZoom(delta) {
   gap: 10px;
 }
 @media (max-width: 760px) {
+  .panel-handle { display: none; }
   .panel {
     position: fixed;
     inset: auto 0 0 0;

@@ -2,12 +2,15 @@
 ChatGPT for open-source apps.
 
 The sign-in is OAuth with PKCE against ``auth.openai.com``. Its callback must
-be a loopback address, which on a server reached over the network is the
-member's own computer, where nothing listens: the browser shows an error
-page, and the member pastes that page's address back into ResearchShelf,
-which finishes the exchange here. The first sign-in registers this server
-as an agent for that member (``dynamic_agent_client``) and returns the
-client id later sign-ins and refreshes use.
+be a loopback address (only the port may vary). When the member's browser
+runs on the computer the server runs on, the server listens there for the
+callback and finishes the sign-in by itself (``listen``). On a server
+reached over the network the loopback address is the member's own computer,
+where nothing listens: the browser shows an error page, and the member
+pastes that page's address back into ResearchShelf, which finishes the
+exchange here. The first sign-in registers this server as an agent for that
+member (``dynamic_agent_client``) and returns the client id later sign-ins
+and refreshes use.
 
 Requests go to the Responses API with the member's access token (streamed,
 not stored) and count against their plan. ``_post_form``, ``_get_json`` and
@@ -16,12 +19,14 @@ not stored) and count against their plan. ``_post_form``, ``_get_json`` and
 
 import base64
 import hashlib
+import html
 import json
 import logging
 import secrets
 import threading
 import uuid
 from datetime import datetime, timedelta, timezone
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from urllib.parse import parse_qs, urlencode, urlsplit
 
 import httpx
@@ -42,7 +47,9 @@ RESOURCE = API_ROOT
 SCOPES = "openid profile email offline_access resource.invoke chatgpt.tokens.use.direct"
 PLAN_SCOPE = "chatgpt.tokens.use.direct"
 REGISTER_CLIENT = "dynamic_agent_client"
-REDIRECT_URI = "http://127.0.0.1:1455/auth/callback"
+CALLBACK_PATH = "/auth/callback"
+CALLBACK_PORTS = range(1455, 1461)
+REDIRECT_URI = f"http://127.0.0.1:{CALLBACK_PORTS[0]}{CALLBACK_PATH}"
 AGENT_NAME = "ResearchShelf"
 MANAGE_USAGE_URL = "https://chatgpt.com/settings/usage"
 LOGIN_TTL = timedelta(minutes=15)
@@ -121,7 +128,8 @@ def _stream(token: str, payload: dict, timeout: float) -> list[dict]:
 # ------------------------------------------------------------------ sign-in
 
 
-def begin(db: Session, user_id: int, existing: AiConnection | None) -> str:
+def begin(db: Session, user_id: int, existing: AiConnection | None,
+          redirect_uri: str = REDIRECT_URI) -> str:
     """Record a sign-in attempt; return the URL to open in the browser."""
     db.execute(delete(ChatgptLogin).where(ChatgptLogin.created_at < _naive(_now() - LOGIN_TTL)))
     reuse = existing is not None and existing.kind == "chatgpt" and existing.client_id
@@ -130,14 +138,14 @@ def begin(db: Session, user_id: int, existing: AiConnection | None) -> str:
     state, nonce, verifier = (secrets.token_urlsafe(32) for _ in range(3))
     db.add(ChatgptLogin(
         state=state, user_id=user_id, nonce=nonce, verifier=verifier,
-        client_id=client_id, host_id=host_id, redirect_uri=REDIRECT_URI,
+        client_id=client_id, host_id=host_id, redirect_uri=redirect_uri,
         created_at=_naive(_now()),
     ))
     db.commit()
     params = {
         "response_type": "code",
         "client_id": client_id,
-        "redirect_uri": REDIRECT_URI,
+        "redirect_uri": redirect_uri,
         "scope": SCOPES,
         "resource": RESOURCE,
         "state": state,
@@ -241,6 +249,127 @@ def finish(db: Session, user_id: int, pasted: str, timeout: float) -> AiConnecti
     _apply_tokens(row, tokens)
     db.commit()
     return row
+
+
+def connect(db: Session, user_id: int, url: str, timeout: float) -> AiConnection:
+    """``finish``, then choose the plan's first model when none is chosen."""
+    row = finish(db, user_id, url, timeout)
+    if not row.model:
+        listed = models(row.access_token, timeout)
+        if listed:
+            row.model = listed[0]["slug"]
+            db.commit()
+    return row
+
+
+# ------------------------------------------------------------------ same-computer callback
+
+_LOOPBACK = {"127.0.0.1", "::1", "localhost"}
+_MAX_REQUESTS = 20
+_PAGE = (
+    '<!doctype html><html lang="en"><head><meta charset="utf-8"><title>ResearchShelf</title>'
+    "<style>body{{font-family:system-ui,sans-serif;max-width:32rem;margin:18vh auto;"
+    "padding:0 1.5rem;line-height:1.5}}</style></head>"
+    "<body><h1>{title}</h1><p>{text}</p></body></html>"
+)
+_listeners: dict[int, "_Listener"] = {}
+_listeners_guard = threading.Lock()
+
+
+def same_computer(client_host: str | None, host_header: str, proxied: bool) -> bool:
+    """Whether the browser runs on the computer the server runs on, so that
+    a loopback callback reaches this server: the request came over loopback,
+    was addressed to a loopback name, and no proxy passed it on."""
+    name = urlsplit(f"//{host_header}").hostname or ""
+    return not proxied and (client_host or "") in _LOOPBACK and name in _LOOPBACK
+
+
+class _Listener:
+    """A loopback web server that waits for one member's sign-in callback
+    and hands its address to ``complete``. It stops once a sign-in
+    completes, when replaced, or after the sign-in's lifetime."""
+
+    def __init__(self, user_id: int, complete):
+        self.user_id = user_id
+        self.complete = complete
+        self.closed = False
+        self.requests = 0
+        self.server: HTTPServer | None = None
+
+    @property
+    def redirect_uri(self) -> str:
+        return f"http://127.0.0.1:{self.server.server_address[1]}{CALLBACK_PATH}"
+
+    def bind(self, ports) -> bool:
+        listener = self
+
+        class Handler(BaseHTTPRequestHandler):
+            timeout = 5
+
+            def do_GET(self):
+                listener.requests += 1
+                if urlsplit(self.path).path != CALLBACK_PATH:
+                    self.send_error(404)
+                    return
+                title, text = listener.answer(f"http://127.0.0.1{self.path}")
+                body = _PAGE.format(title=html.escape(title), text=html.escape(text)).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Content-Length", str(len(body)))
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("Referrer-Policy", "no-referrer")
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *args):
+                """Quiet: the requested address carries the sign-in code."""
+
+        for port in ports:
+            try:
+                self.server = HTTPServer(("127.0.0.1", port), Handler)
+            except OSError:
+                continue
+            self.server.timeout = 1
+            return True
+        return False
+
+    def answer(self, url: str) -> tuple[str, str]:
+        try:
+            self.complete(url)
+        except PlanError as exc:
+            return "The sign-in didn't finish", str(exc)
+        except Exception:
+            logger.exception("ChatGPT sign-in callback failed")
+            return ("The sign-in didn't finish",
+                    "Something went wrong on the server. Start again from ResearchShelf.")
+        self.closed = True
+        return "ChatGPT is connected", "You can close this tab and go back to ResearchShelf."
+
+    def serve(self) -> None:
+        deadline = _now() + LOGIN_TTL
+        with self.server:
+            while not self.closed and _now() < deadline and self.requests < _MAX_REQUESTS:
+                self.server.handle_request()
+        with _listeners_guard:
+            if _listeners.get(self.user_id) is self:
+                del _listeners[self.user_id]
+
+
+def listen(user_id: int, complete) -> str | None:
+    """Wait on a loopback port for the member's sign-in to come back, and
+    pass the address it came back on to ``complete`` (which raises
+    ``PlanError`` with a message for the member). Returns the redirect
+    address to sign in with, or None when no port is free."""
+    listener = _Listener(user_id, complete)
+    with _listeners_guard:
+        previous = _listeners.pop(user_id, None)
+        if previous is not None:
+            previous.closed = True
+        if not listener.bind(CALLBACK_PORTS):
+            return None
+        _listeners[user_id] = listener
+    threading.Thread(target=listener.serve, name="chatgpt-callback", daemon=True).start()
+    return listener.redirect_uri
 
 
 def _lock(user_id: int) -> threading.Lock:

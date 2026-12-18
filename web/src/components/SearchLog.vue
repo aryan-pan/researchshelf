@@ -128,8 +128,7 @@ const who = (authors) => (authors?.length ? `${authors[0]}${authors.length > 1 ?
   <div v-if="log" class="search-log">
     <div class="bar">
       <p class="muted small intro">
-        Where you searched, with the exact search and date — what PRISMA-S asks a review to report.
-        Importing a database export adds its records to the review and removes duplicates.
+        Where you searched, with the exact search and date. Importing a database export adds its records and removes duplicates.
       </p>
       <div v-if="canEdit && !mode" class="bar-actions">
         <button class="btn btn-primary" @click="start('import')">Import a search export</button>
@@ -149,7 +148,7 @@ const who = (authors) => (authors?.length ? `${authors[0]}${authors.length > 1 ?
         <label class="small">Export file (RIS, BibTeX or CSL-JSON)
           <input type="file" accept=".ris,.bib,.json,.txt,.nbib" required @change="form.file = $event.target.files[0]" />
         </label>
-        <label class="small">Add the records to library
+        <label v-if="libraries.length !== 1" class="small">Add the records to library
           <select v-model="form.library_id" required>
             <option value="" disabled>Choose a library</option>
             <option v-for="l in libraries" :key="l.id" :value="l.id">{{ l.name }}</option>

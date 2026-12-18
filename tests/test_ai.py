@@ -1,6 +1,7 @@
 import base64
 import json
 import time
+import urllib.request
 from datetime import datetime, timedelta
 from pathlib import Path
 from urllib.parse import parse_qs, urlencode, urlsplit
@@ -192,6 +193,7 @@ def test_chatgpt_plan(client: TestClient, admin_token: str, tmp_path: Path, monk
     assert start["url"].startswith(chatgpt.AUTHORIZE_URL)
     assert params["client_id"] == "dynamic_agent_client" and params["agent_name_hint"]
     assert params["redirect_uri"] == start["redirect_uri"] == "http://127.0.0.1:1455/auth/callback"
+    assert start["automatic"] is False
     assert params["code_challenge_method"] == "S256" and "chatgpt.tokens.use.direct" in params["scope"]
     assert params["ext_agent_host_id"].startswith("urn:uuid:")
     fake.nonce = params["nonce"]
@@ -264,3 +266,45 @@ def test_chatgpt_plan(client: TestClient, admin_token: str, tmp_path: Path, monk
                headers=auth(admin_token))
     assert client.post("/api/me/ai/chatgpt/start", headers=auth(member)).status_code == 403
     assert client.get("/api/me/ai", headers=auth(member)).json()["chatgpt_allowed"] is False
+
+
+def test_same_computer_means_loopback_all_the_way():
+    assert chatgpt.same_computer("127.0.0.1", "localhost:8340", False)
+    assert chatgpt.same_computer("::1", "[::1]:8340", False)
+    # Reached over the network, or through a proxy on the same machine.
+    assert not chatgpt.same_computer("192.168.1.20", "shelf.lan:8340", False)
+    assert not chatgpt.same_computer("127.0.0.1", "shelf.example.org", False)
+    assert not chatgpt.same_computer("127.0.0.1", "localhost:8340", True)
+    assert not chatgpt.same_computer(None, "localhost", False)
+
+
+def test_chatgpt_sign_in_finishes_by_itself_on_the_servers_computer(
+        client: TestClient, admin_token: str, monkeypatch):
+    fake = FakeOpenAI()
+    monkeypatch.setattr(chatgpt, "_post_form", fake.post_form)
+    monkeypatch.setattr(chatgpt, "_get_json", fake.get_json)
+    monkeypatch.setattr(chatgpt, "same_computer", lambda *a: True)
+    monkeypatch.setattr(chatgpt, "CALLBACK_PORTS", (0,))
+    member = create_member(client, admin_token, "ada@lab.edu")
+    local = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+    def come_back(start, **answer):
+        with local.open(f"{start['redirect_uri']}?{urlencode(answer)}", timeout=10) as resp:
+            return resp.read().decode()
+
+    start = client.post("/api/me/ai/chatgpt/start", headers=auth(member)).json()
+    params = {k: v[0] for k, v in parse_qs(urlsplit(start["url"]).query).items()}
+    assert start["automatic"] is True
+    assert params["redirect_uri"] == start["redirect_uri"] != chatgpt.REDIRECT_URI
+    assert start["redirect_uri"].startswith("http://127.0.0.1:")
+    fake.nonce = params["nonce"]
+
+    # A callback that isn't this sign-in's changes nothing and is told so.
+    assert "The sign-in didn" in come_back(start, code="x", state="not-the-state")
+    assert client.get("/api/me/ai", headers=auth(member)).json()["connection"] is None
+
+    page = come_back(start, code="c1", state=params["state"], client_id=fake.client_id)
+    assert "ChatGPT is connected" in page
+    status = client.get("/api/me/ai", headers=auth(member)).json()
+    assert status["ready"] and status["connection"]["model"] == "gpt-plan"
+    assert fake.forms[-1][1]["redirect_uri"] == start["redirect_uri"]

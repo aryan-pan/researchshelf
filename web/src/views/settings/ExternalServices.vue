@@ -49,10 +49,7 @@ const activeCount = computed(() => server.services.filter((s) => onNow(s)).lengt
   <section class="card block" aria-labelledby="ext-title">
     <h2 id="ext-title" class="block-title">What leaves this server</h2>
     <p class="small intro">
-      <strong>{{ activeCount }} of {{ server.services.length }}</strong> outbound services are on.
-      Each one below says where it connects, why, and exactly what it sends.
-      Nothing else leaves the server — and with every switch off,
-      ResearchShelf works fully offline.
+      <strong>{{ activeCount }} of {{ server.services.length }}</strong> outbound services are on. Each says where it connects and what it sends; with all of them off, ResearchShelf works offline.
     </p>
     <ul class="services">
       <li v-for="service in server.services" :key="service.id" class="service" :class="{ off: !onNow(service) }">

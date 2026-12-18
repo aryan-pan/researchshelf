@@ -337,9 +337,9 @@ const groups = computed(() => {
       <input v-model="query" type="search" placeholder="Search the notebook…" aria-label="Search the notebook" />
       <div class="nb-filters">
         <select v-model="scope" aria-label="Which entries">
-          <option value="all">Everything I can read</option>
-          <option value="mine">Written by me</option>
-          <option value="private">Private</option>
+          <option value="all">All entries</option>
+          <option value="mine">My entries</option>
+          <option value="private">My private entries</option>
           <optgroup v-if="projects.length" label="Projects">
             <option v-for="p in projects" :key="p.id" :value="`project:${p.id}`">{{ p.name }}</option>
           </optgroup>

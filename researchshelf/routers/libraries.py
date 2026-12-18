@@ -39,6 +39,7 @@ from ..deps import (
 from ..exports import library_to_csl_json, library_to_ris, notes_markdown
 from ..ingest import create_fileless, ingest_pdf, set_paper_tags
 from ..models import (
+    ROLE_ORDER,
     Annotation,
     AnnotationComment,
     Collection,
@@ -248,6 +249,38 @@ def create_library(
         folder_path=library.folder_path,
         my_role=Role.owner,
     )
+
+
+DEFAULT_LIBRARY_NAME = "My papers"
+
+
+@router.post("/default", response_model=LibraryOut)
+def default_library(
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+    settings: Settings = Depends(get_settings_dep),
+):
+    """The library the caller's new papers go to when they don't choose
+    one: the first they can add to. Someone with none gets one, in a folder
+    ResearchShelf manages."""
+    rows = db.execute(
+        select(Library, LibraryMember.role)
+        .join(LibraryMember, LibraryMember.library_id == Library.id)
+        .where(LibraryMember.user_id == user.id)
+        .order_by(Library.id)
+    ).all()
+    for library, role in rows:
+        if ROLE_ORDER[role] >= ROLE_ORDER[Role.editor]:
+            return LibraryOut(id=library.id, name=library.name,
+                              folder_path=library.folder_path, my_role=role)
+    folder = _resolve_folder(settings, DEFAULT_LIBRARY_NAME, None, False)
+    library = Library(name=DEFAULT_LIBRARY_NAME, folder_path=folder, created_by=user.id)
+    library.members.append(LibraryMember(user_id=user.id, role=Role.owner))
+    db.add(library)
+    db.commit()
+    db.refresh(library)
+    return LibraryOut(id=library.id, name=library.name, folder_path=library.folder_path,
+                      my_role=Role.owner)
 
 
 @router.patch("/{library_id}", response_model=LibraryOut)

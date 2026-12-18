@@ -5,6 +5,7 @@ import { api, apiForm, downloadText, pollJob, reportError } from '../api.js'
 import { prefs } from '../prefs.js'
 import CitationGaps from '../components/CitationGaps.vue'
 import CitationGraph from '../components/CitationGraph.vue'
+import { shouldFetchUnasked } from '../graphFetch.js'
 import PersonPicker from '../components/PersonPicker.vue'
 import BulkBar from '../components/BulkBar.vue'
 import NotebookCards from '../components/NotebookCards.vue'
@@ -30,28 +31,45 @@ const papers = ref([])
 const suggestions = ref([])
 const route = useRoute()
 const initialTab = route.query.tab
-const tab = ref(['inbox', 'graph', 'write'].includes(initialTab) ? initialTab : 'papers')
-if (['claims', 'notebook', 'review', 'matrix'].includes(initialTab)) tab.value = initialTab
-// Synthesis tools stay out of the tab bar until the project uses them.
-const EXTRA_TOOLS = [
-  { id: 'meta', label: '∑ Meta-analysis', hint: 'Pool effect sizes across studies, with a forest plot' },
-  { id: 'rob', label: '⚖ Risk of bias', hint: 'RoB 2, ROBINS-I or QUADAS-2 judgments by independent reviewers, with consensus' },
-]
-const EXTRA_IDS = EXTRA_TOOLS.map((t) => t.id)
-if (EXTRA_IDS.includes(initialTab)) tab.value = initialTab
+// Papers and the inbox are always there; the other tools are tabs only when
+// the project has them switched on (its settings) or already uses them.
+const TOOL_TABS = {
+  graph: '⌬ Graph', write: '✍ Write', notebook: '📓 Notebook', matrix: '▦ Matrix',
+  claims: '⚖ Claims', review: '☑ Review', meta: '∑ Meta-analysis', rob: '⚖ Risk of bias',
+}
+const tab = ref(initialTab === 'inbox' || initialTab in TOOL_TABS ? initialTab : 'papers')
+const tools = ref(null) // {enabled, in_use, tools, templates}
 const toolCounts = ref({})
-const opened = ref(new Set(EXTRA_IDS.includes(initialTab) ? [initialTab] : []))
+const opened = ref(new Set(initialTab in TOOL_TABS ? [initialTab] : []))
 const toolsMenu = ref(false)
-const shownTools = computed(() => EXTRA_TOOLS.filter((t) => toolCounts.value[t.id] > 0 || opened.value.has(t.id)))
-const hiddenTools = computed(() => EXTRA_TOOLS.filter((t) => !shownTools.value.includes(t)))
-function addTool(id) {
+const shownTools = computed(() => {
+  const on = new Set([...(tools.value?.enabled || []), ...(tools.value?.in_use || []), ...opened.value])
+  return Object.keys(TOOL_TABS).filter((id) => on.has(id)).map((id) => ({ id, label: TOOL_TABS[id] }))
+})
+const hiddenTools = computed(() =>
+  (tools.value?.tools || []).filter((t) => !shownTools.value.some((shown) => shown.id === t.id)))
+const tabCounts = computed(() => ({
+  ...toolCounts.value, write: manuscripts.value.length, claims: claimCount.value,
+  notebook: notebookEntries.value?.length,
+}))
+async function loadTools() {
+  tools.value = await api(`/api/projects/${props.id}/tools`).catch(() => null)
+}
+async function saveTools(enabled) {
+  tools.value = await api(`/api/projects/${props.id}/tools`, { method: 'PUT', body: { enabled } })
+}
+async function addTool(id) {
   opened.value = new Set([...opened.value, id])
   toolsMenu.value = false
   setTab(id)
+  if (!tools.value) return
+  await saveTools([...tools.value.enabled, id]).catch((e) => reportError(e, "Couldn't keep that tool on"))
 }
 function setCount(id, n) {
   toolCounts.value = { ...toolCounts.value, [id]: n }
 }
+const orderedTools = computed(() =>
+  Object.keys(TOOL_TABS).filter((id) => settingsForm.value?.tools?.includes(id)))
 const domainInfo = ref(null)
 const showAsk = ref(false)
 const domainChoices = ref([])
@@ -137,12 +155,16 @@ const visibleSuggestions = computed(() =>
 
 onMounted(async () => {
   api(`/api/projects/${props.id}/synthesis`).then((t) => (toolCounts.value = t.counts)).catch(() => {})
+  loadTools()
   await load()
   if (!project.value) return
   // Settings → Libraries & projects links straight to a panel: ?open=<panel>.
   if (route.query.open === 'settings' && canEdit.value) openSettings()
   else if (route.query.open === 'share' && canOwn.value) showShare.value = true
-  if (tab.value === 'graph') await loadGraph().catch((e) => reportError(e, "Couldn't load the graph"))
+  if (tab.value === 'graph') {
+    await loadGraph().catch((e) => reportError(e, "Couldn't load the graph"))
+    fetchCitationsUnasked()
+  }
   if (tab.value === 'notebook') loadNotebook()
   loadDomain().catch(() => {})
   autoRefresh()
@@ -264,6 +286,7 @@ async function setTab(name) {
   if (name === 'notebook') loadNotebook()
   if (name === 'graph' && !graph.value) {
     await loadGraph().catch((e) => reportError(e, "Couldn't load the graph"))
+    fetchCitationsUnasked()
   }
 }
 
@@ -278,9 +301,14 @@ async function loadGraph() {
   graph.value = await api(`/api/projects/${props.id}/graph`)
 }
 
+function fetchCitationsUnasked() {
+  if (tab.value !== 'graph' || !canEdit.value || citationsBusy.value) return
+  if (shouldFetchUnasked('project', props.id, graph.value)) fetchCitations()
+}
+
 async function fetchCitations() {
   citationsBusy.value = true
-  citationsNote.value = 'Fetching references in the background — this can take a few minutes.'
+  citationsNote.value = ''
   try {
     const job = await api(`/api/projects/${props.id}/citations/refresh`, { method: 'POST' })
     const report = await pollJob(job)
@@ -572,6 +600,7 @@ function openSettings() {
     keywords: project.value.keywords,
     description_md: project.value.description_md,
     domain: domainInfo.value?.id || 'general',
+    tools: [...(tools.value?.enabled || [])],
   }
   settingsError.value = ''
   showSettings.value = true
@@ -579,7 +608,8 @@ function openSettings() {
 
 async function saveSettings() {
   try {
-    const { domain, ...fields } = settingsForm.value
+    const { domain, tools: _ticked, ...fields } = settingsForm.value
+    const chosen = orderedTools.value
     project.value = await api(`/api/projects/${props.id}`, { method: 'PATCH', body: fields })
     if (domain && domain !== domainInfo.value?.id) {
       domainInfo.value = (await api(`/api/projects/${props.id}/domain`, {
@@ -587,15 +617,84 @@ async function saveSettings() {
       })).domain
       reviewKey.value++
     }
+    if (tools.value && chosen.join() !== tools.value.enabled.join()) {
+      await saveTools(chosen)
+      opened.value = new Set()
+      if (tab.value in TOOL_TABS && !shownTools.value.some((t) => t.id === tab.value)) setTab('papers')
+    } else if (domain) {
+      loadTools()
+    }
     showSettings.value = false
   } catch (e) {
     settingsError.value = e.message
   }
 }
 
+// New papers land in the member's library and in this project in one step.
+const newPaper = ref({ query: '', busy: false, note: '', error: '', library: null })
+const addTargets = computed(() =>
+  pickerLibraries.value.filter((l) => ['editor', 'owner'].includes(l.my_role)))
+
+async function targetLibrary() {
+  if (newPaper.value.library) return newPaper.value.library
+  const chosen = addTargets.value[0] || await api('/api/libraries/default', { method: 'POST' })
+  newPaper.value.library = chosen.id
+  return chosen.id
+}
+
+async function linkNew(added) {
+  for (const paper of added) {
+    await api(`/api/projects/${props.id}/papers/${paper.id}`, { method: 'PUT' })
+  }
+  graph.value = null
+  papers.value = await api(`/api/projects/${props.id}/papers`)
+}
+
+async function addNew(work) {
+  newPaper.value = { ...newPaper.value, busy: true, note: '', error: '' }
+  try {
+    newPaper.value.note = await work(await targetLibrary())
+    await searchPicker()
+  } catch (e) {
+    newPaper.value.error = e.message
+  } finally {
+    newPaper.value.busy = false
+  }
+}
+
+function uploadNew(event) {
+  const files = [...event.target.files]
+  event.target.value = ''
+  if (!files.length) return
+  addNew(async (libraryId) => {
+    const form = new FormData()
+    for (const file of files) form.append('files', file)
+    const report = await apiForm(`/api/libraries/${libraryId}/upload`, form)
+    await linkNew(report.added)
+    const parts = [`Added ${report.added.length} paper${report.added.length === 1 ? '' : 's'} to the project`]
+    if (report.duplicates) parts.push(`${report.duplicates} already in your library (add from the list below)`)
+    if (report.invalid.length) parts.push(`${report.invalid.length} not readable as PDF`)
+    return parts.join(' · ')
+  })
+}
+
+function fetchNew() {
+  const query = newPaper.value.query.trim()
+  if (query.length < 3) return
+  addNew(async (libraryId) => {
+    const paper = await api(`/api/libraries/${libraryId}/resolve`, {
+      method: 'POST', body: { query, allow_fileless: true },
+    })
+    await linkNew([paper])
+    newPaper.value.query = ''
+    return `Added “${paper.title}” to the project`
+  })
+}
+
 async function openAddPapers() {
   showAddPapers.value = true
   pickerQuery.value = ''
+  newPaper.value = { query: '', busy: false, note: '', error: '', library: null }
   try {
     pickerLibraries.value = await api('/api/libraries')
   } catch (e) {
@@ -710,7 +809,7 @@ async function removeMember(member) {
         </p>
       </div>
       <div class="actions">
-        <button v-if="canEdit" class="btn" @click="openSettings">Brief & keywords</button>
+        <button v-if="canEdit" class="btn" @click="openSettings">⚙ Settings</button>
         <button v-if="canOwn" class="btn" @click="openCollaborators">👥 Collaborators</button>
         <button v-if="canOwn" class="btn" @click="showShare = true">🔗 Share</button>
         <button class="btn" title="Ask a question answered from this project's papers"
@@ -729,30 +828,16 @@ async function removeMember(member) {
       <button class="chip" :class="{ active: tab === 'inbox' }" @click="setTab('inbox')">
         Inbox <span class="count" :class="{ highlight: suggestions.length }">{{ suggestions.length }}</span>
       </button>
-      <button class="chip" :class="{ active: tab === 'graph' }" @click="setTab('graph')">⌬ Graph</button>
-      <button class="chip" :class="{ active: tab === 'write' }" @click="setTab('write')">
-        ✍ Write <span v-if="manuscripts.length" class="count">{{ manuscripts.length }}</span>
-      </button>
-      <button class="chip" :class="{ active: tab === 'claims' }" @click="setTab('claims')">
-        ⚖ Claims <span v-if="claimCount" class="count">{{ claimCount }}</span>
-      </button>
-      <button class="chip" :class="{ active: tab === 'review' }" @click="setTab('review')"
-        title="Systematic review: protocol, screening, PRISMA">☑ Review</button>
-      <button class="chip" :class="{ active: tab === 'matrix' }" @click="setTab('matrix')"
-        title="Literature matrix: compare papers side by side">▦ Matrix</button>
-      <button class="chip" :class="{ active: tab === 'notebook' }" @click="setTab('notebook')">
-        📓 Notebook <span v-if="notebookEntries?.length" class="count">{{ notebookEntries.length }}</span>
-      </button>
       <button v-for="t in shownTools" :key="t.id" class="chip" :class="{ active: tab === t.id }"
-        :title="t.hint" @click="setTab(t.id)">
-        {{ t.label }} <span v-if="toolCounts[t.id]" class="count">{{ toolCounts[t.id] }}</span>
+        @click="setTab(t.id)">
+        {{ t.label }} <span v-if="tabCounts[t.id]" class="count">{{ tabCounts[t.id] }}</span>
       </button>
       <span v-if="canEdit && hiddenTools.length" class="tools-wrap">
-        <button class="chip" :aria-expanded="toolsMenu" aria-label="Add a tool" title="More tools: meta-analysis, risk of bias"
+        <button class="chip" :aria-expanded="toolsMenu" aria-label="Add a tool" title="Add a tool to this project"
           @click="toolsMenu = !toolsMenu">＋</button>
         <div v-if="toolsMenu" class="tools-menu card" role="menu">
           <button v-for="t in hiddenTools" :key="t.id" role="menuitem" class="tools-item" @click="addTool(t.id)">
-            <strong>{{ t.label }}</strong>
+            <strong>{{ TOOL_TABS[t.id] }}</strong>
             <span class="muted small">{{ t.hint }}</span>
           </button>
         </div>
@@ -761,7 +846,7 @@ async function removeMember(member) {
 
     <section v-if="tab === 'papers'">
       <div v-if="canEdit" class="toolbar-line">
-        <button class="btn" @click="openAddPapers">+ Add from libraries</button>
+        <button class="btn" @click="openAddPapers">+ Add papers</button>
         <button
           v-if="papers.length" class="btn"
           @click="downloadText(`/api/projects/${id}/export.bib`, `${project.name}.bib`)"
@@ -789,7 +874,7 @@ async function removeMember(member) {
       <p v-if="bulkNote" class="small muted" role="status">{{ bulkNote }}</p>
       <div v-else class="empty card">
         <span class="glyph">🗂️</span>
-        No papers yet — add them from your libraries, or accept inbox suggestions.
+        No papers yet — add some with “Add papers”, or accept inbox suggestions.
       </div>
     </section>
 
@@ -804,9 +889,10 @@ async function removeMember(member) {
         <CitationGraph
           v-if="graph.nodes.length"
           :nodes="graph.nodes" :edges="graph.edges"
+          :busy="citationsBusy ? 'Fetching citations…' : ''"
           @select="openGraphPaper"
         />
-        <div v-if="graph.nodes.length && !graph.edges.length" class="empty card graph-hint">
+        <div v-if="graph.nodes.length && !graph.edges.length && !citationsBusy" class="empty card graph-hint">
           No citation links yet between this project's papers. “Fetch citations”
           pulls reference lists from Semantic Scholar for papers with a DOI or
           arXiv id.
@@ -905,9 +991,6 @@ async function removeMember(member) {
             <option v-for="l in shelves" :key="l.id" :value="l.id">{{ l.name }}</option>
           </select>
         </template>
-        <span v-else-if="shelves.length === 1" class="muted">
-          Accepted papers go to <strong>{{ shelves[0].name }}</strong>.
-        </span>
         <template v-else>
           <span class="muted">You don't have a library to add accepted papers to yet.</span>
           <button type="button" class="btn small-upload" @click="withLibrary(() => {}, 'Create library')">Create a library</button>
@@ -984,7 +1067,7 @@ async function removeMember(member) {
         <span class="glyph">📭</span>
         <template v-if="suggestions.length">Nothing matches this filter.</template>
         <template v-else-if="project.keywords">Inbox is clear. New arXiv matches for your keywords land here.</template>
-        <template v-else>Set keywords in “Brief & keywords” to start watching arXiv, or let an agent post suggestions.</template>
+        <template v-else>Set keywords in “Settings” to start watching arXiv, or let an agent post suggestions.</template>
       </div>
 
       <div class="card feeds-box">
@@ -1068,11 +1151,7 @@ async function removeMember(member) {
 
     <Modal v-if="showBrief" title="Agent brief" @close="showBrief = false">
       <p class="muted small brief-intro">
-        This is the Markdown an LLM agent receives for this project — the
-        brief, keywords, collected papers, and your notes — followed by
-        instructions for posting suggestions back. Connect an agent (MCP or
-        API key) under <router-link to="/settings/agents">Settings → Connect an
-        agent</router-link>.
+        What an agent receives for this project. Connect one under <router-link to="/settings/agents">Settings → Connect an agent</router-link>.
       </p>
       <div class="brief-actions">
         <button class="btn" @click="copyBrief">{{ briefCopied ? 'Copied ✓' : 'Copy Markdown' }}</button>
@@ -1088,8 +1167,8 @@ async function removeMember(member) {
       />
     </Modal>
 
-    <Modal v-if="showSettings" title="Brief & keywords" @close="showSettings = false">
-      <form class="modal-form" @submit.prevent="saveSettings">
+    <Modal v-if="showSettings" title="Project settings" @close="showSettings = false">
+      <form class="modal-form" @submit.prevent="saveSettings()">
         <div>
           <label for="p-name">Name</label>
           <input id="p-name" v-model="settingsForm.name" required />
@@ -1116,14 +1195,58 @@ async function removeMember(member) {
             placeholder="Research intent, scope, what counts as relevant. Agents read this." />
           <p class="muted small hint">Shared with agents via the brief endpoint, along with papers and your notes.</p>
         </div>
+        <fieldset v-if="tools" class="tool-choice">
+          <legend>Tools</legend>
+          <p class="muted small hint">
+            Papers and the inbox are always shown. Start from a set, then tick what this project needs;
+            the rest stays one click away under ＋.
+          </p>
+          <div class="tool-templates">
+            <button
+              v-for="t in tools.templates" :key="t.id" type="button" class="chip" :title="t.hint"
+              :class="{ active: t.tools.join() === orderedTools.join() }" @click="settingsForm.tools = [...t.tools]"
+            >{{ t.label }}</button>
+          </div>
+          <label v-for="t in tools.tools" :key="t.id" class="tool-row">
+            <input v-model="settingsForm.tools" type="checkbox" :value="t.id" />
+            <span>
+              <strong>{{ TOOL_TABS[t.id] }}</strong>
+              <span v-if="tools.in_use.includes(t.id)" class="badge">in use</span>
+              <span class="muted small tool-hint">{{ t.hint }}</span>
+            </span>
+          </label>
+          <p v-if="tools.in_use.length" class="muted small hint">
+            A tool marked “in use” holds something in this project and keeps its tab either way.
+          </p>
+        </fieldset>
         <p v-if="settingsError" class="error-text">{{ settingsError }}</p>
         <button class="btn btn-primary">Save</button>
       </form>
     </Modal>
 
     <Modal v-if="showAddPapers" title="Add papers" @close="showAddPapers = false">
+      <div class="add-new">
+        <form class="add-fetch" @submit.prevent="fetchNew()">
+          <input v-model="newPaper.query" placeholder="DOI, arXiv id or link" aria-label="DOI, arXiv id or link" />
+          <button class="btn btn-primary" :disabled="newPaper.busy || newPaper.query.trim().length < 3">
+            {{ newPaper.busy ? 'Adding…' : 'Add' }}
+          </button>
+        </form>
+        <label class="btn add-upload" :class="{ disabled: newPaper.busy }">
+          ⤒ Upload PDFs
+          <input type="file" accept="application/pdf,.pdf" multiple class="hidden-input"
+            :disabled="newPaper.busy" @change="uploadNew" />
+        </label>
+        <select v-if="addTargets.length > 1" v-model="newPaper.library" aria-label="Library the new papers go to">
+          <option :value="null">Into: {{ addTargets[0].name }}</option>
+          <option v-for="l in addTargets.slice(1)" :key="l.id" :value="l.id">Into: {{ l.name }}</option>
+        </select>
+        <p v-if="newPaper.note" class="muted small" role="status">{{ newPaper.note }}</p>
+        <p v-if="newPaper.error" class="error-text small" role="alert">{{ newPaper.error }}</p>
+      </div>
+      <h3 class="add-existing">Already in your library</h3>
       <input
-        v-model="pickerQuery" type="search" placeholder="Search your libraries…"
+        v-model="pickerQuery" type="search" placeholder="Search the papers you already have…"
         class="picker-search" @input="searchPicker"
       />
       <ul v-if="pickerResults.length" class="picker-list">
@@ -1184,6 +1307,22 @@ async function removeMember(member) {
 .brief { margin-top: 10px; max-width: 680px; white-space: pre-line; }
 
 .tabs { margin: 18px 0 16px; }
+.add-new { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 14px; }
+.add-fetch { display: flex; gap: 8px; flex: 1 1 260px; }
+.add-fetch input { flex: 1; min-width: 0; }
+.add-upload { cursor: pointer; }
+.add-upload.disabled { opacity: 0.5; pointer-events: none; }
+.add-new select { width: auto; }
+.add-new p { flex-basis: 100%; margin: 0; }
+.add-existing { font-size: 12px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-2); margin: 0 0 8px; }
+.hidden-input { display: none; }
+.tool-choice { border: 0; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 8px; }
+.tool-choice legend { font-weight: 600; padding: 0; margin-bottom: 2px; }
+.tool-templates { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 4px; }
+.tool-row { display: flex; align-items: flex-start; gap: 10px; font-weight: 400; }
+.tool-row input { width: auto; min-height: 0; margin-top: 4px; flex: none; }
+.tool-row .badge { margin-left: 6px; }
+.tool-hint { display: block; }
 .tools-wrap { position: relative; }
 .tools-menu {
   position: absolute; top: calc(100% + 6px); left: 0; z-index: 30; width: min(300px, 86vw);

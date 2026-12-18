@@ -51,7 +51,7 @@ Prefer containers or a checkout? See [Install](#install).
   voice or an API one.
 - **Summaries** with page references, written by a model you choose.
 - **Explain this**: select a passage to have it explained, a term defined,
-  or the wording simplified or translated.
+  or the wording simplified or translated; box a figure to have it explained.
 - **Copy out equations and tables** from the PDF as LaTeX or CSV.
 - **Install it like an app** on your phone or desktop, and save papers to
   read offline.

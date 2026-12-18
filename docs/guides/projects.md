@@ -10,6 +10,17 @@ A project is a workspace around one research question:
 - **manuscripts** — the Write tab holds LaTeX drafts attached to the
   project.
 
+**Add papers** in a project takes a DOI, arXiv id or link, or PDFs you
+upload, and files them in your library and the project in one go; below
+that it lists papers you already have.
+
+A new project shows only a few tabs: Papers, Inbox, Graph and Write. The
+other tools (Notebook, Matrix, Claims, Review, Meta-analysis, Risk of
+bias) are under the **＋** after the tabs, and in **⚙ Settings → Tools**,
+where you can also start from a set — Basic, Literature review,
+Systematic review or Everything. A tool that already holds something
+keeps its tab.
+
 ## The inbox
 
 Suggestions arrive from four sources, deduplicated against each other
@@ -72,7 +83,7 @@ paper's page.
 
 ## Field
 
-Each project has a field (in **Brief & keywords**, or when creating it):
+Each project has a field (in **⚙ Settings**, or when creating it):
 general, computer science, biomedical, psychology, social sciences,
 physical sciences or humanities. It only sets defaults — biomedical and
 psychology projects search PubMed for their keywords, each field suggests
@@ -83,7 +94,7 @@ every field.
 
 The **Review** tab runs a systematic review over the project's papers:
 
-1. **Protocol** — the question, PICO, inclusion and exclusion criteria,
+1. **Protocol** — the question, PICO (for health and psychology projects), inclusion and exclusion criteria,
    and the reasons screeners pick when excluding. Turn on **two
    independent reviewers** for dual screening.
 2. **Screening** — title & abstract first, then full text for what was

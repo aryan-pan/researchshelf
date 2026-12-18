@@ -1429,3 +1429,14 @@ class Operation(Base):
     undoable: Mapped[bool] = mapped_column(default=True)
     undone_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
+
+
+class ProjectTools(Base):
+    """Which optional tools a project shows as tabs (``projecttools``): a
+    JSON list of tool ids. No row means the starting set."""
+
+    __tablename__ = "project_tools"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id"), unique=True, index=True)
+    tools_json: Mapped[str] = mapped_column(Text, default="[]")
