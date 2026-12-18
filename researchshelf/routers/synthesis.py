@@ -12,8 +12,15 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from .. import review, synthesis
-from ..deps import accessible_library_ids, get_current_user, get_db, get_project_with_role
+from ..deps import (
+    accessible_library_ids,
+    get_current_user,
+    get_db,
+    get_project_with_role,
+    project_role,
+)
 from ..models import (
+    ROLE_ORDER,
     MetaAnalysis,
     MetaStudy,
     Paper,
@@ -100,10 +107,25 @@ def _analysis(db: Session, user: User, analysis_id: int, minimum: Role):
     return analysis, project
 
 
+def _finals(db: Session, user: User, project: Project, tool: str) -> dict[int, dict]:
+    """Each paper's final judgments, as far as the caller may see them: a
+    reviewer who has yet to assess a paper doesn't see what colleagues
+    judged until a consensus is recorded."""
+    finals = synthesis.final_judgments(db, project.id, tool)
+    if ROLE_ORDER[project_role(db, user, project)] < ROLE_ORDER[Role.editor]:
+        return finals
+    scope = (RobAssessment.project_id == project.id, RobAssessment.tool == tool)
+    seen = set(db.scalars(select(RobAssessment.paper_id).where(
+        *scope, RobAssessment.user_id == user.id)))
+    seen |= set(db.scalars(select(RobConsensus.paper_id).where(
+        RobConsensus.project_id == project.id, RobConsensus.tool == tool)))
+    return {paper_id: final for paper_id, final in finals.items() if paper_id in seen}
+
+
 def _out(db: Session, user: User, project: Project, analysis: MetaAnalysis) -> dict:
     papers = _study_papers(db, user, project)
-    finals = synthesis.final_judgments(db, project.id, "rob2")
-    finals.update(synthesis.final_judgments(db, project.id, "robins_i"))
+    finals = _finals(db, user, project, "rob2")
+    finals.update(_finals(db, user, project, "robins_i"))
     rob = {pid: f["overall"] for pid, f in finals.items() if f["overall"]}
     titles = _titles(papers)
     others = _Papers(db, user)
@@ -230,7 +252,7 @@ def risk_of_bias(project_id: int, tool: str = "rob2", db: Session = Depends(get_
     project = get_project_with_role(db, user, project_id, Role.viewer)
     tool = _tool(tool)
     names = _Names(db)
-    finals = synthesis.final_judgments(db, project.id, tool)
+    finals = _finals(db, user, project, tool)
     rows = []
     for paper in _study_papers(db, user, project):
         assessments = db.scalars(select(RobAssessment).where(
@@ -325,7 +347,7 @@ def risk_of_bias_csv(project_id: int, tool: str = "rob2", db: Session = Depends(
     project = get_project_with_role(db, user, project_id, Role.viewer)
     tool = _tool(tool)
     spec = synthesis.ROB_TOOLS[tool]
-    finals = synthesis.final_judgments(db, project.id, tool)
+    finals = _finals(db, user, project, tool)
     buf = io.StringIO()
     writer = csv.writer(buf)
     writer.writerow(["paper_id", "study", *(label for _, label in spec["domains"]), "overall"])

@@ -146,6 +146,17 @@ def test_risk_of_bias(client: TestClient, admin_token: str, tmp_path: Path):
     rows = {r["paper"]["id"]: r for r in client.get(url, headers=auth(admin_token)).json()["rows"]}
     assert rows[trial]["others_count"] == 1 and rows[trial]["others"] == []
     assert rows[trial]["mine"] is None
+    assert rows[trial]["final"] is None
+    assert str(trial) not in client.get(f"{url}.csv?tool=rob2", headers=auth(admin_token)).text
+    blind = client.post(f"/api/projects/{pid}/meta-analyses", json={"name": "b", "measure": "md"},
+                        headers=auth(admin_token)).json()
+    shown = client.put(f"/api/meta-analyses/{blind['id']}/studies/{trial}", json={"inputs": {}},
+                       headers=auth(admin_token)).json()
+    assert shown["studies"][0]["rob"] is None
+    client.delete(f"/api/meta-analyses/{blind['id']}", headers=auth(admin_token))
+    # Someone who only reads the project sees the one assessment there is.
+    seen = {r["paper"]["id"]: r for r in client.get(url, headers=auth(viewer)).json()["rows"]}
+    assert seen[trial]["final"]["overall"] == "some"
 
     client.put(f"{url}/{trial}", json={"judgments": {**low, "d3": "high"}},
                headers=auth(admin_token))
