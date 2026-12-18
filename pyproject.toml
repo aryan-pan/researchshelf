@@ -1,6 +1,6 @@
 [project]
 name = "researchshelf"
-version = "0.10.0"
+dynamic = ["version"]
 description = "Self-hosted, server-first library for research papers — team libraries, shared annotations, discovery inboxes, audiobook narration, LaTeX writing, and agent access."
 readme = "README.md"
 license = { text = "AGPL-3.0-only" }
@@ -67,6 +67,9 @@ researchshelf-mcp = "researchshelf.mcp_server:run"
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
+
+[tool.hatch.version]
+path = "researchshelf/__init__.py"
 
 [tool.hatch.build.targets.wheel]
 packages = ["researchshelf"]

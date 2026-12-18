@@ -12,6 +12,18 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: The tag must be the package version
+        run: |
+          version=$(sed -n 's/^__version__ = "\(.*\)"$/\1/p' researchshelf/__init__.py)
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match the package version $version (researchshelf/__init__.py)."
+            exit 1
+          fi
+          awk -v v="$version" '$0 == "## " v {on=1; next} on && /^## / {exit} on' CHANGELOG.md > release-notes.md
+          if ! grep -q '[^[:space:]]' release-notes.md; then
+            echo "::error::CHANGELOG.md has no section for $version."
+            exit 1
+          fi
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -26,8 +38,11 @@ jobs:
       - run: python -m build
       - uses: softprops/action-gh-release@v2
         with:
+          name: ${{ github.ref_name }}
           files: dist/*
+          body_path: release-notes.md
           generate_release_notes: true
+          make_latest: "true"
       - uses: actions/upload-artifact@v4
         with:
           name: dist
