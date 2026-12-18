@@ -112,10 +112,14 @@ def test_merge_is_history_only_and_roles_apply(
 ):
     library_id, ids = _library(client, admin_token, tmp_path)
     h = auth(admin_token)
+    client.put(f"/api/papers/{ids[1]}/tags", json={"tags": ["methods"]}, headers=h)
     client.post(f"/api/libraries/{library_id}/duplicates/merge",
                 json={"keep_id": ids[0], "merge_ids": [ids[1]]}, headers=h)
-    [op] = client.get(f"/api/libraries/{library_id}/operations", headers=h).json()
+    op, tagged = client.get(f"/api/libraries/{library_id}/operations", headers=h).json()
     assert op["kind"] == "merge" and not op["can_undo"]
+    # The merged paper is gone, and with it the undo of what was done to it.
+    assert not tagged["can_undo"]
+    assert client.post(f"/api/libraries/{library_id}/undo", headers=h).status_code == 404
     assert op["summary"] == "Merged “Paper 1” into “Paper 0”"
     assert client.post(f"/api/operations/{op['id']}/undo", headers=h).status_code == 409
 

@@ -119,6 +119,9 @@ def merge_papers(
 
 
 def _merge_one(db: Session, keep: Paper, merged: Paper, data_dir: Path) -> None:
+    # journal imports ingest, whose imports lead back to this module.
+    from . import journal
+
     # Fill metadata gaps on the keeper.
     for field in ("year", "venue", "doi", "arxiv_id", "abstract"):
         if not getattr(keep, field) and getattr(merged, field):
@@ -226,6 +229,7 @@ def _merge_one(db: Session, keep: Paper, merged: Paper, data_dir: Path) -> None:
 
     semantic.remove_paper(db, merged.id)
     anchors.remove_paper(db, merged.id)
+    journal.forget_paper(db, merged.library_id, merged.id)
     alerts.remove_paper(db, merged.id, into=keep.id)
     study.remove_paper(db, merged.id)
     synthesis.remove_paper(db, merged.id, into=keep.id)
