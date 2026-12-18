@@ -9,12 +9,16 @@ import { markdown } from '@codemirror/lang-markdown'
 import { api, apiBlob, apiForm, reportError, saveBlob } from '../api.js'
 import { prefs } from '../prefs.js'
 import { formatSize } from '../format.js'
-import { renderMarkdown, wordCount } from '../markdown.js'
+import { citedKeys, renderMarkdown, wordCount } from '../markdown.js'
 import Modal from '../components/Modal.vue'
 import ManuscriptAudit from '../components/ManuscriptAudit.vue'
 import CitationSuggestions from '../components/CitationSuggestions.vue'
 import EvidencePicker from '../components/EvidencePicker.vue'
 import RelatedWorkDraft from '../components/RelatedWorkDraft.vue'
+import ManuscriptHistory from '../components/ManuscriptHistory.vue'
+import ManuscriptComments from '../components/ManuscriptComments.vue'
+import SubmissionTracker from '../components/SubmissionTracker.vue'
+import { useRoute } from 'vue-router'
 const showAudit = ref(false)
 
 const props = defineProps({ id: String })
@@ -35,6 +39,17 @@ const libraries = ref([])
 const citeResults = ref([])
 const citekeys = ref({})
 const citationLabels = ref({})
+const citeInfo = ref(null)
+const citationStyles = ref([])
+const showHistory = ref(false)
+const historyKey = ref(0)
+const historyInitial = ref(null)
+const showComments = ref(false)
+const showSubmissions = ref(false)
+const commentSelection = ref('')
+const commentFocus = ref(null)
+const openComments = ref(0)
+const route = useRoute()
 const editorHost = ref(null)
 const view = shallowRef(null)
 const draft = ref('')
@@ -53,6 +68,8 @@ const loadError = ref('')
 const partialError = ref('')
 
 const rich = computed(() => manuscript.value?.mode === 'rich')
+const canEdit = computed(() => manuscript.value && manuscript.value.role !== 'viewer')
+const isOwner = computed(() => manuscript.value?.role === 'owner')
 // Editor preferences apply live: each lives in its own compartment.
 const FONT_SCALE = { small: 0.88, default: 1, large: 1.15, 'x-large': 1.3 }
 const wrapping = new Compartment()
@@ -89,7 +106,16 @@ watch(
 )
 
 const engineMissing = computed(() => manuscript.value && !manuscript.value.engine)
-const previewHtml = computed(() => renderMarkdown(draft.value, citationLabels.value))
+// Numeric styles number citations in order of first use in the live text.
+const liveLabels = computed(() => {
+  if (!citeInfo.value?.numeric) return citationLabels.value
+  const known = new Set(Object.values(citekeys.value))
+  const labels = {}
+  let n = 0
+  for (const key of citedKeys(draft.value)) if (known.has(key)) labels[key] = String(++n)
+  return labels
+})
+const previewHtml = computed(() => renderMarkdown(draft.value, liveLabels.value, citeInfo.value || undefined))
 const words = computed(() => wordCount(draft.value))
 
 onMounted(async () => {
@@ -112,6 +138,8 @@ onMounted(async () => {
         rich.value ? markdown() : StreamLanguage.define(stex),
         keymap.of([{ key: 'Mod-Enter', run: () => (compile(), true) }]),
         wrapping.of(wrapExtension()),
+        EditorState.readOnly.of(!canEdit.value),
+        EditorView.editable.of(canEdit.value),
         EditorView.updateListener.of((update) => {
           if (update.docChanged) onEdit()
         }),
@@ -123,13 +151,26 @@ onMounted(async () => {
   const results = await Promise.allSettled([
     api(`/api/manuscripts/${props.id}/files`),
     api('/api/manuscripts/citekeys'),
-    api('/api/manuscripts/citations'),
+    api(`/api/manuscripts/${props.id}/citations`),
     api('/api/libraries'),
+    api(`/api/manuscripts/${props.id}/comments`),
+    api('/api/citation-styles'),
   ])
-  const [files, keys, labels, libs] = results
+  const [files, keys, labels, libs, comments, styles] = results
   if (files.status === 'fulfilled') projectFiles.value = files.value
   if (keys.status === 'fulfilled') citekeys.value = keys.value
-  if (labels.status === 'fulfilled') citationLabels.value = labels.value
+  if (labels.status === 'fulfilled') {
+    citeInfo.value = labels.value
+    citationLabels.value = labels.value.labels
+  }
+  if (comments.status === 'fulfilled') {
+    openComments.value = comments.value.filter((t) => !t.resolved_at).length
+  }
+  if (styles.status === 'fulfilled') citationStyles.value = styles.value
+  if (route.query.comment) {
+    commentFocus.value = Number(route.query.comment)
+    showComments.value = true
+  }
   if (libs.status === 'fulfilled') {
     libraries.value = libs.value
     if (libraries.value.length) citeLibrary.value = libraries.value[0].id
@@ -154,6 +195,7 @@ function content() {
 
 function onEdit() {
   draft.value = content()
+  if (!canEdit.value) return
   saveState.value = 'unsaved'
   clearTimeout(saveTimer)
   const seconds = Math.min(5, Math.max(0.3, Number(prefs.value.editor_autosave_seconds) || 0.9))
@@ -434,6 +476,65 @@ async function removeProjectFile(file) {
   }
 }
 
+async function setStyle(style) {
+  try {
+    citeInfo.value = await api(`/api/manuscripts/${props.id}/style`, { method: 'PUT', body: { style } })
+    citationLabels.value = citeInfo.value.labels
+  } catch (e) {
+    reportError(e, "Couldn't change the citation style")
+  }
+}
+
+function openCommentsPanel() {
+  const state = view.value?.state
+  commentSelection.value = state ? state.sliceDoc(state.selection.main.from, state.selection.main.to) : ''
+  if (!commentFocus.value) commentFocus.value = null
+  showComments.value = true
+}
+
+function closeComments() {
+  showComments.value = false
+  commentFocus.value = null
+}
+
+function locateQuote(quote) {
+  const text = content()
+  let index = text.indexOf(quote)
+  if (index < 0) index = text.indexOf(quote.slice(0, 60))
+  if (index < 0) {
+    window.alert('That passage is no longer in the text.')
+    return
+  }
+  closeComments()
+  view.value.dispatch({
+    selection: { anchor: index, head: index + Math.min(quote.length, text.length - index) },
+    scrollIntoView: true,
+  })
+  view.value.focus()
+}
+
+function onRestored(text) {
+  clearTimeout(saveTimer)
+  savedContent = text
+  view.value.dispatch({ changes: { from: 0, to: view.value.state.doc.length, insert: text } })
+  draft.value = text
+  saveState.value = ''
+}
+
+function openVersion(versionId) {
+  historyInitial.value = versionId
+  showSubmissions.value = false
+  historyKey.value++
+  showHistory.value = true
+}
+
+async function openHistory() {
+  historyInitial.value = null
+  if (canEdit.value && content() !== savedContent) await save()
+  historyKey.value++
+  showHistory.value = true
+}
+
 async function rename() {
   const name = window.prompt('Manuscript name', manuscript.value.name)
   if (!name?.trim()) return
@@ -470,6 +571,17 @@ async function rename() {
           @click="showAudit = true">✓ Check draft</button>
         <button class="btn" :class="{ 'panel-toggle-active': showFiles }"
           @click="showFiles = !showFiles">🗎 Files</button>
+        <button class="btn" title="Version history" @click="openHistory">🕘 History</button>
+        <button class="btn" title="Review comments (select text first to comment on it)"
+          @click="openCommentsPanel">💬 Comments<span v-if="openComments" class="count">{{ openComments }}</span></button>
+        <button class="btn" title="Where this manuscript has been submitted"
+          @click="showSubmissions = true">📤 Submissions</button>
+        <select v-if="rich && citationStyles.length" class="style-select"
+          :value="citeInfo?.style || 'author-year'" :disabled="!canEdit"
+          aria-label="Citation style" title="Citation style"
+          @change="setStyle($event.target.value)">
+          <option v-for="st in citationStyles" :key="st.key" :value="st.key">{{ st.label }}</option>
+        </select>
         <template v-if="rich">
           <button class="btn" :disabled="exporting" @click="exportDocx">
             {{ exporting ? 'Exporting…' : '⤓ Word' }}
@@ -609,6 +721,25 @@ async function rename() {
     </Modal>
 
     <ManuscriptAudit v-if="showAudit" :id="id" @close="showAudit = false" />
+
+    <Modal v-if="showHistory" title="Version history" wide @close="showHistory = false">
+      <ManuscriptHistory
+        :key="historyKey" :manuscript-id="manuscript.id" :current="draft"
+        :initial-id="historyInitial"
+        :can-edit="canEdit" :can-delete="isOwner" @restored="onRestored"
+      />
+    </Modal>
+    <Modal v-if="showComments" title="Review comments" @close="closeComments">
+      <ManuscriptComments
+        :manuscript-id="manuscript.id" :selection="commentSelection" :focus="commentFocus"
+        @locate="locateQuote" @count="openComments = $event"
+      />
+    </Modal>
+    <Modal v-if="showSubmissions" title="Submissions & peer review" wide
+      @close="showSubmissions = false">
+      <SubmissionTracker :manuscript-id="manuscript.id" :can-edit="canEdit"
+        @open-version="openVersion" />
+    </Modal>
   </div>
 </template>
 
@@ -650,6 +781,11 @@ async function rename() {
   min-width: 0;
 }
 .word-count { white-space: nowrap; }
+.count {
+  margin-left: 6px; font-size: 11px; padding: 0 6px; border-radius: 999px;
+  background: var(--accent); color: var(--accent-contrast, #fff);
+}
+.style-select { max-width: 170px; }
 .panel-toggle-active { color: var(--accent-text); background: var(--accent-soft); }
 .ms-note { padding: 8px 14px; background: var(--bg); }
 

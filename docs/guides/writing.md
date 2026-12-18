@@ -56,6 +56,27 @@ Two exports, both background jobs:
 Figures uploaded in the file rail (🗎) can be clicked into the text; they
 are embedded in both the PDF and the Word export.
 
+## Citation styles
+
+In rich text, pick the style from the menu in the editor's top bar: APA,
+Chicago, Harvard, IEEE, Vancouver, or the simple author–year default. The
+preview, Word export and PDF follow it; numeric styles number citations
+in the order they first appear. Manuscripts started in a project inherit
+its field's usual style.
+
+## History, comments and submissions
+
+- **🕘 History** lists versions of the text — one per writing session,
+  plus any you name. Pick one to see what changed since, and restore it
+  if you need to; the text you replace is kept, so nothing is lost.
+- **💬 Comments**: select a passage, then open Comments to discuss it.
+  Collaborators in the project — viewers included — can comment, reply
+  and resolve threads; you're notified of new ones.
+- **📤 Submissions** tracks where the paper has been sent. Marking a
+  submission *submitted* keeps the exact text you sent. When reviews come
+  back, paste each reviewer's comments — they're split into points — write
+  your response under each, and download the response-to-reviewers letter.
+
 ## Files
 
 The file rail holds per-manuscript project files. In LaTeX mode they join

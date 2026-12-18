@@ -144,7 +144,7 @@ SECTIONS: tuple[Section, ...] = (
         "The related-work drafting model, what it may see, and the editor's citation "
         "suggestions and evidence search.",
     ),
-    Section("latex", "LaTeX", "How manuscripts compile to PDF on this server."),
+    Section("latex", "Manuscripts", "How manuscripts compile to PDF and keep their history."),
     Section("sharing", "Sharing", "Public read-only links to libraries, collections and projects."),
     Section(
         "delivery",
@@ -744,6 +744,18 @@ SETTINGS: tuple[Setting, ...] = (
             Choice("latexmk", "latexmk"),
             Choice("pdflatex", "pdflatex"),
         ),
+    ),
+    Setting(
+        "manuscript_version_gap_minutes", "int", "20", "latex", "Version history granularity",
+        "Edits by the same writer closer together than this fold into one version "
+        "in a manuscript's history; a longer pause starts a new one.",
+        min=1, max=1440, unit="minutes", advanced=True,
+    ),
+    Setting(
+        "manuscript_versions_kept", "int", "200", "latex", "Automatic versions kept",
+        "How many automatic versions each manuscript keeps; older ones are pruned. "
+        "Named versions and versions recorded at submission are always kept.",
+        min=10, max=5000, unit="versions", advanced=True,
     ),
     Setting(
         "latex_compile_timeout", "int", "180", "latex", "Compile timeout",
