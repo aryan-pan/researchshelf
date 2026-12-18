@@ -24,6 +24,7 @@ from .models import (
     CollectionPaper,
     Library,
     Note,
+    NotebookPaper,
     Notification,
     Paper,
     PaperAudio,
@@ -54,6 +55,7 @@ _DESCRIBES_PAPER = (
     PaperCitationMetric,
     PaperBibliography,
     PaperDetail,
+    NotebookPaper,
 )
 
 
