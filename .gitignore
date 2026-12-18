@@ -17,3 +17,6 @@ docs/_build/
 
 # Agent worktrees (transient)
 .claude/worktrees/
+packaging/build/
+/dist/
+/build/
