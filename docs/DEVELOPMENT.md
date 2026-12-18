@@ -53,7 +53,7 @@ also served in process at `/mcp`.
 | `retractionwatch.py` | The local Retraction Watch copy: ETag-conditional download (`_download`, the network call), CSV parse, `retraction_notices` reload, `apply` (flags, reinstatements, concern notifications), `notices_for`, `retracted_dois`, scheduler |
 | `integrity.py` | Research integrity sweeps: retraction watch (Crossref `update-to`), preprint→published detection (Crossref title search), external cited-by counts (OpenAlex) |
 | `grobid.py` | GROBID `processReferences` + TEI parsing |
-| `removal.py` | Paper deletion: `delete_paper` (every row that describes a paper, derived files, managed-library files) and the `removed_files` record scans and syncs skip (`removed_hashes`; `forget_removal` when a file is added on purpose). New tables that reference papers must be cleaned up here and in `dedupe._merge_one` |
+| `removal.py` | Paper and library deletion: `delete_library` (its papers, collections, tags, links, history; a managed folder too), `delete_paper` (every row that describes a paper, derived files, managed-library files) and the `removed_files` record scans and syncs skip (`removed_hashes`; `forget_removal` when a file is added on purpose). New tables that reference papers must be cleaned up here and in `dedupe._merge_one`; ones that reference a library go in `_LIBRARY_ROWS` |
 | `dedupe.py` | Duplicate grouping (union-find over DOI/arXiv/normalized title) + merge (re-points all FKs) |
 | `bibtex.py` | BibTeX generation; `_citekey` is THE citekey algorithm (deterministic given iteration order) |
 | `exports.py` | CSL-JSON and RIS export |

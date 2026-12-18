@@ -64,9 +64,15 @@ def _conf(db: Session) -> tuple[str, float]:
 # ------------------------------------------------------------------ authors
 
 
+class Unavailable(Exception):
+    """The author search got no answer; the message says why."""
+
+
 def search_authors(db: Session, query: str) -> list[dict]:
     email, timeout = _conf(db)
     payload = openalex_get("/authors", {"search": query, "per-page": 8}, email, timeout)
+    if payload is None:
+        raise Unavailable(openalex.last_reason() or "Couldn't reach OpenAlex.")
     out = []
     for author in (payload or {}).get("results") or []:
         institutions = author.get("last_known_institutions") or []

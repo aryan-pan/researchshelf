@@ -4,7 +4,7 @@ from conftest import auth, wait_job
 from fastapi.testclient import TestClient
 from test_api import create_library, create_member
 
-from researchshelf import alerts, integrity
+from researchshelf import alerts, integrity, openalex
 
 
 def work(wid, title, doi=None, year=2026, date="2026-11-20", authors=("Ada Lovelace",)):
@@ -204,3 +204,23 @@ def test_deleting_a_paper_drops_its_watches_and_alert_links(
             CitationWatch.paper_id == attention["id"]).count() == 0
         assert db.query(AlertItem).filter(
             AlertItem.added_paper_id == attention["id"]).count() == 0
+
+
+def test_author_search_says_why_it_failed(client: TestClient, admin_token: str, monkeypatch):
+    client.put("/api/server-settings", json={"alerts_enabled": True}, headers=auth(admin_token))
+
+    class Refused:
+        status_code = 401
+        headers = {}
+
+        def json(self):
+            return {}
+
+        def raise_for_status(self):
+            raise RuntimeError("401")
+
+    monkeypatch.setattr(alerts, "openalex_get", lambda path, params, *a: openalex.get(path, params))
+    monkeypatch.setattr(openalex, "_http_get", lambda *a, **k: Refused())
+    resp = client.get("/api/authors/search", params={"q": "lovelace"}, headers=auth(admin_token))
+    assert resp.status_code == 502
+    assert "API key" in resp.json()["detail"]

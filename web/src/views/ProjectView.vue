@@ -779,6 +779,28 @@ async function addMember() {
   }
 }
 
+async function deleteManuscript(ms) {
+  if (!window.confirm(`Delete “${ms.name}” with its versions, comments and files? This can't be undone.`)) return
+  try {
+    await api(`/api/manuscripts/${ms.id}`, { method: 'DELETE' })
+    manuscripts.value = manuscripts.value.filter((m) => m.id !== ms.id)
+  } catch (e) {
+    reportError(e, "Couldn't delete the manuscript")
+  }
+}
+
+async function deleteProject() {
+  const message = `Delete the project “${project.value.name}”? Its papers stay in your library, `
+    + "and its manuscripts are kept without a project. This can't be undone."
+  if (!window.confirm(message)) return
+  try {
+    await api(`/api/projects/${props.id}`, { method: 'DELETE' })
+    router.push('/')
+  } catch (e) {
+    settingsError.value = e.message
+  }
+}
+
 async function removeMember(member) {
   memberError.value = ''
   try {
@@ -915,6 +937,9 @@ async function removeMember(member) {
       </div>
       <ul v-if="manuscripts.length" class="ms-list">
         <li v-for="ms in manuscripts" :key="ms.id">
+          <button
+            v-if="canOwn" class="btn btn-ghost btn-icon ms-delete" title="Delete manuscript"
+            :aria-label="`Delete ${ms.name}`" @click="deleteManuscript(ms)">✕</button>
           <router-link :to="`/manuscripts/${ms.id}`" class="card ms-row">
             <span class="display">{{ ms.name }}</span>
             <span class="ms-side">
@@ -1220,7 +1245,12 @@ async function removeMember(member) {
           </p>
         </fieldset>
         <p v-if="settingsError" class="error-text">{{ settingsError }}</p>
-        <button class="btn btn-primary">Save</button>
+        <div class="settings-actions">
+          <button class="btn btn-primary">Save</button>
+          <button v-if="canOwn" type="button" class="btn btn-danger" @click="deleteProject()">
+            Delete project
+          </button>
+        </div>
       </form>
     </Modal>
 
@@ -1347,6 +1377,9 @@ async function removeMember(member) {
 .inbox-search { max-width: 280px; }
 
 .ms-list { list-style: none; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.ms-list li { display: flex; align-items: center; gap: 6px; }
+.ms-list .ms-row { flex: 1; min-width: 0; order: -1; }
+.settings-actions { display: flex; justify-content: space-between; gap: 10px; }
 .ms-row {
   display: flex;
   align-items: center;

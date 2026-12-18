@@ -1104,6 +1104,30 @@ async function deleteCollection(collection) {
   }
 }
 
+async function removeMember(member) {
+  memberError.value = ''
+  if (!window.confirm(`Remove ${member.user.name} from this library?`)) return
+  try {
+    await api(`/api/libraries/${props.id}/members/${member.user.id}`, { method: 'DELETE' })
+    library.value = await api(`/api/libraries/${props.id}`)
+  } catch (e) {
+    memberError.value = e.message
+  }
+}
+
+async function deleteLibrary() {
+  const count = library.value.paper_count
+  const message = `Delete “${library.value.name}” and its ${count} papers, with their notes and `
+    + "highlights? Files in a folder you chose stay on disk. This can't be undone."
+  if (!window.confirm(message)) return
+  try {
+    await api(`/api/libraries/${props.id}`, { method: 'DELETE' })
+    router.push('/')
+  } catch (e) {
+    editError.value = e.message
+  }
+}
+
 async function addMember() {
   memberError.value = ''
   try {
@@ -1357,7 +1381,10 @@ function timeAgo(iso) {
           <p class="muted small hint">Only a server admin can move a library's folder.</p>
         </div>
         <p v-if="editError" class="error-text">{{ editError }}</p>
-        <button class="btn btn-primary">Save</button>
+        <div class="settings-actions">
+          <button class="btn btn-primary">Save</button>
+          <button type="button" class="btn btn-danger" @click="deleteLibrary()">Delete library</button>
+        </div>
       </form>
     </Modal>
 
@@ -1744,6 +1771,9 @@ function timeAgo(iso) {
           <span class="member-badges">
             <span class="badge">{{ member.role }}</span>
             <span v-if="member.user.is_admin" class="badge accent" title="Server admin — owner rights everywhere">admin</span>
+            <button
+              class="btn btn-ghost btn-icon" :aria-label="`Remove ${member.user.name}`"
+              title="Remove from this library" @click="removeMember(member)">✕</button>
           </span>
         </li>
       </ul>
@@ -1888,6 +1918,7 @@ function timeAgo(iso) {
 .member-list { list-style: none; padding: 0; margin: 10px 0 18px; display: flex; flex-direction: column; gap: 10px; }
 .member-list li { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
 .member-list .muted { display: block; }
+.settings-actions { display: flex; justify-content: space-between; gap: 10px; }
 .member-badges { display: flex; gap: 5px; flex: none; }
 .member-form { display: flex; flex-direction: column; gap: 10px; border-top: 1px solid var(--border); padding-top: 16px; }
 .member-row { display: flex; gap: 8px; }
