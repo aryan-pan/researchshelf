@@ -596,6 +596,7 @@ class SetupItem(BaseModel):
     # /api/admin/addons/{name}, and what the admin is told it downloads.
     install: str | None = None
     install_note: str | None = None
+    installing: bool = False
 
 
 class SetupStatus(BaseModel):

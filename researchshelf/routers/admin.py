@@ -225,6 +225,7 @@ def setup_status(
             link_text=None if engine else "Get tectonic ↗",
             install="tectonic" if installable() else None,
             install_note="A 20 MB download from github.com." if installable() else None,
+            installing=addons.install_state("tectonic")["installing"],
         )
     )
     ocr_ready, ocr_reason = ocr.readiness(db)
@@ -743,7 +744,11 @@ def _install(name: str, wanted: bool, source: str) -> dict:
     size = addons.ADDONS[name].size
     if name == "kokoro" and addons.nvidia_gpu():
         size += ", plus about 2 GB of NVIDIA libraries to use the GPU,"
-    return {"install": name, "install_note": f"Downloads {size} from {source}."}
+    return {
+        "install": name,
+        "install_note": f"Downloads {size} from {source}.",
+        "installing": addons.install_state(name)["installing"],
+    }
 
 
 def _confinement(engine: str) -> str:

@@ -27,6 +27,7 @@ import platform
 import shutil
 import subprocess
 import sys
+import threading
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -81,6 +82,55 @@ ADDONS = {
 
 # Where installs live; set when the app starts.
 home: Path | None = None
+
+
+# What is being installed right now, and how the last attempt ended:
+# name → {"job_id", "running", "step", "percent", "error"}.
+_installs: dict[str, dict] = {}
+_installs_lock = threading.Lock()
+
+
+def claim(name: str, start) -> tuple[str, bool]:
+    """Start an install unless one for ``name`` is already running.
+    ``start()`` launches the job and returns its id. Returns (job id,
+    whether this call started it)."""
+    with _installs_lock:
+        current = _installs.get(name)
+        if current and current["running"]:
+            return current["job_id"], False
+        _installs[name] = {"job_id": "", "running": True, "step": "Starting",
+                           "percent": None, "error": ""}
+        try:
+            _installs[name]["job_id"] = start()
+        except Exception:
+            del _installs[name]
+            raise
+        return _installs[name]["job_id"], True
+
+
+def report(name: str, step: str, percent: int | None = None) -> None:
+    """Say what a running install is doing, for whoever is watching."""
+    with _installs_lock:
+        if name in _installs:
+            _installs[name].update(step=step, percent=percent)
+
+
+def finish(name: str, error: str = "") -> None:
+    with _installs_lock:
+        if name in _installs:
+            _installs[name].update(running=False, error=error, step="", percent=None)
+
+
+def install_state(name: str) -> dict:
+    with _installs_lock:
+        state = dict(_installs.get(name) or {})
+    return {
+        "installing": bool(state.get("running")),
+        "job_id": state.get("job_id") or None,
+        "step": state.get("step") or "",
+        "percent": state.get("percent"),
+        "error": state.get("error") or "",
+    }
 
 
 class InstallError(Exception):
@@ -177,15 +227,23 @@ def _pip(packages: tuple[str, ...], target: Path) -> None:
         raise InstallError(f"Installing the packages failed: {tail[0][:300]}")
 
 
-def _fetch(url: str, dest: Path) -> str:
-    """Download ``url`` to ``dest``; returns the SHA-256 of what arrived."""
+def _fetch(url: str, dest: Path, progress=None) -> str:
+    """Download ``url`` to ``dest``; returns the SHA-256 of what arrived.
+    ``progress(percent)`` is called as it goes, where the size is known."""
     digest = hashlib.sha256()
     with httpx.stream("GET", url, follow_redirects=True, timeout=600) as resp:
         resp.raise_for_status()
+        total = int(resp.headers.get("content-length") or 0)
+        received, shown = 0, -1
         with dest.open("wb") as out:
             for block in resp.iter_bytes(1 << 20):
                 digest.update(block)
                 out.write(block)
+                received += len(block)
+                percent = received * 100 // total if total else None
+                if progress and percent is not None and percent != shown:
+                    shown = percent
+                    progress(percent)
     return digest.hexdigest()
 
 
@@ -250,9 +308,11 @@ def _install_venv(addon: Addon) -> None:
         if not python.is_file():
             folder.mkdir(parents=True, exist_ok=True)
             _make_venv(folder / "venv")
+        report(addon.name, "Installing packages (several GB)")
         _pip_venv(python, addon.venv_packages)
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise InstallError(f"Installing the packages failed: {exc}") from exc
+    report(addon.name, "Downloading the voice model")
     answer = run_model(addon.name, ["prepare", addon.name], timeout=3600)
     if "error" in answer:
         raise InstallError(f"The model's files couldn't be downloaded: {answer['error']}")
@@ -282,6 +342,7 @@ def install(name: str) -> None:
     if addon is None or home is None:
         raise InstallError("Unknown addon.")
     if name == "grobid":
+        report(name, "Downloading and starting the container")
         _start_grobid()
         return
     if addon.venv_packages:
@@ -290,6 +351,7 @@ def install(name: str) -> None:
     if addon.packages and not all(_importable(m) for m in addon.modules):
         target = packages_dir()
         target.mkdir(parents=True, exist_ok=True)
+        report(name, "Installing packages")
         try:
             _pip(addon.packages, target)
         except (OSError, subprocess.TimeoutExpired) as exc:
@@ -310,8 +372,11 @@ def install(name: str) -> None:
             continue
         folder.mkdir(parents=True, exist_ok=True)
         partial = dest.with_name(dest.name + ".part")
+        report(name, f"Downloading {file_name}", 0)
         try:
-            got = _fetch(url, partial)
+            got = _fetch(url, partial,
+                         lambda percent, label=file_name: report(
+                             name, f"Downloading {label}", percent))
         except Exception as exc:
             partial.unlink(missing_ok=True)
             logger.info("download of %s failed: %s", file_name, exc)

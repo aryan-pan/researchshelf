@@ -1880,6 +1880,9 @@ many cite them and added by identifier in one click).
   a GROBID container (`POST /api/admin/addons/{name}`). Packages go under
   the data directory; model downloads are checked against pinned checksums.
   Scanned papers that have been made searchable can be narrated.
+  An install is remembered on the server: asking again while it runs
+  follows the same job, and the page shows its step and progress on
+  return (`GET /api/admin/addons/{name}`).
 
 - Narration player: a bar that stays across pages and keeps playing with
   the screen locked, with lock-screen and headset controls, scrubbing,

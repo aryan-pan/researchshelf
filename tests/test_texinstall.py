@@ -36,9 +36,7 @@ def test_admin_installs_tectonic_and_compiles_find_it(
 
     job = client.post("/api/admin/latex-engine", headers=auth(admin_token))
     assert job.status_code == 202, job.text
-    assert wait_job(client, admin_token, job.json()) == {
-        "installed": True, "version": texinstall.VERSION,
-    }
+    assert wait_job(client, admin_token, job.json()) == {"installed": True}
     assert asked == [
         "https://github.com/tectonic-typesetting/tectonic/releases/download/"
         f"tectonic%40{texinstall.VERSION}/tectonic-{texinstall.VERSION}-x86_64-test.tar.gz"

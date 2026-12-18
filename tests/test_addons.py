@@ -69,7 +69,7 @@ def test_kokoro_installs_narrates_and_is_switched_on(
 
     monkeypatch.setattr(addons, "_pip", pip)
 
-    def fetch(url, dest):
+    def fetch(url, dest, progress=None):
         data = payloads[url.rsplit("/", 1)[-1]]
         dest.write_bytes(data)
         return hashlib.sha256(data).hexdigest()
@@ -102,7 +102,7 @@ def test_a_bad_download_installs_nothing(client: TestClient, admin_token: str, m
         addons, "_pip", lambda packages, target: _fake_package(target, "kokoro_onnx", "")
     )
 
-    def fetch(url, dest):
+    def fetch(url, dest, progress=None):
         dest.write_bytes(b"something else")
         return "0" * 64
 
@@ -254,3 +254,54 @@ def test_a_model_that_fails_says_why(client: TestClient, admin_token: str, monke
     report = wait_job(client, admin_token, job)
     assert report["installed"] is False and "huggingface.co" in report["error"]
     assert tts.readiness({"tts_provider": "chatterbox"}) == (False, tts.MODEL_MISSING)
+
+
+def test_a_second_click_follows_the_running_install(
+    client: TestClient, admin_token: str, monkeypatch
+):
+    import threading
+
+    release, entered, pips = threading.Event(), threading.Event(), []
+
+    def pip(packages, target):
+        pips.append(packages)
+        entered.set()
+        release.wait(10)
+        _fake_package(target, "onnxruntime", "")
+        _fake_package(target, "rapidocr", "")
+        _fake_package(target, "pypdfium2", "")
+
+    monkeypatch.setattr(addons, "_pip", pip)
+    monkeypatch.setattr(ocr.shutil, "which", lambda name: None)
+    first = client.post("/api/admin/addons/ocr", headers=auth(admin_token)).json()
+    assert entered.wait(10)
+    again = client.post("/api/admin/addons/ocr", headers=auth(admin_token)).json()
+    assert again["id"] == first["id"]
+    state = client.get("/api/admin/addons/ocr", headers=auth(admin_token)).json()
+    assert state["installing"] is True and state["step"] == "Installing packages"
+    assert state["job_id"] == first["id"] and state["installed"] is False
+    assert _setup_item(client, admin_token, "ocr")["installing"] is True
+
+    release.set()
+    assert wait_job(client, admin_token, first) == {"installed": True}
+    assert len(pips) == 1
+    state = client.get("/api/admin/addons/ocr", headers=auth(admin_token)).json()
+    assert state == {"installed": True, "installing": False, "job_id": first["id"],
+                     "step": "", "percent": None, "error": ""}
+
+
+def test_a_failed_install_is_remembered_and_can_be_retried(
+    client: TestClient, admin_token: str, monkeypatch
+):
+    def pip(packages, target):
+        raise addons.InstallError("Installing the packages failed: no network")
+
+    monkeypatch.setattr(addons, "_pip", pip)
+    monkeypatch.setattr(ocr.shutil, "which", lambda name: None)
+    job = client.post("/api/admin/addons/ocr", headers=auth(admin_token)).json()
+    assert wait_job(client, admin_token, job)["installed"] is False
+    state = client.get("/api/admin/addons/ocr", headers=auth(admin_token)).json()
+    assert state["installing"] is False and "no network" in state["error"]
+    retry = client.post("/api/admin/addons/ocr", headers=auth(admin_token)).json()
+    assert retry["id"] != job["id"]
+    wait_job(client, admin_token, retry)
