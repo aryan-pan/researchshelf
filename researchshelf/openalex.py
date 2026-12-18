@@ -151,9 +151,11 @@ def _reason(resp) -> str:
         return ""
 
 
-def get(path: str, params: dict | None = None, timeout: float | None = None) -> dict | None:
+def get(path: str, params: dict | None = None, timeout: float | None = None,
+        missing=None) -> dict | None:
     """GET an OpenAlex API path (``/works``, ``/works/doi:…``); the JSON,
-    or None on any failure, a 404, or when the budget forbids the call."""
+    ``missing`` on a 404, or None on any failure or when the budget forbids
+    the call."""
     params = dict(params or {})
     now = datetime.now(timezone.utc)
     cost = estimated_cost(path, params)
@@ -200,7 +202,7 @@ def get(path: str, params: dict | None = None, timeout: float | None = None) -> 
                                   "OpenAlex emailed when the key was requested.")
             return None
         if resp.status_code == 404:
-            return None
+            return missing
         try:
             resp.raise_for_status()
             with _state.lock:

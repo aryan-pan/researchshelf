@@ -25,6 +25,7 @@ from .server_settings import get_bool
 TTL = {"openalex": timedelta(days=14), "s2": timedelta(days=30)}
 MISS_TTL = timedelta(days=7)
 S2_FIELDS = "tldr,citationCount,influentialCitationCount"
+_NO_SUCH_WORK = object()
 
 
 def ident(doi: str | None, arxiv_id: str | None) -> str | None:
@@ -120,19 +121,23 @@ def stale_sources(db: Session, doi: str | None, arxiv_id: str | None) -> list[st
 
 def refresh(db: Session, doi: str | None, arxiv_id: str | None,
             sources: list[str] | None = None) -> None:
-    """Fetch the stale sources for one work and cache their answers. A
-    failed lookup (as opposed to "no such work") leaves the cache alone."""
+    """Fetch the stale sources for one work and cache their answers, "no
+    such work" included. A failed lookup leaves the cache alone."""
     key = ident(doi, arxiv_id)
     if key is None:
         return
     for source in sources if sources is not None else stale_sources(db, doi, arxiv_id):
         if source == "openalex":
-            work = integrity.openalex_work(doi, arxiv_id)
-            if work is not None:
+            work = integrity.openalex_work(doi, arxiv_id, missing=_NO_SUCH_WORK)
+            if work is _NO_SUCH_WORK:
+                store(db, "openalex", key, None)
+            elif work is not None:
                 store(db, "openalex", key, openalex_slice(work))
         elif source == "s2":
-            record = semscholar.paper(doi, arxiv_id, S2_FIELDS)
-            if record is not None:
+            record = semscholar.paper(doi, arxiv_id, S2_FIELDS, missing=_NO_SUCH_WORK)
+            if record is _NO_SUCH_WORK:
+                store(db, "s2", key, None)
+            elif record is not None:
                 store(db, "s2", key, s2_slice(record))
     db.commit()
 

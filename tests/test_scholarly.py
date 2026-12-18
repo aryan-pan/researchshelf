@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from conftest import auth, wait_job
+from conftest import auth, use_real_fetcher, wait_job
 from fastapi.testclient import TestClient
 from test_research_integrity import _set_doi
 from test_workflow import seed_library
@@ -156,6 +156,39 @@ def test_scholarly_summary_refresh_and_shelf_context(
     assert client.post("/api/scholarly/refresh", json={"doi": "10.1/x"},
                        headers=h).status_code == 403
     assert client.get("/api/scholarly?doi=10.1/x", headers=h).json()["pending"] == []
+
+
+def test_works_the_sources_do_not_know_are_not_asked_about_again(
+        client: TestClient, admin_token: str, monkeypatch):
+    asked = []
+
+    def openalex_404(url, params, headers, timeout):
+        asked.append(url)
+        return FakeResponse(status=404)
+
+    def s2_404(url, params, headers, timeout):
+        asked.append(url)
+        return semscholar.NOT_FOUND
+
+    use_real_fetcher(monkeypatch, integrity, "openalex_work")
+    monkeypatch.setattr(openalex, "_http_get", openalex_404)
+    monkeypatch.setattr(semscholar, "_http_get", s2_404)
+    h = auth(admin_token)
+    report = wait_job(client, admin_token, client.post(
+        "/api/scholarly/refresh", json={"doi": "10.1/unknown"}, headers=h).json())
+    assert report["pending"] == [] and report["fwci"] is None and report["tldr"] is None
+    assert len(asked) == 2
+
+    wait_job(client, admin_token, client.post(
+        "/api/scholarly/refresh", json={"doi": "10.1/unknown"}, headers=h).json())
+    assert len(asked) == 2
+
+    # A lookup that fails is tried again.
+    monkeypatch.setattr(openalex, "_http_get", lambda *a: FakeResponse(status=500))
+    monkeypatch.setattr(semscholar, "_http_get", lambda *a: None)
+    report = wait_job(client, admin_token, client.post(
+        "/api/scholarly/refresh", json={"doi": "10.1/flaky"}, headers=h).json())
+    assert report["pending"] == ["openalex", "s2"]
 
 
 def test_cited_by_sweep_fills_the_cache(client: TestClient, admin_token: str,

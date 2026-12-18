@@ -128,20 +128,23 @@ def find_published_version(
 
 
 def openalex_work(
-    doi: str | None, arxiv_id: str | None, email: str = "", timeout: float = 15
+    doi: str | None, arxiv_id: str | None, email: str = "", timeout: float = 15,
+    missing=None,
 ) -> dict | None:
     """Fetch a single OpenAlex work by DOI (direct id lookup) or by arXiv id
-    (landing-page filter — OpenAlex doesn't index arXiv ids directly). None
-    on failure or no match."""
+    (landing-page filter — OpenAlex doesn't index arXiv ids directly).
+    ``missing`` when OpenAlex has no such work, None on failure."""
     if not doi and not arxiv_id:
         return None
     if doi:
-        return openalex.get(f"/works/doi:{doi}", {}, timeout)
+        return openalex.get(f"/works/doi:{doi}", {}, timeout, missing=missing)
     payload = openalex.get("/works", {
         "filter": f"locations.landing_page_url:arxiv.org/abs/{arxiv_id}", "per-page": 1,
     }, timeout)
-    results = (payload or {}).get("results") or []
-    return results[0] if results else None
+    if payload is None:
+        return None
+    results = payload.get("results") or []
+    return results[0] if results else missing
 
 
 def _from_local_copy(db: Session, doi: str) -> dict | None:

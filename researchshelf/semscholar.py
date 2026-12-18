@@ -15,6 +15,9 @@ logger = logging.getLogger(__name__)
 GRAPH = "https://api.semanticscholar.org/graph/v1"
 KEYED_INTERVAL = 1.05
 
+# What ``_http_get`` returns when Semantic Scholar has no such paper.
+NOT_FOUND: dict = {}
+
 _lock = threading.Lock()
 _last = {"at": 0.0}
 
@@ -52,7 +55,7 @@ def _http_get(url: str, params: dict, headers: dict, timeout: float) -> dict | N
     try:
         resp = httpx.get(url, params=params, headers=headers, timeout=timeout)
         if resp.status_code == 404:
-            return None
+            return NOT_FOUND
         resp.raise_for_status()
         payload = resp.json()
         return payload if isinstance(payload, dict) else None
@@ -62,12 +65,14 @@ def _http_get(url: str, params: dict, headers: dict, timeout: float) -> dict | N
 
 
 def paper(doi: str | None, arxiv_id: str | None, fields: str,
-          timeout: float | None = None) -> dict | None:
-    """One paper's record with the given fields; None on failure or no match."""
+          timeout: float | None = None, missing=None) -> dict | None:
+    """One paper's record with the given fields; ``missing`` when Semantic
+    Scholar has no such paper, None on failure."""
     key = paper_key(doi, arxiv_id)
     if key is None:
         return None
     _wait_turn()
     if timeout is None:
         timeout = server_settings.live("external_timeout")
-    return _http_get(f"{GRAPH}/paper/{key}", {"fields": fields}, headers(), timeout)
+    record = _http_get(f"{GRAPH}/paper/{key}", {"fields": fields}, headers(), timeout)
+    return missing if record is NOT_FOUND else record
