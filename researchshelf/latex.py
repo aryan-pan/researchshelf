@@ -277,7 +277,9 @@ def _macos_tectonic_command(binary: str, cache: Path, workdir: str,
                             env: dict[str, str]) -> tuple[list[str], dict[str, str]]:
     # The profile matches real paths; /var and /tmp are links on macOS.
     real_workdir, real_cache = os.path.realpath(workdir), os.path.realpath(cache)
-    env = {**env, "TMPDIR": real_workdir}
+    # Tectonic keeps its settings under HOME; the scratch directory is the
+    # only home it may write to.
+    env = {**env, "TMPDIR": real_workdir, "HOME": real_workdir}
     profile = macos_profile(binary, real_cache, real_workdir)
     return (["sandbox-exec", "-p", profile, binary, "--untrusted", "--keep-logs", "main.tex"],
             env)

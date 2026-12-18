@@ -62,7 +62,8 @@ async function addTool(id) {
   opened.value = new Set([...opened.value, id])
   toolsMenu.value = false
   setTab(id)
-  await saveTools([...(tools.value?.enabled || []), id]).catch((e) => reportError(e, "Couldn't keep that tool on"))
+  if (!tools.value) return
+  await saveTools([...tools.value.enabled, id]).catch((e) => reportError(e, "Couldn't keep that tool on"))
 }
 function setCount(id, n) {
   toolCounts.value = { ...toolCounts.value, [id]: n }

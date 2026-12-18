@@ -403,7 +403,8 @@ def test_tectonic_runs_in_the_macos_sandbox(tmp_path: Path, monkeypatch):
     cmd, env = latex_module.tectonic_command(str(work))
     assert cmd[:2] == ["sandbox-exec", "-p"]
     assert cmd[3:] == ["/opt/homebrew/bin/tectonic", "--untrusted", "--keep-logs", "main.tex"]
-    assert env["TECTONIC_UNTRUSTED_MODE"] == "1" and env["TMPDIR"] == str(work.resolve())
+    assert env["TECTONIC_UNTRUSTED_MODE"] == "1"
+    assert env["TMPDIR"] == env["HOME"] == str(work.resolve())
     assert "RESEARCHSHELF_TEST_SECRET" not in env and "hunter2" not in " ".join(cmd)
 
     # File contents are readable only for the system, tectonic and the
