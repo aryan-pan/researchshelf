@@ -150,9 +150,7 @@ function toggleAuto() {
         search the whole shelf with the ❝ Cite button.
       </p>
       <p v-else-if="!asked" class="muted small rail-hint">
-        Papers worth citing where your cursor is — ranked by what the passage
-        is about, what your current references cite, and what you've been
-        reading. Anything you already cite is left out.
+        Papers worth citing where your cursor is. Anything you already cite is left out.
       </p>
     </template>
   </aside>

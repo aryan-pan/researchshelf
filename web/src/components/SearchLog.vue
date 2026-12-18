@@ -128,8 +128,7 @@ const who = (authors) => (authors?.length ? `${authors[0]}${authors.length > 1 ?
   <div v-if="log" class="search-log">
     <div class="bar">
       <p class="muted small intro">
-        Where you searched, with the exact search and date — what PRISMA-S asks a review to report.
-        Importing a database export adds its records to the review and removes duplicates.
+        Where you searched, with the exact search and date. Importing a database export adds its records and removes duplicates.
       </p>
       <div v-if="canEdit && !mode" class="bar-actions">
         <button class="btn btn-primary" @click="start('import')">Import a search export</button>

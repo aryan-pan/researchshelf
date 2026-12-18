@@ -123,9 +123,6 @@ function byline(paper) {
     <div v-else-if="status && !status.ready" class="rw-off">
       <p>{{ status.reason }}</p>
       <p class="muted small">
-        The writing assistant is optional and off by default. It works best
-        with a model running on this server through Ollama, so drafts never
-        leave your lab's hardware.
         <router-link v-if="currentUser?.is_admin" to="/settings/writing" @click="close">
           Open AI & writing assistant settings
         </router-link>

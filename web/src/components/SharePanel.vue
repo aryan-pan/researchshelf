@@ -106,10 +106,7 @@ function expiryLabel(share) {
 <template>
   <div class="share-panel">
     <p class="muted small">
-      A share link works with no account and no password: <strong>anyone who has
-      the link</strong> — and anyone they forward it to — can see the papers in
-      it, read-only. Nothing else on this server is reachable from it: no other
-      libraries, no notes, no highlights, no member names.
+      <strong>Anyone who has the link</strong> can see the papers in it, read-only, without an account. Nothing else on this server is reachable from it.
     </p>
 
     <form class="share-form" @submit.prevent="createShare()">

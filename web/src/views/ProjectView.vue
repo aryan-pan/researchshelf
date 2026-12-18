@@ -1150,11 +1150,7 @@ async function removeMember(member) {
 
     <Modal v-if="showBrief" title="Agent brief" @close="showBrief = false">
       <p class="muted small brief-intro">
-        This is the Markdown an LLM agent receives for this project — the
-        brief, keywords, collected papers, and your notes — followed by
-        instructions for posting suggestions back. Connect an agent (MCP or
-        API key) under <router-link to="/settings/agents">Settings → Connect an
-        agent</router-link>.
+        What an agent receives for this project. Connect one under <router-link to="/settings/agents">Settings → Connect an agent</router-link>.
       </p>
       <div class="brief-actions">
         <button class="btn" @click="copyBrief">{{ briefCopied ? 'Copied ✓' : 'Copy Markdown' }}</button>

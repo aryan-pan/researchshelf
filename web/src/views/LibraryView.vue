@@ -1347,9 +1347,7 @@ function timeAgo(iso) {
           <label for="edit-folder">Folder on server</label>
           <input id="edit-folder" v-model="editForm.folder_path" required class="mono" />
           <p class="muted small hint">
-            Papers already indexed keep their paths relative to this folder —
-            point it at a folder containing the same files (e.g. after moving
-            them), not an unrelated one.
+            Point it at a folder holding the same files, for example after moving them.
           </p>
         </div>
         <div v-else>
@@ -1365,9 +1363,7 @@ function timeAgo(iso) {
     <Modal v-if="showFetch" title="Fetch a paper" @close="showFetch = false">
       <form class="import-form" @submit.prevent="fetchPaper()">
         <p class="muted small">
-          Paste a DOI, an arXiv id, or a link containing one. ResearchShelf
-          fetches the metadata and downloads the PDF from arXiv or the paper's
-          open-access location.
+          Paste a DOI, an arXiv id, or a link containing one.
         </p>
         <div>
           <label for="fetch-query">DOI, arXiv id, or link</label>
@@ -1421,12 +1417,7 @@ function timeAgo(iso) {
           <a class="btn bookmarklet" :href="bookmarklet" @click.prevent>＋ ResearchShelf</a>
         </p>
         <p class="muted small">
-          On a paper's page (a journal, arXiv, PubMed) it adds the paper with its
-          open-access PDF; on any other page — a blog post, documentation, a news
-          article — it saves the page with its text as a searchable snapshot, and
-          what you selected as your note. It sends the page from your browser; this
-          server fetches nothing. Sites that log you in (paywalled PDFs) are better
-          served by the Zotero connector relay.
+          On a paper's page it adds the paper; anywhere else it saves the page's text, and your selection as a note. Your browser sends the page; the server fetches nothing.
         </p>
       </details>
     </Modal>
@@ -1436,11 +1427,7 @@ function timeAgo(iso) {
         <section class="import-option">
           <h3 class="import-heading">From Zotero</h3>
           <p class="muted small">
-            Choose your Zotero data folder — the one holding
-            <span class="mono">zotero.sqlite</span> and <span class="mono">storage/</span>
-            (in Zotero: Settings → Advanced → Files and Folders → Show Data Directory;
-            usually <span class="mono">~/Zotero</span>). Only the database and your PDFs
-            are sent. Papers, notes, tags and collections come along.
+            Choose your Zotero data folder, the one holding <span class="mono">zotero.sqlite</span> (usually <span class="mono">~/Zotero</span>). Papers, notes, tags and collections come along.
           </p>
           <label class="btn btn-primary file-btn" :class="{ disabled: importBusy }">
             📁 Choose Zotero folder…
@@ -1463,9 +1450,7 @@ function timeAgo(iso) {
         <section class="import-option">
           <h3 class="import-heading">From a reference file</h3>
           <p class="muted small">
-            A BibTeX (.bib), RIS (.ris) or CSL-JSON (.json) export from Mendeley,
-            EndNote, Paperpile, JabRef or anywhere else. Entries arrive without PDFs —
-            attach them later — and anything already here is skipped.
+            A BibTeX, RIS or CSL-JSON export from any reference manager. Entries arrive without PDFs; anything already here is skipped.
           </p>
           <form class="ref-row" @submit.prevent="importReferenceFile()">
             <label for="ref-file" class="visually-hidden">Reference file</label>
@@ -1519,9 +1504,7 @@ function timeAgo(iso) {
               🔄 Keep in sync automatically
             </button>
             <p class="muted small hint">
-              Uses the server path above: re-imports every hour, so new Zotero
-              items appear here without manual imports. Imports are
-              idempotent — nothing duplicates.
+              Re-imports from the server path above every hour.
             </p>
           </template>
           <p v-if="syncNote" class="error-text small">{{ syncNote }}</p>
@@ -1534,10 +1517,7 @@ function timeAgo(iso) {
     <Modal v-if="showWatch" title="Watch folder" @close="showWatch = false">
       <div class="import-form">
         <p class="muted small">
-          Follow this library's folder: the server rescans it on an interval
-          and ingests anything new automatically — drop a PDF in and it
-          appears here without pressing Scan. Uses the same idempotent scan,
-          so nothing duplicates.
+          The server rescans this library's folder on an interval and adds anything new.
         </p>
         <template v-if="watchInfo?.enabled">
           <p class="small">
@@ -1623,17 +1603,13 @@ function timeAgo(iso) {
 
     <Modal v-if="showIntegrity" title="Research integrity" @close="showIntegrity = false">
       <p class="muted small">
-        On-demand sweeps — nothing here runs automatically or on page load.
-        Each checks papers in this library against an external source and
-        caches the result.
+        Each check runs only when you start it, against the source it names.
       </p>
       <div class="integrity-row">
         <div class="integrity-info">
           <strong>Retraction watch</strong>
           <p class="muted small">
-            Checks every paper with a DOI against Crossref's retraction data
-            (which also carries the Retraction Watch dataset). Retracted
-            papers get an unmissable badge — verify before citing.
+            Checks every paper with a DOI against Crossref's retraction data and flags the retracted ones.
           </p>
           <p v-if="retractionNote" class="small integrity-result">{{ retractionNote }}</p>
         </div>
@@ -1645,9 +1621,7 @@ function timeAgo(iso) {
         <div class="integrity-info">
           <strong>Preprint → published</strong>
           <p class="muted small">
-            Looks for a peer-reviewed version of DOI-less arXiv papers, matched
-            by title on Crossref. Matches wait on the paper page for you to
-            accept or dismiss — nothing is filled in automatically.
+            Looks for a published version of arXiv papers without a DOI. Matches wait on the paper page for you to accept.
           </p>
           <p v-if="preprintNote" class="small integrity-result">{{ preprintNote }}</p>
         </div>

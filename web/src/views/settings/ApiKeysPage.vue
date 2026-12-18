@@ -53,9 +53,7 @@ async function revokeKey(key) {
   <section class="card block">
     <h2 class="block-title">API keys</h2>
     <p class="muted small intro">
-      Long-lived keys for agents and integrations — the Zotero connector relay,
-      LLM agents working project briefs, scripts pulling BibTeX. Each key acts
-      as you and never expires; revoke it when you stop using it.
+      Keys for agents, the Zotero relay and scripts. Each acts as you and never expires; revoke it when you stop using it.
     </p>
     <div v-if="freshKey" class="fresh-key">
       <p class="small"><strong>{{ freshKey.name }}</strong> created — copy the key now, it won't be shown again:</p>
