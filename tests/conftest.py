@@ -91,6 +91,9 @@ NETWORK_ENTRY_POINTS = [
     (addons, "_pip", _blocked),
     (addons, "_fetch", _blocked),
     (addons, "_docker", _blocked),
+    (addons, "_make_venv", _blocked),
+    (addons, "_pip_venv", _blocked),
+    (addons, "_run", _blocked),
 ]
 _REAL = {(module, name): getattr(module, name) for module, name, _ in NETWORK_ENTRY_POINTS}
 

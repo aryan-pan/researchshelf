@@ -8,6 +8,7 @@ const routes = [
   { path: '/libraries/:id', component: () => import('./views/LibraryView.vue'), props: true },
   { path: '/projects/:id', component: () => import('./views/ProjectView.vue'), props: true },
   { path: '/papers/:id', component: () => import('./views/PaperView.vue'), props: true },
+  { path: '/search', component: () => import('./views/SearchView.vue'), meta: { viewKey: 'search' } },
   { path: '/notebook', component: () => import('./views/NotebookView.vue'), meta: { viewKey: 'notebook' } },
   { path: '/alerts', component: () => import('./views/AlertsView.vue'), meta: { viewKey: 'alerts' } },
   { path: '/papers/:id/read', component: () => import('./views/ReaderView.vue'), props: true, meta: { bare: true } },

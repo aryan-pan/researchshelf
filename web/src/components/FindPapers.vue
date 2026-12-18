@@ -1,9 +1,8 @@
 <script setup>
-import { loadSemanticStatus, semanticStatus } from '../semantic.js'
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import { api, currentUser } from '../api.js'
 import { prefs } from '../prefs.js'
+import { KIND_GLYPH, resultKey as keyOf, useSearch } from '../search.js'
 import Modal from './Modal.vue'
 
 const props = defineProps({ start: { type: String, default: '' } })
@@ -11,47 +10,26 @@ const emit = defineEmits(['close'])
 const router = useRouter()
 
 const query = ref(props.start)
-const mine = ref([])
-const meaning = ref([])
-const results = ref([])
-const searching = ref(false)
-const searched = ref(false)
-const error = ref('')
-const externalNote = ref('')
-const libraries = ref([])
-const libraryId = ref('')
-const status = ref({}) // result key -> 'adding' | 'added' | error string
 const input = ref(null)
 // Starts from the account preference; toggling here lasts for this search.
 const includeExternal = ref(prefs.value.search_include_external)
+const {
+  mine, meaning, results, searching, searched, error, externalNote,
+  libraryId, editable, status, loadLibraries, run, add,
+} = useSearch()
 let debounce = null
-let searchRequest = 0
+
+const search = () => run(query.value, includeExternal.value)
 
 watch(() => prefs.value.search_include_external, (value) => {
   includeExternal.value = value
 })
-watch(includeExternal, () => search())
+watch(includeExternal, search)
 
-const KIND_GLYPH = {
-  paper: '📄', note: '📝', highlight: '🖍', project: '🗂️', manuscript: '✍️', notebook: '📓',
-}
-loadSemanticStatus()
-
-const editable = computed(() =>
-  libraries.value.filter(
-    (l) => ['editor', 'owner'].includes(l.my_role) || currentUser.value?.is_admin
-  )
-)
-
-onMounted(async () => {
+onMounted(() => {
   input.value?.focus()
   if (query.value.trim().length >= 2) search()
-  try {
-    libraries.value = await api('/api/libraries')
-  } catch {
-    // Searching still works; only "add to library" needs the list.
-  }
-  if (editable.value.length) libraryId.value = editable.value[0].id
+  loadLibraries()
 })
 
 onBeforeUnmount(() => clearTimeout(debounce))
@@ -61,80 +39,16 @@ function onInput() {
   debounce = setTimeout(search, 350)
 }
 
-async function search() {
-  const request = ++searchRequest
-  const q = query.value.trim()
-  if (q.length < 2) {
-    mine.value = []
-    meaning.value = []
-    results.value = []
-    searched.value = false
-    searching.value = false
-    return
-  }
-  searching.value = true
-  error.value = ''
-  externalNote.value = ''
-  // Own shelf answers instantly; external sources are slower and may be
-  // unreachable — neither should block or break the other.
-  const [own, external, semantic] = await Promise.allSettled([
-    api(`/api/search/mine?q=${encodeURIComponent(q)}`),
-    includeExternal.value && q.length >= 3
-      ? api(`/api/search?q=${encodeURIComponent(q)}`)
-      : Promise.resolve([]),
-    semanticStatus.value?.search_ready && q.length >= 3
-      ? api(`/api/search/semantic?q=${encodeURIComponent(q)}&limit=8`)
-      : Promise.resolve([]),
-  ])
-  // A slow search for an earlier query must not replace newer results.
-  if (request !== searchRequest) return
-  mine.value = own.status === 'fulfilled' ? own.value : []
-  const literal = new Set(mine.value.filter((h) => h.kind === 'paper').map((h) => h.id))
-  meaning.value = semantic.status === 'fulfilled'
-    ? semantic.value.filter((h) => !literal.has(h.paper_id)).slice(0, 6)
-    : []
-  results.value = external.status === 'fulfilled' ? external.value : []
-  if (own.status === 'rejected' && external.status === 'rejected') {
-    error.value = own.reason?.message || 'Search failed.'
-  } else if (external.status === 'rejected') {
-    externalNote.value = external.reason?.message || "Couldn't search arXiv and OpenAlex."
-  }
-  searched.value = true
-  searching.value = false
-}
-
 function open(hit) {
   emit('close')
   router.push(hit.path)
 }
 
-function keyOf(r) {
-  return r.arxiv_id || r.doi || r.title
-}
-
-async function add(r) {
-  if (!libraryId.value) return
-  const key = keyOf(r)
-  status.value = { ...status.value, [key]: 'adding' }
-  try {
-    if (r.arxiv_id || r.doi) {
-      await api(`/api/libraries/${libraryId.value}/resolve`, {
-        method: 'POST',
-        body: { query: r.arxiv_id || r.doi, allow_fileless: true },
-      })
-    } else {
-      await api(`/api/libraries/${libraryId.value}/papers`, {
-        method: 'POST',
-        body: {
-          title: r.title, authors: r.authors, year: r.year,
-          venue: r.venue, doi: r.doi, arxiv_id: r.arxiv_id, abstract: r.abstract,
-        },
-      })
-    }
-    status.value = { ...status.value, [key]: 'added' }
-  } catch (e) {
-    status.value = { ...status.value, [key]: e.status === 409 ? 'Already in library' : e.message }
-  }
+function openPage() {
+  const q = query.value.trim()
+  if (q.length < 2) return
+  emit('close')
+  router.push({ path: '/search', query: { q } })
 }
 </script>
 
@@ -144,7 +58,7 @@ async function add(r) {
       <input
         ref="input" v-model="query" type="search"
         placeholder="Search your shelf and arXiv/OpenAlex — title, author, note, topic…"
-        class="find-input" @input="onInput" @keyup.enter="search"
+        class="find-input" @input="onInput" @keyup.enter="openPage()"
       />
       <select v-if="editable.length > 1" v-model="libraryId" aria-label="Add to library" class="find-lib">
         <option v-for="l in editable" :key="l.id" :value="l.id">Add to: {{ l.name }}</option>
@@ -230,6 +144,9 @@ async function add(r) {
       Nothing found. Try different words — or add a paper by DOI/arXiv id with
       a library's “Fetch paper”.
     </p>
+    <p v-if="searched && (mine.length || results.length || meaning.length)" class="find-more small">
+      <button class="btn btn-ghost" @click="openPage()">See all results <kbd>↵</kbd></button>
+    </p>
     <p v-if="!editable.length" class="muted small find-note">
       Create a library first and results can be added to it.
     </p>
@@ -243,6 +160,7 @@ async function add(r) {
 .find-external { display: flex; align-items: center; gap: 6px; color: var(--text-2); flex: none; }
 .find-note { margin-bottom: 8px; line-height: 1.5; }
 .find-status { padding: 10px 0; }
+.find-more { display: flex; justify-content: center; margin-top: 10px; }
 .find-heading {
   font-size: 11.5px;
   text-transform: uppercase;

@@ -567,10 +567,17 @@ SETTINGS: tuple[Setting, ...] = (
     Setting(
         "tts_provider", "enum", "", "listening", "Narration provider",
         "Kokoro runs on this server and sends nothing out. OpenAI and ElevenLabs "
-        "receive the full text of every paper narrated and bill per character.",
+        "Kokoro and Chatterbox run on this server and send nothing out: Kokoro "
+        "is fast anywhere, Chatterbox sounds more natural and wants a GPU "
+        "(NVIDIA or Apple silicon), Turbo is its faster variant. OpenAI and "
+        "ElevenLabs receive the full text of every paper narrated and bill per "
+        "character. Your own speech server is for a model you host yourself.",
         choices=(
             Choice("", "Off"),
-            Choice("kokoro", "Kokoro (local)"),
+            Choice("kokoro", "Kokoro (local, fast)"),
+            Choice("chatterbox", "Chatterbox (local, GPU)"),
+            Choice("chatterbox_turbo", "Chatterbox Turbo (local, GPU)"),
+            Choice("server", "Your own speech server"),
             Choice("openai", "OpenAI"),
             Choice("elevenlabs", "ElevenLabs"),
         ),
@@ -579,8 +586,38 @@ SETTINGS: tuple[Setting, ...] = (
     Setting(
         "tts_voice", "string", "", "listening", "Voice",
         "Provider-specific voice id. Empty uses the provider's default (Kokoro "
-        "af_heart, OpenAI alloy, ElevenLabs Rachel).",
+        "af_heart, OpenAI alloy, ElevenLabs Rachel; a speech server gets alloy).",
         max_length=100, depends_on="tts_provider",
+    ),
+    Setting(
+        "tts_kokoro_device", "enum", "", "listening", "Kokoro runs on",
+        "Automatic uses an NVIDIA GPU when the server has one and the processor "
+        "otherwise. “Any GPU” also tries Apple and other graphics chips, which "
+        "can be faster or slower than the processor depending on the machine. "
+        "If the GPU can't be used, narration falls back to the processor.",
+        choices=(
+            Choice("", "Automatic"),
+            Choice("cpu", "Processor only"),
+            Choice("gpu", "Any GPU"),
+        ),
+        depends_on="tts_provider",
+    ),
+    Setting(
+        "tts_server_url", "url", "", "listening", "Speech server address",
+        "A server that speaks OpenAI's speech API (POST …/v1/audio/speech), such "
+        "as one running a larger voice model on your own GPU. The full text of "
+        "each narrated paper is sent to it. Set the voice above to one it offers.",
+        placeholder="http://localhost:8880/v1", external=True, depends_on="tts_provider",
+    ),
+    Setting(
+        "tts_server_model", "string", "", "listening", "Speech server model",
+        "The model name the speech server expects, if it needs one.",
+        max_length=100, depends_on="tts_server_url",
+    ),
+    Setting(
+        "tts_server_key", "secret", "", "listening", "Speech server key",
+        "Only if the speech server asks for one. Sent to it with each paper's text.",
+        external=True, depends_on="tts_server_url",
     ),
     Setting(
         "openai_api_key", "secret", "", "listening", "OpenAI API key",
@@ -1292,6 +1329,13 @@ SERVICES: tuple[ExternalService, ...] = (
         "Narrating papers.", "The full text of each narrated paper, and the API key.",
         ("tts_provider", "openai_api_key", "tts_openai_model"),
         requires=("openai_api_key",), match={"tts_provider": "openai"},
+    ),
+    ExternalService(
+        "tts_server", "Your own speech server", (),
+        "Narrating papers.", "The full text of each narrated paper, and the key if set.",
+        ("tts_provider", "tts_server_url", "tts_server_model", "tts_server_key"),
+        requires=("tts_server_url",), match={"tts_provider": "server"},
+        host_from="tts_server_url",
     ),
     ExternalService(
         "tts_elevenlabs", "ElevenLabs text-to-speech", ("api.elevenlabs.io",),

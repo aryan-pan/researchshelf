@@ -252,6 +252,11 @@ def setup_status(
         tts_summary = (
             "Ready — Kokoro narrates locally, nothing leaves the server."
             if provider == "kokoro"
+            else f"Ready — {tts.LOCAL_MODELS[provider]} narrates locally, nothing "
+            "leaves the server."
+            if provider in tts.LOCAL_MODELS
+            else "Ready — narrating with your own speech server."
+            if provider == "server"
             else f"Ready — narrating with {provider}."
         )
     else:
@@ -265,6 +270,22 @@ def setup_status(
                        "pypi.org and github.com"),
         )
     )
+    if addons.gpu() or provider in tts.LOCAL_MODELS:
+        voices_ready = addons.installed("chatterbox")
+        items.append(
+            SetupItem(
+                key="voices", title="Natural voices on the GPU", ready=voices_ready,
+                summary=(
+                    "Installed — pick Chatterbox or Chatterbox Turbo as the narration provider."
+                    if voices_ready
+                    else "Optional: Chatterbox, a larger voice model that sounds more "
+                    "natural than Kokoro and uses this server's GPU."
+                ),
+                section="listening", setting="tts_provider",
+                **_install("chatterbox", not voices_ready,
+                           "pypi.org and huggingface.co; installing can take a while"),
+            )
+        )
     items.append(
         SetupItem(
             key="grobid",
@@ -720,6 +741,8 @@ def _install(name: str, wanted: bool, source: str) -> dict:
     if not (wanted and addons.installable(name)):
         return {}
     size = addons.ADDONS[name].size
+    if name == "kokoro" and addons.nvidia_gpu():
+        size += ", plus about 2 GB of NVIDIA libraries to use the GPU,"
     return {"install": name, "install_note": f"Downloads {size} from {source}."}
 
 

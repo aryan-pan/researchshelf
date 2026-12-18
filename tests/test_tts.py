@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from conftest import auth, make_text_pdf, scan, wait_job
+from conftest import auth, make_text_pdf, scan, use_real_fetcher, wait_job
 from fastapi.testclient import TestClient
 from test_api import create_library
 
@@ -147,3 +147,44 @@ def test_tts_job_fails_cleanly_without_text(
     job = client.post(f"/api/papers/{paper['id']}/audio", headers=auth(admin_token))
     with pytest.raises(AssertionError, match="No readable text"):
         wait_job(client, admin_token, job.json())
+
+
+def test_own_speech_server_gets_the_text(client: TestClient, admin_token: str, monkeypatch):
+    conf = {"tts_provider": "server"}
+    assert tts.readiness(conf)[0] is False
+    conf = {**conf, "tts_server_url": "http://gpu-box:8880/v1", "tts_server_model": "big-voice"}
+    assert tts.readiness(conf) == (True, "")
+    calls = []
+
+    def post(url, headers, json, timeout):
+        calls.append((url, headers, json))
+
+        class Resp:
+            content = b"MP3"
+
+            def raise_for_status(self):
+                pass
+
+        return Resp()
+
+    monkeypatch.setattr(tts.httpx, "post", post)
+    use_real_fetcher(monkeypatch, tts, "_openai_chunk")
+    assert tts.synthesize(["One.", "Two."], conf) == (b"MP3MP3", "mp3")
+    url, headers, body = calls[0]
+    assert url == "http://gpu-box:8880/v1/audio/speech" and headers == {}
+    assert body == {"voice": "alloy", "input": "One.", "response_format": "mp3",
+                    "model": "big-voice"}
+
+    saved = client.put("/api/server-settings", json={
+        "tts_provider": "server", "tts_server_url": "http://gpu-box:8880/v1",
+    }, headers=auth(admin_token))
+    assert saved.status_code == 200, saved.text
+
+
+def test_kokoro_tries_the_gpu_the_admin_allows():
+    nvidia = ["TensorrtExecutionProvider", "CUDAExecutionProvider", "CPUExecutionProvider"]
+    mac = ["CoreMLExecutionProvider", "CPUExecutionProvider"]
+    assert tts.kokoro_providers("", nvidia) == ["CUDAExecutionProvider", "CPUExecutionProvider"]
+    assert tts.kokoro_providers("", mac) == ["CPUExecutionProvider"]
+    assert tts.kokoro_providers("gpu", mac) == ["CoreMLExecutionProvider", "CPUExecutionProvider"]
+    assert tts.kokoro_providers("cpu", nvidia) == ["CPUExecutionProvider"]
