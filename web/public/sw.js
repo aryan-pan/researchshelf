@@ -48,6 +48,8 @@ self.addEventListener('fetch', (event) => {
   if (request.method !== 'GET') return
   const url = new URL(request.url)
   if (url.origin !== self.location.origin) return
+  // Narration streams in byte ranges; the browser handles those itself.
+  if (url.pathname.endsWith('/audio/file')) return
   if (request.mode === 'navigate') {
     // Every page is the SPA; offline, the cached shell renders it.
     event.respondWith(networkFirst(request, SHELL, '/'))

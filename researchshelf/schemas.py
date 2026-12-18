@@ -592,6 +592,10 @@ class SetupItem(BaseModel):
     # section, or "api-keys") and, optionally, the setting to jump to.
     section: str | None = None
     setting: str | None = None
+    # Something the server can install for itself: the name to POST to
+    # /api/admin/addons/{name}, and what the admin is told it downloads.
+    install: str | None = None
+    install_note: str | None = None
 
 
 class SetupStatus(BaseModel):
@@ -2006,3 +2010,12 @@ class ExplainIn(BaseModel):
     mode: Literal["explain", "define", "simplify", "translate"] = "explain"
     page: int | None = None
     language: str = Field(default="", max_length=60)
+
+
+class ListeningPositionIn(BaseModel):
+    seconds: float = Field(ge=0, le=360000)
+
+
+class ListeningPositionOut(BaseModel):
+    seconds: float
+    updated_at: datetime | None = None

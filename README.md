@@ -180,10 +180,10 @@ what is missing and how to add it.
 
 | Feature | Needs |
 |---|---|
-| Compiling LaTeX manuscripts | tectonic, latexmk or pdflatex |
-| OCR for scanned PDFs | `researchshelf[ocr]`, Tesseract and poppler |
+| Compiling LaTeX manuscripts | tectonic (the server can install it), latexmk or pdflatex |
+| OCR for scanned PDFs | Install from Settings → Overview, or `researchshelf[ocr]` with Tesseract and poppler |
 | Word export | `researchshelf[docx]` |
-| Local narration | `researchshelf[tts]` and `espeak-ng` |
+| Local narration | Install from Settings → Overview, or `researchshelf[tts]` and `espeak-ng` |
 | References read from PDFs | a GROBID instance (`docker compose --profile grobid up`) |
 | Summaries, Ask, semantic search | a chat or embedding model (local or by API key) |
 

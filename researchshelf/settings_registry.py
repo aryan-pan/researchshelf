@@ -535,7 +535,7 @@ SETTINGS: tuple[Setting, ...] = (
     # ---------------- ocr ----------------
     Setting(
         "ocr_enabled", "bool", "1", "ocr", "OCR",
-        "Members may run “Make searchable” on scanned PDFs. Runs Tesseract "
+        "Members may run “Make searchable” on scanned PDFs. Runs "
         "on this server; nothing leaves it. OCR is CPU-heavy: roughly a few "
         "seconds per page.",
     ),

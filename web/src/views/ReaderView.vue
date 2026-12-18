@@ -3,7 +3,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import * as pdfjs from 'pdfjs-dist'
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 import 'pdfjs-dist/web/pdf_viewer.css'
-import { api, apiForm, authorizedUrl, currentUser, pollJob, reportError, token } from '../api.js'
+import { api, apiForm, authorizedUrl, currentUser, pollJob, reportError } from '../api.js'
 import { useRoute, useRouter } from 'vue-router'
 import AddToClaim from '../components/AddToClaim.vue'
 import AreaImage from '../components/AreaImage.vue'
@@ -14,6 +14,7 @@ import { storedSplit } from '../splits.js'
 import TextView from '../components/TextView.vue'
 import TranscribeCard from '../components/TranscribeCard.vue'
 import { prefs } from '../prefs.js'
+import { closePlayer, loadPaper, playPaper, player } from '../player.js'
 
 pdfjs.GlobalWorkerOptions.workerSrc = workerUrl
 
@@ -41,17 +42,10 @@ const error = ref('')
 const scroller = ref(null)
 
 const audioInfo = ref(null)
-const listenOpen = ref(false)
+const listenOpen = computed(() => player.paper?.id === Number(props.id))
 const listenNote = ref('')
-const audioEl = ref(null)
 let normTranscript = ''
-let audioPosSaved = 0
 
-const audioSrc = computed(() =>
-  audioInfo.value
-    ? `/api/papers/${props.id}/audio/file?token=${encodeURIComponent(token.value)}`
-    : ''
-)
 
 const annotations = ref([])
 const panelOpen = ref(false)
@@ -268,8 +262,7 @@ async function loadNarration() {
 }
 
 async function jumpToText(rawText) {
-  const el = audioEl.value
-  if (!el || !normTranscript) return false
+  if (!normTranscript) return false
   const query = normalize(rawText)
   let index = -1
   // Long quotes can straddle transcript cleanup differences; back off.
@@ -282,23 +275,22 @@ async function jumpToText(rawText) {
     setTimeout(() => (listenNote.value = ''), 2500)
     return false
   }
-  if (!el.duration) {
-    await new Promise((resolve) =>
-      el.addEventListener('loadedmetadata', resolve, { once: true })
-    )
-  }
-  el.currentTime = (index / normTranscript.length) * el.duration
-  el.play()
+  await loadPaper(paper.value)
+  if (!player.duration) return false
+  await playPaper(paper.value, (index / normTranscript.length) * player.duration)
   return true
 }
 
-async function listenFromSelection() {
+function listenFromSelection() {
   const quote = popover.value?.quote || ''
   popover.value = null
   window.getSelection()?.removeAllRanges()
-  listenOpen.value = true
-  await nextTick() // the bar (and its <audio>) must exist before seeking
   jumpToText(quote)
+}
+
+function toggleListen() {
+  if (listenOpen.value) closePlayer()
+  else playPaper(paper.value)
 }
 
 function textFromClick(target) {
@@ -313,45 +305,12 @@ function textFromClick(target) {
   return text
 }
 
-function onAudioLoaded() {
-  const saved = Number(localStorage.getItem(`rs-audio-pos-${props.id}`) || 0)
-  const el = audioEl.value
-  if (el && saved > 5 && saved < el.duration - 5) el.currentTime = saved
-  if (el) el.playbackRate = prefs.value.narration_speed
-}
-
-watch(() => prefs.value.narration_speed, (rate) => {
-  if (audioEl.value) audioEl.value.playbackRate = rate
-})
-
-function skipAudio(seconds) {
-  const el = audioEl.value
-  if (!el) return
-  el.currentTime = Math.min(Math.max(0, el.currentTime + seconds), el.duration || Infinity)
-}
-
-function onAudioTime() {
-  const now = Date.now()
-  if (now - audioPosSaved > 5000) {
-    audioPosSaved = now
-    saveAudioPosition()
-  }
-}
-
-function saveAudioPosition() {
-  const el = audioEl.value
-  if (el && el.currentTime > 5 && el.currentTime < el.duration - 5) {
-    localStorage.setItem(`rs-audio-pos-${props.id}`, String(el.currentTime))
-  }
-}
-
 onBeforeUnmount(() => {
   alive = false
   observer?.disconnect()
   document.removeEventListener('pointerup', onPointerUp)
   clearTimeout(saveTimer)
   clearInterval(syncTimer)
-  saveAudioPosition()
   if (currentPage.value !== lastSavedPage) saveProgress()
   pdf?.destroy()
 })
@@ -1097,7 +1056,7 @@ async function setZoom(delta) {
         <button v-if="!textMode" class="btn btn-ghost btn-icon" @click="setZoom(-0.2)" aria-label="Zoom out">−</button>
         <button v-if="!textMode" class="btn btn-ghost btn-icon" @click="setZoom(0.2)" aria-label="Zoom in">+</button>
         <button v-if="audioInfo" class="btn btn-ghost" :class="{ 'panel-toggle-active': listenOpen }"
-          aria-label="Listen" @click="listenOpen = !listenOpen">
+          aria-label="Listen" @click="toggleListen()">
           🎧
         </button>
         <button class="btn btn-ghost" :class="{ 'panel-toggle-active': textMode }" :aria-pressed="textMode"
@@ -1118,23 +1077,9 @@ async function setZoom(delta) {
     </header>
     <div v-if="error" class="empty"><span class="glyph">⚠️</span>{{ error }}</div>
 
-    <div v-if="listenOpen && audioInfo" class="listen-bar">
-      <audio
-        ref="audioEl" controls preload="metadata" class="listen-audio" :src="audioSrc"
-        @loadedmetadata="onAudioLoaded" @timeupdate="onAudioTime" @pause="saveAudioPosition"
-      />
-      <button
-        class="btn btn-ghost listen-skip" :aria-label="`Back ${prefs.narration_skip_back_seconds} seconds`"
-        @click="skipAudio(-prefs.narration_skip_back_seconds)"
-      >⟲ {{ prefs.narration_skip_back_seconds }}s</button>
-      <button
-        class="btn btn-ghost listen-skip" :aria-label="`Forward ${prefs.narration_skip_forward_seconds} seconds`"
-        @click="skipAudio(prefs.narration_skip_forward_seconds)"
-      >{{ prefs.narration_skip_forward_seconds }}s ⟳</button>
-      <span class="muted small listen-hint" :class="{ 'error-text': listenNote }">
-        {{ listenNote || 'Click any sentence in the paper to listen from there.' }}
-      </span>
-    </div>
+    <p v-if="listenOpen" class="listen-bar muted small" :class="{ 'error-text': listenNote }">
+      {{ listenNote || 'Click any sentence in the paper to listen from there.' }}
+    </p>
 
     <div class="reader-body">
       <p v-if="passageNote" class="passage-note small" role="status">{{ passageNote }}</p>
@@ -1366,12 +1311,7 @@ async function setZoom(delta) {
   border-bottom: 1px solid var(--border);
   flex: none;
 }
-.listen-audio { height: 36px; flex: 1; min-width: 240px; max-width: 520px; }
-.listen-hint { flex: 1; min-width: 200px; }
-.listen-skip { flex: none; font-size: 12.5px; padding: 4px 8px; }
-@media (max-width: 640px) {
-  .listen-hint { display: none; }
-}
+.listen-bar { margin: 0; padding: 6px 12px; }
 
 .reader-body { flex: 1; display: flex; min-height: 0; position: relative; }
 

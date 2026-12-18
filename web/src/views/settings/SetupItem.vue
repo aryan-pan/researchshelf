@@ -1,5 +1,7 @@
 <script setup>
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
+import { api, pollJob } from '../../api.js'
+import { refreshStatus } from './serverStore.js'
 
 const props = defineProps({
   item: { type: Object, required: true },
@@ -14,6 +16,24 @@ const target = computed(() => {
     hash: props.item.setting ? `#set-${props.item.setting}` : '',
   }
 })
+
+const installing = ref(false)
+const installError = ref('')
+
+async function install() {
+  installing.value = true
+  installError.value = ''
+  try {
+    const job = await api(`/api/admin/addons/${props.item.install}`, { method: 'POST' })
+    const report = await pollJob(job, 2500)
+    if (!report.installed) throw new Error(report.error || "Couldn't install it")
+    await refreshStatus()
+  } catch (e) {
+    installError.value = e.message
+  } finally {
+    installing.value = false
+  }
+}
 </script>
 
 <template>
@@ -26,6 +46,13 @@ const target = computed(() => {
       </span>
       <span class="muted small">{{ item.summary }}</span>
       <span v-if="item.action && item.action !== item.summary" class="setup-action small">{{ item.action }}</span>
+      <span v-if="item.install" class="setup-install small">
+        <button type="button" class="btn btn-primary small-btn" :disabled="installing" @click="install()">
+          {{ installing ? 'Installing… this can take a few minutes' : 'Install it for me' }}
+        </button>
+        <span class="muted">{{ item.install_note }}</span>
+        <span v-if="installError" class="error-text" role="alert">{{ installError }}</span>
+      </span>
       <span v-if="item.link || (target && !compact)" class="setup-links small">
         <router-link v-if="target && !compact" :to="target">
           {{ item.ready ? 'Settings' : 'Set up' }}{{ pageTitle ? ` in ${pageTitle}` : '' }} →
@@ -51,5 +78,6 @@ const target = computed(() => {
 }
 .setup-state.ready { color: var(--read); background: var(--read-soft); }
 .setup-action { color: var(--text-2); }
+.setup-install { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-top: 4px; }
 .setup-links { display: flex; gap: 14px; flex-wrap: wrap; margin-top: 2px; }
 </style>

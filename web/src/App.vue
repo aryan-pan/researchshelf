@@ -8,6 +8,8 @@ import { hideToast, toast } from './undo.js'
 import FindPapers from './components/FindPapers.vue'
 import { findOpen as showFind, findStart, openFind } from './find.js'
 import NotificationBell from './components/NotificationBell.vue'
+import PlayerBar from './components/PlayerBar.vue'
+import { player } from './player.js'
 
 const route = useRoute()
 const bare = computed(() => route.meta.bare)
@@ -95,6 +97,8 @@ onUnmounted(() => {
     </main>
     <FindPapers v-if="showFind" :start="findStart" @close="showFind = false" />
   </div>
+  <div v-if="player.paper" class="player-space" aria-hidden="true"></div>
+  <PlayerBar />
 </template>
 
 <style scoped>
@@ -121,6 +125,7 @@ onUnmounted(() => {
   font-size: 14px;
 }
 .flash .btn { color: inherit; flex: none; }
+.player-space { height: 76px; }
 .toast {
   position: fixed;
   left: 16px;

@@ -9,6 +9,7 @@ from fastapi.testclient import TestClient
 from pypdf import PdfReader, PdfWriter
 
 from researchshelf import (
+    addons,
     alerts,
     chatgpt,
     citations,
@@ -87,6 +88,9 @@ NETWORK_ENTRY_POINTS = [
     (semscholar, "_http_get", _none),
     (retractionwatch, "_download", _none),
     (texinstall, "_download", _blocked),
+    (addons, "_pip", _blocked),
+    (addons, "_fetch", _blocked),
+    (addons, "_docker", _blocked),
 ]
 _REAL = {(module, name): getattr(module, name) for module, name, _ in NETWORK_ENTRY_POINTS}
 

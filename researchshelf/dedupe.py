@@ -24,6 +24,7 @@ from . import (
     semantic,
     study,
     synthesis,
+    tts,
 )
 from .claims import repoint_paper_evidence
 from .models import (
@@ -281,6 +282,7 @@ def _merge_one(db: Session, keep: Paper, merged: Paper, data_dir: Path) -> None:
         audio_file.unlink(missing_ok=True)
         audio_file.with_suffix(".txt").unlink(missing_ok=True)
         db.delete(audio)
+    tts.forget_positions(db, merged.id)
 
     # Per-paper facts about the merged entry are not transferable — they
     # describe a row that is about to disappear. Left behind they outlive it,

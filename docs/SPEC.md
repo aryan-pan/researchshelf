@@ -1874,6 +1874,18 @@ many cite them and added by identifier in one click).
   (`POST /api/admin/latex-engine`; github.com, pinned checksum, kept under
   the data directory). Linux still needs bubblewrap for the sandbox.
 
+- Install it for me (Settings → Overview): the server installs local
+  narration (Kokoro as kokoro-onnx with its model, MP3 output), OCR
+  (RapidOCR and pdfium, no system packages) and, where Docker is present,
+  a GROBID container (`POST /api/admin/addons/{name}`). Packages go under
+  the data directory; model downloads are checked against pinned checksums.
+  Scanned papers that have been made searchable can be narrated.
+
+- Narration player: a bar that stays across pages and keeps playing with
+  the screen locked, with lock-screen and headset controls, scrubbing,
+  skip, speed, and a listening position that follows the member to other
+  devices (`GET/PUT /api/papers/{id}/audio/position`).
+
 - One library by default: every member has a library from the start
   (`POST /api/libraries/default`), Home shows it as "Papers", the
   which-library choices appear only with more than one, and a project's
