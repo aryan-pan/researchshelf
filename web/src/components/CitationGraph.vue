@@ -11,6 +11,8 @@ import {
 const props = defineProps({
   nodes: { type: Array, required: true },
   edges: { type: Array, required: true },
+  // Work in progress on the graph's data: the stage dims and shows this.
+  busy: { type: String, default: '' },
 })
 const emit = defineEmits(['select'])
 
@@ -601,6 +603,13 @@ function tooltip(n) {
     </div>
 
     <div class="stage">
+      <div v-if="busy" class="stage-busy" role="status">
+        <div class="busy-card">
+          <span class="busy-ring" aria-hidden="true"></span>
+          <strong>{{ busy }}</strong>
+          <span class="small">This can take a few minutes. You can leave this page; it carries on.</span>
+        </div>
+      </div>
       <svg
         ref="svg"
         class="graph"
@@ -732,6 +741,27 @@ function tooltip(n) {
 
 .stage { position: relative; overflow: hidden; height: min(72vh, 680px); min-height: 380px; }
 .fullscreen .stage { flex: 1; height: auto; }
+.stage-busy {
+  position: absolute; inset: 0; z-index: 4;
+  display: flex; align-items: center; justify-content: center; padding: 16px;
+  background: color-mix(in srgb, var(--bg) 78%, transparent);
+}
+.busy-card {
+  display: flex; flex-direction: column; align-items: center; gap: 10px;
+  max-width: 320px; padding: 22px 24px; text-align: center; color: var(--text);
+  background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
+  box-shadow: var(--shadow-lg);
+}
+.busy-card .small { color: var(--text-2); }
+.busy-ring {
+  width: 34px; height: 34px; border-radius: 50%;
+  border: 3px solid var(--border-strong); border-top-color: var(--accent);
+  animation: busy-turn 0.9s linear infinite;
+}
+@keyframes busy-turn { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) {
+  .busy-ring { animation-duration: 4s; }
+}
 .graph {
   width: 100%;
   height: 100%;

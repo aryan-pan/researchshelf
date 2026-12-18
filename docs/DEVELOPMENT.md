@@ -103,6 +103,7 @@ also served in process at `/mcp`.
 - `api.js` — fetch wrapper (bearer token from `localStorage.rs_token`,
   `ApiError` with `.status`), `downloadText`/`downloadBlob`, `authorizedUrl`.
 - `clip.js` — the browser button (bookmarklet) that posts a page to `/clip` (`views/ClipView.vue`).
+- `graphFetch.js` — whether opening a graph should start the citation fetch unasked (no references yet; once a day per browser).
 - `undo.js` — the toast (`showToast`, rendered by `App.vue`), `offerUndo`
   after an edit, `undoLast`/`redoLast`, `undoKey` for Ctrl+Z, and
   `journalTick`, which views watch to reload after an undo or redo.

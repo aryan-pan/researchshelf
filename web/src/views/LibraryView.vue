@@ -7,6 +7,7 @@ import { itemTypes, loadItemTypes, typeInfo } from '../itemTypes.js'
 import { loadSemanticStatus, semanticStatus } from '../semantic.js'
 import ItemFields from '../components/ItemFields.vue'
 import { clipBookmarklet } from '../clip.js'
+import { shouldFetchUnasked } from '../graphFetch.js'
 import CitationGraph from '../components/CitationGraph.vue'
 import PersonPicker from '../components/PersonPicker.vue'
 import BulkBar from '../components/BulkBar.vue'
@@ -283,6 +284,7 @@ async function load() {
       else trackJob(job)
     }
   }
+  fetchCitationsUnasked()
 }
 
 // ---------- selection & bulk actions ----------
@@ -567,7 +569,13 @@ async function setViewMode(mode) {
   viewMode.value = mode
   if (mode === 'graph' && !graph.value) {
     await loadGraph().catch((e) => reportError(e, "Couldn't load the graph"))
+    fetchCitationsUnasked()
   }
+}
+
+function fetchCitationsUnasked() {
+  if (viewMode.value !== 'graph' || !canEdit.value || citationsBusy.value) return
+  if (shouldFetchUnasked('library', props.id, graph.value)) fetchCitations()
 }
 
 async function loadGraph() {
@@ -576,7 +584,7 @@ async function loadGraph() {
 
 async function fetchCitations(running = null) {
   citationsBusy.value = true
-  citationsNote.value = 'Fetching references in the background — this can take a few minutes.'
+  citationsNote.value = ''
   try {
     const job = running || await api(`/api/libraries/${props.id}/citations/refresh`, { method: 'POST' })
     const report = await pollJob(job, 1500, isAlive)
@@ -1300,9 +1308,10 @@ function timeAgo(iso) {
           <CitationGraph
             v-if="graph.nodes.length"
             :nodes="graph.nodes" :edges="graph.edges"
+            :busy="citationsBusy ? 'Fetching citations…' : ''"
             @select="(id) => router.push(`/papers/${id}`)"
           />
-          <div v-if="graph.nodes.length && !graph.edges.length" class="empty card graph-hint">
+          <div v-if="graph.nodes.length && !graph.edges.length && !citationsBusy" class="empty card graph-hint">
             No citation links yet between these papers.
             <template v-if="canEdit">“Fetch citations” pulls reference lists from
               Semantic Scholar for papers with a DOI or arXiv id.</template>

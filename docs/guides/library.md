@@ -69,7 +69,8 @@ its page, and filter the library by type.
 - **Citation graph**: references come from Semantic Scholar, from a
   GROBID sidecar parsing the PDFs (offline), or from agents; edges are
   resolved by DOI/arXiv match and densify as the library grows. Every
-  paper page shows its in-library connections.
+  paper page shows its in-library connections. Opening the graph before
+  any references have been fetched starts the fetch for you.
 - **Team activity**: papers added, reading milestones, new highlights
   and comments.
 - **Research integrity** (**⚑ Integrity**): three on-demand sweeps —

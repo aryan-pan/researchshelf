@@ -5,6 +5,7 @@ import { api, apiForm, downloadText, pollJob, reportError } from '../api.js'
 import { prefs } from '../prefs.js'
 import CitationGaps from '../components/CitationGaps.vue'
 import CitationGraph from '../components/CitationGraph.vue'
+import { shouldFetchUnasked } from '../graphFetch.js'
 import PersonPicker from '../components/PersonPicker.vue'
 import BulkBar from '../components/BulkBar.vue'
 import NotebookCards from '../components/NotebookCards.vue'
@@ -142,7 +143,10 @@ onMounted(async () => {
   // Settings → Libraries & projects links straight to a panel: ?open=<panel>.
   if (route.query.open === 'settings' && canEdit.value) openSettings()
   else if (route.query.open === 'share' && canOwn.value) showShare.value = true
-  if (tab.value === 'graph') await loadGraph().catch((e) => reportError(e, "Couldn't load the graph"))
+  if (tab.value === 'graph') {
+    await loadGraph().catch((e) => reportError(e, "Couldn't load the graph"))
+    fetchCitationsUnasked()
+  }
   if (tab.value === 'notebook') loadNotebook()
   loadDomain().catch(() => {})
   autoRefresh()
@@ -264,6 +268,7 @@ async function setTab(name) {
   if (name === 'notebook') loadNotebook()
   if (name === 'graph' && !graph.value) {
     await loadGraph().catch((e) => reportError(e, "Couldn't load the graph"))
+    fetchCitationsUnasked()
   }
 }
 
@@ -278,9 +283,14 @@ async function loadGraph() {
   graph.value = await api(`/api/projects/${props.id}/graph`)
 }
 
+function fetchCitationsUnasked() {
+  if (tab.value !== 'graph' || !canEdit.value || citationsBusy.value) return
+  if (shouldFetchUnasked('project', props.id, graph.value)) fetchCitations()
+}
+
 async function fetchCitations() {
   citationsBusy.value = true
-  citationsNote.value = 'Fetching references in the background — this can take a few minutes.'
+  citationsNote.value = ''
   try {
     const job = await api(`/api/projects/${props.id}/citations/refresh`, { method: 'POST' })
     const report = await pollJob(job)
@@ -804,9 +814,10 @@ async function removeMember(member) {
         <CitationGraph
           v-if="graph.nodes.length"
           :nodes="graph.nodes" :edges="graph.edges"
+          :busy="citationsBusy ? 'Fetching citations…' : ''"
           @select="openGraphPaper"
         />
-        <div v-if="graph.nodes.length && !graph.edges.length" class="empty card graph-hint">
+        <div v-if="graph.nodes.length && !graph.edges.length && !citationsBusy" class="empty card graph-hint">
           No citation links yet between this project's papers. “Fetch citations”
           pulls reference lists from Semantic Scholar for papers with a DOI or
           arXiv id.
