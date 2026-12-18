@@ -44,6 +44,13 @@ def _member_check(db: Session, project: Project, user_id: int | None) -> None:
         raise HTTPException(422, "That person isn't a member of this project.")
 
 
+def _distinct_reviewer(
+    db: Session, project: Project, owner_id: int | None, reviewer_id: int | None
+) -> None:
+    if owner_id is not None and owner_id == reviewer_id and not _solo(db, project):
+        raise HTTPException(422, "A milestone's owner can't be its own reviewer.")
+
+
 def _date(value: str) -> str:
     try:
         return teamwork.valid_date(value)
@@ -155,8 +162,12 @@ def list_milestones(project_id: int, db: Session = Depends(get_db),
     return out
 
 
+def _solo(db: Session, project: Project) -> bool:
+    return len(set(project_member_ids(db, project))) <= 1
+
+
 def _can_decide(db: Session, user: User, project: Project, m: ProjectMilestone) -> bool:
-    if m.owner_id == user.id and m.reviewer_id != user.id:
+    if m.owner_id == user.id and not _solo(db, project):
         return False
     return m.reviewer_id == user.id or project_role(db, user, project) == Role.owner
 
@@ -167,6 +178,7 @@ def create_milestone(project_id: int, body: MilestoneIn, db: Session = Depends(g
     project = get_project_with_role(db, user, project_id, Role.editor)
     for uid in (body.owner_id, body.reviewer_id):
         _member_check(db, project, uid)
+    _distinct_reviewer(db, project, body.owner_id or user.id, body.reviewer_id)
     last = db.scalar(select(ProjectMilestone.position)
                      .where(ProjectMilestone.project_id == project.id)
                      .order_by(ProjectMilestone.position.desc()).limit(1)) or 0
@@ -187,6 +199,9 @@ def update_milestone(milestone_id: int, body: MilestonePatch, db: Session = Depe
     for key in ("owner_id", "reviewer_id"):
         if key in fields:
             _member_check(db, project, fields[key])
+    _distinct_reviewer(
+        db, project, fields.get("owner_id", m.owner_id), fields.get("reviewer_id", m.reviewer_id)
+    )
     if "due" in fields:
         fields["due"] = _date(fields["due"] or "")
     for key, value in fields.items():
@@ -276,8 +291,9 @@ def create_session(project_id: int, body: ReadingSessionIn, db: Session = Depend
     db.add(s)
     db.flush()
     papers = teamwork.Papers(db, user)
-    what = s.title or (papers.get(s.paper_id) or {}).get("title") or "Reading group"
-    notify(db, project_member_ids(db, project), "team", f"Reading group: {what}",
+    # The linked paper's title is redacted per reader, so it stays out of here.
+    notify(db, project_member_ids(db, project), "team",
+           f"Reading group: {s.title or 'a session was scheduled'}",
            body=f"{project.name} · {s.starts_at:%a %d %b %H:%M} UTC",
            link=f"/projects/{project.id}?tab=sessions", actor_id=user.id)
     db.commit()

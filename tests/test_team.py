@@ -170,3 +170,55 @@ def test_deleting_a_paper_keeps_tasks_and_sessions_unlinked(
     assert client.delete(f"/api/papers/{paper['id']}", headers=auth(admin_token)).status_code == 204
     [kept] = client.get(f"/api/projects/{pid}/tasks", headers=auth(admin_token)).json()
     assert kept["title"] == "Summarize it" and kept["paper"] is None
+
+
+def test_nobody_signs_off_their_own_milestone(client: TestClient, admin_token: str):
+    project, student, *_ = _project(client, admin_token)
+    pid = project["id"]
+    student_id = _uid(client, student)
+    # Naming yourself as your own reviewer is refused, on create and on edit.
+    assert client.post(f"/api/projects/{pid}/milestones", json={
+        "title": "Proposal", "reviewer_id": student_id}, headers=auth(student)).status_code == 422
+    m = client.post(f"/api/projects/{pid}/milestones", json={"title": "Proposal"},
+                    headers=auth(student)).json()
+    assert m["owner_id"] == student_id
+    assert client.patch(f"/api/project-milestones/{m['id']}", json={"reviewer_id": student_id},
+                        headers=auth(student)).status_code == 422
+    # A project owner who owns the milestone can't decide it either.
+    mine = client.post(f"/api/projects/{pid}/milestones", json={"title": "Grant report"},
+                       headers=auth(admin_token)).json()
+    client.post(f"/api/project-milestones/{mine['id']}/submit", headers=auth(admin_token))
+    assert client.post(f"/api/project-milestones/{mine['id']}/decision", json={"approve": True},
+                       headers=auth(admin_token)).status_code == 403
+
+
+def test_session_notification_does_not_name_a_paper_members_cannot_open(
+    client: TestClient, admin_token: str, tmp_path: Path
+):
+    project, _, viewer, _ = _project(client, admin_token)
+    pid = project["id"]
+    folder = tmp_path / "lib"
+    folder.mkdir()
+    make_pdf(folder / "p.pdf", title="Unpublished Private Result")
+    library_id = create_library(client, admin_token, folder)
+    scan(client, admin_token, library_id)
+    [paper] = client.get(f"/api/libraries/{library_id}/papers", headers=auth(admin_token)).json()
+    client.post(f"/api/projects/{pid}/sessions", json={
+        "starts_at": "2026-12-10T15:00:00Z", "paper_id": paper["id"]}, headers=auth(admin_token))
+    notes = _notes(client, viewer)
+    assert any(n.startswith("Reading group:") for n in notes)
+    assert not any("Unpublished Private Result" in n for n in notes)
+
+
+def test_a_solo_project_owner_signs_off_their_own_milestone(client: TestClient, admin_token: str):
+    project = client.post("/api/projects", json={"name": "Solo thesis"},
+                          headers=auth(admin_token)).json()
+    m = client.post(f"/api/projects/{project['id']}/milestones", json={"title": "Chapter 1"},
+                    headers=auth(admin_token)).json()
+    client.post(f"/api/project-milestones/{m['id']}/submit", headers=auth(admin_token))
+    [listed] = client.get(f"/api/projects/{project['id']}/milestones",
+                          headers=auth(admin_token)).json()
+    assert listed["can_decide"] is True
+    done = client.post(f"/api/project-milestones/{m['id']}/decision", json={"approve": True},
+                       headers=auth(admin_token))
+    assert done.status_code == 200 and done.json()["status"] == "approved"
