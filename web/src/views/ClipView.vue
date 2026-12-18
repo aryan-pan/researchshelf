@@ -5,7 +5,7 @@ import { api, currentUser, loadCurrentUser, token } from '../api.js'
 
 // Opened by the browser button (see clipBookmarklet in clip.js) on any web
 // page: that page sends what it shows with postMessage once this window
-// says it is ready. Opened directly, ?url=&title= fill the form instead.
+// says it is ready; until then ?url=&title= fill the form.
 const route = useRoute()
 const clip = ref(null)
 const libraries = ref([])
