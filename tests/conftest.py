@@ -8,6 +8,7 @@ from fastapi.testclient import TestClient
 from pypdf import PdfReader, PdfWriter
 
 from researchshelf import (
+    alerts,
     citations,
     discovery,
     grobid,
@@ -53,6 +54,7 @@ NETWORK_ENTRY_POINTS = [
     (integrity, "crossref_work", _none),
     (integrity, "crossref_title_search", _none),
     (integrity, "openalex_work", _none),
+    (alerts, "openalex_get", _none),
     (resolver, "crossref_work", _none),
     (resolver, "_arxiv_metadata", _none),
     (resolver, "_unpaywall_pdf_url", _none),

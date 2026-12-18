@@ -68,6 +68,9 @@ onUnmounted(() => {
         <router-link to="/notebook" class="btn btn-ghost nb-link" title="Research notebook">
           📓 <span class="find-label">Notebook</span>
         </router-link>
+        <router-link to="/alerts" class="btn btn-ghost nb-link" title="For you: followed authors, citations, recommendations">
+          ✦ <span class="find-label">For you</span>
+        </router-link>
         <NotificationBell />
         <span class="muted small user-name">{{ currentUser.name }}</span>
         <router-link to="/settings" class="btn btn-ghost btn-icon" title="Settings" aria-label="Settings">⚙</router-link>

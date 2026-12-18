@@ -67,7 +67,7 @@ function ago(value) {
   return date.toLocaleDateString()
 }
 
-const ICONS = { inbox: '📥', reply: '💬', membership: '👥', integrity: '⚠️', notebook: '📓', manuscript: '✍️' }
+const ICONS = { inbox: '📥', reply: '💬', membership: '👥', integrity: '⚠️', notebook: '📓', manuscript: '✍️', alerts: '🔔' }
 
 function onDocClick(e) {
   if (open.value && root.value && !root.value.contains(e.target)) open.value = false
