@@ -1,4 +1,5 @@
 import json
+from datetime import timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import ValidationError
@@ -6,7 +7,13 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from .. import sessions
-from ..deps import PasswordGuard, current_session_hash, get_current_user, get_db
+from ..deps import (
+    PasswordGuard,
+    accessible_library_ids,
+    current_session_hash,
+    get_current_user,
+    get_db,
+)
 from ..models import (
     Library,
     LibraryMember,
@@ -17,6 +24,7 @@ from ..models import (
     SessionInfo,
     User,
     UserPref,
+    utcnow,
 )
 from ..schemas import (
     ContinueReadingItem,
@@ -217,6 +225,41 @@ def continue_reading(
         )
         for state, paper, library_name in db.execute(query)
     ]
+
+
+@router.get("/home")
+def home_summary(db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    """What Home shows about the caller's shelf: how many papers they can
+    reach, where their reading stands, and the papers added most recently."""
+    libraries = accessible_library_ids(db, user)
+    papers = select(Paper.id)
+    if libraries is not None:
+        papers = papers.where(Paper.library_id.in_(libraries))
+    states = dict(db.execute(
+        select(ReadingState.status, func.count())
+        .where(ReadingState.user_id == user.id, ReadingState.paper_id.in_(papers))
+        .group_by(ReadingState.status)
+    ).all())
+    week_ago = utcnow() - timedelta(days=7)
+    read_this_week = db.scalar(
+        select(func.count()).select_from(ReadingState).where(
+            ReadingState.user_id == user.id, ReadingState.status == ReadingStatus.read,
+            ReadingState.updated_at >= week_ago, ReadingState.paper_id.in_(papers))
+    ) or 0
+    recent = select(Paper).order_by(Paper.added_at.desc(), Paper.id.desc()).limit(6)
+    if libraries is not None:
+        recent = recent.where(Paper.library_id.in_(libraries))
+    return {
+        "papers": db.scalar(select(func.count()).select_from(papers.subquery())) or 0,
+        "reading": states.get(ReadingStatus.reading, 0),
+        "read": states.get(ReadingStatus.read, 0),
+        "read_this_week": read_this_week,
+        "recent": [
+            {"id": p.id, "title": p.title, "authors": p.authors[:3], "year": p.year,
+             "added_at": p.added_at, "has_file": bool(p.file_path)}
+            for p in db.scalars(recent)
+        ],
+    }
 
 
 @router.get("/people", response_model=list[PersonOut])
