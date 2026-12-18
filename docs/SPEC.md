@@ -424,6 +424,31 @@ per paper. The papers search endpoint combines metadata matching with FTS —
 terms are individually quoted and ANDed so user input can't break the query
 syntax — and full-text hits carry a match snippet in the response.
 
+## Semantic search and asking questions
+
+Each paper is cut into page-tagged passages (`paper_chunks`): its title and
+abstract, then ~1,100-character windows of its text (OCR text when the PDF
+has none), rebuilt when the file changes. Two capabilities sit on top:
+
+- **Semantic search and similar papers** need an embedding model
+  (`embedding_model`, served by the writing assistant's endpoint — Ollama
+  `/api/embed` or OpenAI-compatible `/embeddings`). Passages get vectors;
+  each paper gets one normalized vector (`paper_vectors`, the title/abstract
+  passage weighted equally with the body mean). A library's editors start
+  an index as a job; with `semantic_auto_index` a background indexer embeds
+  new papers every `semantic_poll_seconds`. Search ranks the caller's
+  readable papers by cosine and returns the best-matching passage; the
+  search dialog shows these under "Related by meaning" after literal hits.
+  Off by default: indexing sends every paper's text to the endpoint.
+- **Ask a paper / ask a project** needs only the chat model. Retrieval
+  picks the `ask_max_passages` most relevant passages — by meaning when the
+  papers are embedded with the current model, otherwise BM25-style keyword
+  overlap — and the model answers from those numbered passages only.
+  Citations `[n]` to passages it wasn't given are removed; an answer with
+  no citation is flagged as ungrounded. Each citation links to its page in
+  the reader. Project questions use only project papers the asker can
+  read. Asking runs as a user-scoped job; remote endpoints are disclosed.
+
 ## Tags, stats, and connections
 
 - **Tags** are per-library (`tags` + `paper_tags`), replace-set semantics via
@@ -745,6 +770,7 @@ the personal data export as `notebook.md`.
 | `notifications` | one row per notification per member: kind, title, body, SPA link, collapse key + count, read_at; pruned after `notify_retention_days` |
 | `notification_channels` | a member's delivery targets: kind (email/ntfy/webhook), URL, token, cadence, enabled, last sent, last error |
 | `removed_files` | hashes of PDFs whose papers were deleted from a library, so scans and syncs skip them; cleared when the file is added again on purpose |
+| `paper_chunks` / `paper_vectors` | derived: page-tagged passages (with embeddings when on) and one normalized vector per paper and model; removed with the paper |
 | `session_infos` | one row per sign-in session (`auth_tokens` row): started, last used (refreshed at most once a minute), User-Agent; removed with its token |
 
 Papers are deduplicated within a library by file sha256; DOI/arXiv id are the
@@ -934,6 +960,12 @@ GET/POST /api/notebook         notebook entries I can read (?scope=mine|private,
 GET/PATCH/DELETE /api/notebook/{id}   one entry (author edits; author or project owner deletes)
 GET  /api/notebook/export.md   the listed entries as Markdown
 GET  /api/papers/{id}/notebook entries I can read that link this paper
+GET  /api/semantic/status      what semantic search / asking can do here, index coverage
+GET  /api/search/semantic?q=   my readable papers ranked by meaning (?library_id, ?limit)
+GET  /api/papers/{id}/similar  closest papers by meaning across my shelves
+POST /api/libraries/{id}/semantic-index  editor: embed unindexed papers (job)
+POST /api/papers/{id}/ask      answer a question from this paper (job; cited passages + pages)
+POST /api/projects/{id}/ask    answer from the project's papers I can read (job)
 GET/POST/DELETE /api/me/export      my data export: status / build (job) / discard
 GET  /api/me/export/file       download it
 GET/POST /api/admin/backups    admin: list / back up now (job)
@@ -1143,6 +1175,10 @@ many cite them and added by identifier in one click).
   surname + year match, and superscript markers are not linked
   (`GET /api/papers/{id}/bibliography/lookup`).
 
+- Semantic search, similar papers, and asking questions of a paper or a
+  whole project, answered from retrieved passages with page-level
+  citations (embeddings optional; keyword retrieval without them).
+
 - Systematic review for any project: protocol (PICO, criteria, reasons),
   two-stage screening with blind dual review, conflicts and Cohen's κ,
   PRISMA 2020 counts and SVG, screening log; a literature matrix with
@@ -1176,9 +1212,7 @@ many cite them and added by identifier in one click).
   and remote endpoints are disclosed before anything is sent.
 
 **Then — research intelligence**
-More discovery sources (OpenAlex author alerts, Crossref); optional
-embeddings for semantic search and RAG chat over the corpus with
-page-level citations.
+More discovery sources (OpenAlex author alerts, Crossref).
 
 **Later — collaboration**
 Reading groups with shared annotation threads; OIDC/SSO for
