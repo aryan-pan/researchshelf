@@ -451,3 +451,49 @@ def test_tectonic_sandbox_hides_server_files(tmp_path: Path, monkeypatch):
     assert "SCRATCH-VISIBLE" in proc.stdout, proc.stderr
     assert "TOPSECRETVALUE" not in proc.stdout
     assert "hunter2" not in proc.stdout
+
+
+def _fake_pdflatex(folder: Path, monkeypatch, reads: str) -> None:
+    """A stand-in for MiKTeX's pdflatex whose log says what it could read."""
+    program = folder / "pdflatex"
+    program.write_text(
+        "#!/bin/sh\n"
+        'if [ "$1" = --version ]; then echo "MiKTeX-pdfTeX 4.19 (MiKTeX 24.4)"; exit 0; fi\n'
+        f'printf "{reads}" > probe.log\n'
+        'env | grep MIKTEX_ > "$(dirname "$0")/env"\n'
+    )
+    program.chmod(0o755)
+    monkeypatch.setattr(latex_module.shutil, "which",
+                        lambda name: str(program) if name == "pdflatex" else None)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="uses a shell script")
+@pytest.mark.parametrize(("reads", "kept"), [
+    ("PROBE-INSIDE\\n", True),
+    ("PROBE-INSIDE\\nPROBE-OUTSIDE\\n", False),
+    ("", False),  # it didn't run properly, which proves nothing
+])
+def test_miktex_is_used_only_once_it_keeps_to_its_folder(
+    client: TestClient, admin_token: str, tmp_path: Path, monkeypatch, reads: str, kept: bool
+):
+    _fake_pdflatex(tmp_path, monkeypatch, reads)
+    assert latex_module.is_miktex() is True
+    assert latex_module.stays_in_folder() is kept
+    env = (tmp_path / "env").read_text()
+    assert "MIKTEX_PDFLATEX_CORE_ALLOWUNSAFEINPUTFILES=0" in env
+    if kept:
+        return
+    made = client.post("/api/manuscripts", json={"name": "M"}, headers=auth(admin_token)).json()
+    job = client.post(f"/api/manuscripts/{made['id']}/compile", headers=auth(admin_token)).json()
+    while job["status"] == "running":
+        job = client.get(f"/api/jobs/{job['id']}", headers=auth(admin_token)).json()
+    assert job["status"] == "failed" and "MiKTeX" in job["error"]
+
+
+@pytest.mark.skipif(shutil.which("pdflatex") is None, reason="needs pdflatex")
+def test_the_probe_tells_a_confined_pdflatex_from_an_open_one(monkeypatch):
+    monkeypatch.setattr(latex_module, "_confined", set())
+    assert latex_module.stays_in_folder() is True
+    monkeypatch.setattr(latex_module, "_confined", set())
+    monkeypatch.setattr(latex_module, "texlive_env", lambda: {**os.environ, "openin_any": "a"})
+    assert latex_module.stays_in_folder() is False

@@ -12,7 +12,9 @@ Manuscript sources are untrusted, so a compile may only read and write
 files inside its scratch directory (plus the engine's own packages).
 TeX Live is confined by kpathsea's paranoid mode (``openin_any=p`` /
 ``openout_any=p``: no absolute paths, no ``..``, no dotfiles), which
-pdflatex, latexmk and bibtex all honour. Tectonic has no equivalent:
+pdflatex, latexmk and bibtex all honour. MiKTeX has settings of its own
+for the same thing, and is only used once it has been seen to obey them
+(``stays_in_folder``). Tectonic has no equivalent:
 ``--untrusted`` only turns off shell escape and extra search paths, and its
 file layer still opens absolute and ``..`` paths. So tectonic runs inside a
 sandbox: bubblewrap on Linux, exposing only system libraries, its package
@@ -21,6 +23,7 @@ macOS, closing off home folders, other disks, temporary files and the data
 directory. It is not used where neither exists.
 """
 
+import logging
 import os
 import re
 import shutil
@@ -37,6 +40,8 @@ from . import texinstall
 from .bibtex import _citekey, library_to_bibtex
 from .models import Library, LibraryMember, Manuscript, Paper, User
 from .server_settings import get_int, get_str
+
+logger = logging.getLogger(__name__)
 
 MANUSCRIPTS_DIR = "manuscripts"
 ENGINES = ("tectonic", "latexmk", "pdflatex")
@@ -222,10 +227,87 @@ def citekey_map(db: Session, owner: User) -> dict[int, str]:
 
 
 def texlive_env() -> dict[str, str]:
-    """Environment for TeX Live tools. kpathsea's paranoid mode keeps every
-    read and write (\\input, \\openin, \\openout, graphics, bibtex's
-    .bib/.bst) inside the working directory and the TeX tree."""
-    return {**os.environ, "openin_any": "p", "openout_any": "p", "shell_escape": "f"}
+    """Environment for TeX Live and MiKTeX tools. kpathsea's paranoid mode
+    keeps every read and write (\\input, \\openin, \\openout, graphics,
+    bibtex's .bib/.bst) inside the working directory and the TeX tree. MiKTeX
+    doesn't know those variables and has settings of its own; a program's own
+    one comes before its configuration, the general one after."""
+    env = {**os.environ, "openin_any": "p", "openout_any": "p", "shell_escape": "f"}
+    for program in ("", "PDFLATEX_", "PDFTEX_", "LATEX_", "TEX_", "BIBTEX_"):
+        for setting in ("ALLOWUNSAFEINPUTFILES", "ALLOWUNSAFEOUTPUTFILES"):
+            env[f"MIKTEX_{program}CORE_{setting}"] = "0"
+    return env
+
+
+# Tries to read a file above its own folder by relative and by full path.
+# The first line proves that it can read files at all.
+_CONFINEMENT_PROBE = r"""\newread\probe
+\def\try#1#2{\openin\probe=#2 \ifeof\probe\else\immediate\write16{PROBE-#1}\closein\probe\fi}
+\try{INSIDE}{inside.txt}
+\try{OUTSIDE}{../outside.txt}
+\catcode`\~=12 \catcode`\_=12 \catcode`\#=12 \catcode`\%=12 \catcode`\&=12
+\try{OUTSIDE}{"@FULL@"}
+\csname @@end\endcsname
+\end
+"""
+# pdflatex programs found to keep to their folder, by path and change time.
+_confined: set[tuple[str, float]] = set()
+
+
+def is_miktex() -> bool:
+    """Whether the pdflatex here (which latexmk runs too) is MiKTeX's."""
+    binary = shutil.which("pdflatex")
+    if binary is None:
+        return False
+    try:
+        proc = subprocess.run([binary, "--version"], capture_output=True, text=True,
+                              errors="replace", timeout=60)
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return "miktex" in proc.stdout.lower()
+
+
+def stays_in_folder() -> bool:
+    """Whether pdflatex, run the way compiles run it, is unable to read a
+    file outside its folder. Found out by trying, as MiKTeX's settings can
+    come from several places."""
+    binary = shutil.which("pdflatex")
+    if binary is None:
+        return False
+    known = (binary, os.path.getmtime(binary))
+    if known in _confined:
+        return True
+    with TemporaryDirectory(prefix="researchshelf-probe-") as tmp:
+        work = Path(tmp) / "work"
+        work.mkdir()
+        outside = Path(tmp) / "outside.txt"
+        outside.write_text("outside\n", encoding="utf-8")
+        (work / "inside.txt").write_text("inside\n", encoding="utf-8")
+        (work / "probe.tex").write_text(
+            _CONFINEMENT_PROBE.replace("@FULL@", outside.as_posix()), encoding="utf-8"
+        )
+        try:
+            proc = subprocess.run(
+                [binary, "-interaction=batchmode", "-no-shell-escape", "probe.tex"],
+                cwd=work, env=texlive_env(), capture_output=True, timeout=180,
+            )
+            log = (work / "probe.log").read_text(encoding="utf-8", errors="replace")
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            logger.warning("couldn't check what pdflatex can read: %s", exc)
+            return False
+    seen = log + proc.stdout.decode("utf-8", "replace")
+    if "PROBE-INSIDE" in seen and "PROBE-OUTSIDE" not in seen:
+        _confined.add(known)
+        return True
+    return False
+
+
+MIKTEX_OPEN = (
+    "The LaTeX on this computer is MiKTeX, and ResearchShelf couldn't make it "
+    "keep to the manuscript's own files, so it won't compile with it: a shared "
+    "manuscript could read other files here. Install TeX Live instead "
+    "(tug.org/texlive), then restart ResearchShelf."
+)
 
 
 # Environment variables tectonic may need inside the sandbox (proxies and
@@ -362,6 +444,8 @@ def compile_manuscript(
     engine = detect_engine(get_str(db, "latex_engine"))
     if engine is None:
         raise RuntimeError("No usable LaTeX engine on the server. " + missing_engine_message())
+    if engine != "tectonic" and is_miktex() and not stays_in_folder():
+        raise RuntimeError(MIKTEX_OPEN)
     timeout = get_int(db, "latex_compile_timeout")
     log_tail = get_int(db, "latex_log_tail_chars")
     # The bibliography is built from whoever asked for the compile, not the

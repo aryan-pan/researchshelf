@@ -208,23 +208,70 @@ def installed(name: str) -> bool:
     )
 
 
+def frozen() -> bool:
+    """Whether this is the packaged desktop app, which has no Python of its
+    own to install packages with."""
+    return bool(getattr(sys, "frozen", False))
+
+
+def uv_command() -> str | None:
+    """The uv program: the one shipped inside the desktop app, or on PATH."""
+    bundled = os.environ.get("RESEARCHSHELF_UV")
+    if bundled and Path(bundled).is_file():
+        return bundled
+    return shutil.which("uv")
+
+
+def _uv_env() -> dict[str, str]:
+    """uv keeps what it downloads under the data directory."""
+    env = dict(os.environ)
+    if home is not None:
+        env.setdefault("UV_PYTHON_INSTALL_DIR", str(home / "python-runtime"))
+        env.setdefault("UV_CACHE_DIR", str(home / "uv-cache"))
+    return env
+
+
+def _checked(cmd: list[str], timeout: float, what: str) -> str:
+    # uv writes UTF-8 whatever the system's own encoding is, and the paths in
+    # it can hold any letter (a Windows user name, say).
+    proc = subprocess.run(cmd, capture_output=True, encoding="utf-8", errors="replace",
+                          timeout=timeout, env=_uv_env())
+    if proc.returncode != 0:
+        logger.warning("%s failed: %s", what, (proc.stderr or proc.stdout)[-2000:])
+        tail = (proc.stderr or proc.stdout).strip().splitlines()[-1:] or ["unknown error"]
+        raise InstallError(f"{what} failed: {tail[0][:300]}")
+    return proc.stdout
+
+
+def install_python() -> str:
+    """The Python that packages are installed for. The desktop app fetches
+    one of its own version through uv; otherwise it is this interpreter."""
+    if not frozen():
+        return sys.executable
+    uv = uv_command()
+    if uv is None:
+        raise InstallError("The app's package installer is missing. Reinstall ResearchShelf.")
+    version = f"{sys.version_info.major}.{sys.version_info.minor}"
+    _checked([uv, "python", "install", version], 1800, "Downloading Python")
+    found = _checked([uv, "python", "find", "--managed-python", version], 120,
+                     "Finding Python").strip()
+    return found.splitlines()[-1]
+
+
 def _pip(packages: tuple[str, ...], target: Path) -> None:
     """Install packages into ``target`` with pip, or uv where there is no pip."""
-    if _importable("pip"):
+    uv = uv_command()
+    if not frozen() and _importable("pip"):
         cmd = [sys.executable, "-m", "pip", "install", "--disable-pip-version-check",
                "--target", str(target), "--upgrade", *packages]
-    elif shutil.which("uv"):
-        cmd = ["uv", "pip", "install", "--python", sys.executable,
+    elif uv:
+        cmd = [uv, "pip", "install", "--python", install_python(),
                "--target", str(target), *packages]
     else:
         raise InstallError(
             "This Python has neither pip nor uv to install packages with."
         )
-    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=1800)
-    if proc.returncode != 0:
-        logger.warning("package install failed: %s", (proc.stderr or proc.stdout)[-2000:])
-        tail = (proc.stderr or proc.stdout).strip().splitlines()[-1:] or ["unknown error"]
-        raise InstallError(f"Installing the packages failed: {tail[0][:300]}")
+    _checked(cmd, 1800, "Installing the packages")
 
 
 def _fetch(url: str, dest: Path, progress=None) -> str:
@@ -252,26 +299,21 @@ def _docker(args: list[str], timeout: float = 1800) -> subprocess.CompletedProce
 
 
 def _make_venv(path: Path) -> None:
-    if shutil.which("uv"):
-        cmd = ["uv", "venv", "--python", sys.executable, str(path)]
+    uv = uv_command()
+    if uv:
+        cmd = [uv, "venv", "--python", install_python(), str(path)]
     else:
         cmd = [sys.executable, "-m", "venv", str(path)]
-    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=600)
-    if proc.returncode != 0:
-        tail = (proc.stderr or proc.stdout).strip().splitlines()[-1:] or ["unknown error"]
-        raise InstallError(f"Couldn't create the model's environment: {tail[0][:300]}")
+    _checked(cmd, 600, "Creating the model's environment")
 
 
 def _pip_venv(python: Path, packages: tuple[str, ...]) -> None:
-    if shutil.which("uv"):
-        cmd = ["uv", "pip", "install", "--python", str(python), *packages]
+    uv = uv_command()
+    if uv:
+        cmd = [uv, "pip", "install", "--python", str(python), *packages]
     else:
         cmd = [str(python), "-m", "pip", "install", "--disable-pip-version-check", *packages]
-    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=3600)
-    if proc.returncode != 0:
-        logger.warning("package install failed: %s", (proc.stderr or proc.stdout)[-2000:])
-        tail = (proc.stderr or proc.stdout).strip().splitlines()[-1:] or ["unknown error"]
-        raise InstallError(f"Installing the packages failed: {tail[0][:300]}")
+    _checked(cmd, 3600, "Installing the packages")
 
 
 def _run(cmd: list[str], env: dict[str, str], timeout: float) -> subprocess.CompletedProcess:

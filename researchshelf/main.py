@@ -1,3 +1,4 @@
+import mimetypes
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, status
@@ -59,6 +60,19 @@ from .routers import synthesis as synthesis_router
 
 STATIC_DIR = (Path(__file__).parent / "static").resolve()
 
+# What the web app's files are, stated here because Windows takes these from
+# its registry, where another program may have made .js plain text; browsers
+# then refuse to run it.
+WEB_TYPES = {
+    ".js": "text/javascript",
+    ".mjs": "text/javascript",
+    ".css": "text/css",
+    ".wasm": "application/wasm",
+    ".svg": "image/svg+xml",
+    ".woff2": "font/woff2",
+    ".json": "application/json",
+}
+
 PLACEHOLDER = """<!doctype html>
 <title>ResearchShelf</title>
 <h1>ResearchShelf</h1>
@@ -70,6 +84,8 @@ Build it with <code>cd web && npm run build</code>, or explore the API at
 
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or get_settings()
+    for extension, media_type in WEB_TYPES.items():
+        mimetypes.add_type(media_type, extension)
     settings.data_dir.mkdir(parents=True, exist_ok=True)
     texinstall.home = addons.home = settings.data_dir / "tools"
     addons.activate()

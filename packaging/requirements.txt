@@ -1,0 +1,7 @@
+# What the desktop apps are built with, pinned so that a build runs only
+# what was reviewed. The app's own dependencies come from pyproject.toml.
+pyinstaller==6.22.3
+pyinstaller-hooks-contrib==2026.11
+uv==0.14.0
+# 3.48 is the last line that works with Ubuntu 22.04's introspection library.
+PyGObject==3.48.2; sys_platform == "linux"

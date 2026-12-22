@@ -1,0 +1,111 @@
+name: Desktop apps
+
+# Builds the installable app for macOS, Windows and Linux. The Release
+# workflow calls it once a release exists and attaches the result; a pull
+# request that touches the packaging builds them as a check, and they can be
+# built on request. It only reads the repository.
+on:
+  workflow_call:
+  pull_request:
+    paths:
+      - "packaging/**"
+      - "researchshelf/desktop.py"
+      - "researchshelf/addons.py"
+      - ".github/workflows/desktop.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            name: macos
+          - os: windows-latest
+            name: windows
+          - os: ubuntu-22.04
+            name: linux
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci --prefix web
+      - run: npm run build --prefix web
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install the tray libraries (Linux)
+        if: matrix.name == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgirepository1.0-dev libcairo2-dev pkg-config \
+            gir1.2-gtk-3.0 gir1.2-ayatanaappindicator3-0.1 xvfb
+      - name: Install the build tools
+        run: python -m pip install ".[desktop,docx]" -r packaging/requirements.txt
+      - name: Read the version
+        id: version
+        shell: bash
+        run: echo "version=$(sed -n 's/^__version__ = "\(.*\)"$/\1/p' researchshelf/__init__.py)" >> "$GITHUB_OUTPUT"
+      - name: Build the app
+        run: |
+          python packaging/make_icons.py
+          pyinstaller --noconfirm packaging/researchshelf.spec
+
+      - name: Try the app (macOS)
+        if: matrix.name == 'macos'
+        run: python packaging/check_app.py dist/ResearchShelf.app/Contents/MacOS/ResearchShelf
+      - name: Try the app (Windows)
+        if: matrix.name == 'windows'
+        run: python packaging/check_app.py dist\ResearchShelf\ResearchShelf.exe
+      - name: Try the app (Linux)
+        if: matrix.name == 'linux'
+        run: xvfb-run -a python packaging/check_app.py dist/ResearchShelf/ResearchShelf
+
+      - name: Make the disk image (macOS)
+        if: matrix.name == 'macos'
+        run: |
+          mkdir dmg
+          cp -R dist/ResearchShelf.app dmg/
+          ln -s /Applications dmg/Applications
+          hdiutil create -volname ResearchShelf -srcfolder dmg -ov -format UDZO \
+            "dist/ResearchShelf-${{ steps.version.outputs.version }}-macos-$(uname -m).dmg"
+      - name: Make the installer (Windows)
+        if: matrix.name == 'windows'
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress }
+          & $iscc "/DAppVersion=${{ steps.version.outputs.version }}" packaging\windows.iss
+          if ($LASTEXITCODE -ne 0) { throw "The installer could not be built." }
+      - name: Make the AppImage (Linux)
+        if: matrix.name == 'linux'
+        run: |
+          curl -fsSL -o appimagetool \
+            https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage
+          curl -fsSL -o appimage-runtime \
+            https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-x86_64
+          sha256sum -c - <<'SUMS'
+          ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0  appimagetool
+          2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d  appimage-runtime
+          SUMS
+          chmod +x appimagetool
+          packaging/linux-appimage.sh "${{ steps.version.outputs.version }}" \
+            "$PWD/appimagetool" "$PWD/appimage-runtime"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: researchshelf-${{ matrix.name }}
+          path: |
+            dist/*.dmg
+            dist/*-setup.exe
+            dist/*.AppImage
+            dist/*.tar.gz
+          if-no-files-found: error

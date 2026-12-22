@@ -756,4 +756,4 @@ def _confinement(engine: str) -> str:
     if engine == "tectonic":
         tool = "macOS's sandbox" if sandbox() == "sandbox-exec" else "bubblewrap"
         return f"sandboxed with {tool}"
-    return "with TeX Live's file access restricted to the manuscript"
+    return "with its file access restricted to the manuscript"

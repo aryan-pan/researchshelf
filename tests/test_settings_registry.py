@@ -613,6 +613,7 @@ def test_compile_timeout_reaches_the_subprocess(client, admin_token, monkeypatch
         return subprocess.CompletedProcess(cmd, 0, "", "")
 
     monkeypatch.setattr(latex, "usable", lambda engine: engine == "pdflatex")
+    monkeypatch.setattr(latex, "is_miktex", lambda: False)
     monkeypatch.setattr(latex.subprocess, "run", fake_subprocess_run)
     assert router_module.detect_engine is latex.detect_engine
     put(client, admin_token, latex_compile_timeout="42", latex_log_tail_chars="1000")
