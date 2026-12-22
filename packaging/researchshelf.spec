@@ -28,17 +28,21 @@ datas = [
 binaries = [(find_uv_bin(), "bin")]
 hiddenimports = collect_submodules("researchshelf") + collect_submodules("uvicorn")
 # Packages that look up their own files or version at run time.
-for package in ("anthropic", "email_validator"):
+for package in ("anthropic", "email_validator", "docx"):
     extra_datas, extra_binaries, extra_imports = collect_all(package)
     datas += extra_datas
     binaries += extra_binaries
     hiddenimports += extra_imports
 # pystray picks its backend when imported, which fails on a build machine
-# with no display; name them instead.
+# with no display; name them instead. On Linux the menu needs GTK and the
+# AppIndicator library, which PyInstaller packs with PyGObject.
 hiddenimports += {
     "darwin": ["pystray._darwin"],
     "win32": ["pystray._win32"],
-}.get(sys.platform, ["pystray._appindicator", "pystray._gtk", "pystray._xorg"])
+}.get(sys.platform, [
+    "pystray._appindicator", "pystray._gtk", "pystray._xorg",
+    "gi.repository.AyatanaAppIndicator3", "gi.repository.Gtk", "gi.repository.Gio",
+])
 hiddenimports += ["pystray._base", "pystray._util"]
 
 # Add-ons installed later (narration, OCR) are ordinary Python packages
@@ -81,6 +85,11 @@ analysis = Analysis(
     binaries=binaries,
     datas=datas,
     hiddenimports=hiddenimports,
+    # Of GTK's icons and themes, only what the small Linux window shows.
+    hooksconfig={"gi": {
+        "icons": ["Adwaita"], "themes": ["Adwaita"], "languages": ["en_US"],
+        "module-versions": {"Gtk": "3.0", "AyatanaAppIndicator3": "0.1"},
+    }},
     excludes=["tkinter", "pytest"],
 )
 pyz = PYZ(analysis.pure)

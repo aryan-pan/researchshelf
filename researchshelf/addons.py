@@ -232,7 +232,10 @@ def _uv_env() -> dict[str, str]:
 
 
 def _checked(cmd: list[str], timeout: float, what: str) -> str:
-    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, env=_uv_env())
+    # uv writes UTF-8 whatever the system's own encoding is, and the paths in
+    # it can hold any letter (a Windows user name, say).
+    proc = subprocess.run(cmd, capture_output=True, encoding="utf-8", errors="replace",
+                          timeout=timeout, env=_uv_env())
     if proc.returncode != 0:
         logger.warning("%s failed: %s", what, (proc.stderr or proc.stdout)[-2000:])
         tail = (proc.stderr or proc.stdout).strip().splitlines()[-1:] or ["unknown error"]

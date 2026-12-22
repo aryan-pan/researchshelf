@@ -1,11 +1,11 @@
 name: Desktop apps
 
-# Builds the installable app for macOS, Windows and Linux. A release tag
-# attaches the installers to that release; a pull request that touches the
-# packaging builds them as a check, and they can be built on request.
+# Builds the installable app for macOS, Windows and Linux. The Release
+# workflow calls it once a release exists and attaches the result; a pull
+# request that touches the packaging builds them as a check, and they can be
+# built on request. It only reads the repository.
 on:
-  push:
-    tags: ["v*"]
+  workflow_call:
   pull_request:
     paths:
       - "packaging/**"
@@ -15,7 +15,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   build:
@@ -42,8 +42,14 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - name: Install the tray libraries (Linux)
+        if: matrix.name == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgirepository1.0-dev libcairo2-dev pkg-config \
+            gir1.2-gtk-3.0 gir1.2-ayatanaappindicator3-0.1 xvfb
       - name: Install the build tools
-        run: python -m pip install ".[desktop]" pyinstaller uv
+        run: python -m pip install ".[desktop,docx]" -r packaging/requirements.txt
       - name: Read the version
         id: version
         shell: bash
@@ -53,20 +59,15 @@ jobs:
           python packaging/make_icons.py
           pyinstaller --noconfirm packaging/researchshelf.spec
 
-      - name: Check that it starts (macOS)
+      - name: Try the app (macOS)
         if: matrix.name == 'macos'
-        run: RESEARCHSHELF_DATA_DIR="$RUNNER_TEMP/data" dist/ResearchShelf.app/Contents/MacOS/ResearchShelf --smoke
-      - name: Check that it starts (Linux)
-        if: matrix.name == 'linux'
-        run: RESEARCHSHELF_DATA_DIR="$RUNNER_TEMP/data" dist/ResearchShelf/ResearchShelf --smoke
-      - name: Check that it starts (Windows)
+        run: python packaging/check_app.py dist/ResearchShelf.app/Contents/MacOS/ResearchShelf
+      - name: Try the app (Windows)
         if: matrix.name == 'windows'
-        shell: pwsh
-        run: |
-          $env:RESEARCHSHELF_DATA_DIR = "$env:RUNNER_TEMP\data"
-          $run = Start-Process -FilePath dist\ResearchShelf\ResearchShelf.exe -ArgumentList "--smoke" -Wait -PassThru
-          if (Test-Path "$env:RUNNER_TEMP\data\desktop.log") { Get-Content "$env:RUNNER_TEMP\data\desktop.log" -Tail 30 }
-          if ($run.ExitCode -ne 0) { throw "The app did not start (exit code $($run.ExitCode))." }
+        run: python packaging/check_app.py dist\ResearchShelf\ResearchShelf.exe
+      - name: Try the app (Linux)
+        if: matrix.name == 'linux'
+        run: xvfb-run -a python packaging/check_app.py dist/ResearchShelf/ResearchShelf
 
       - name: Make the disk image (macOS)
         if: matrix.name == 'macos'
@@ -88,9 +89,16 @@ jobs:
         if: matrix.name == 'linux'
         run: |
           curl -fsSL -o appimagetool \
-            https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
+            https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage
+          curl -fsSL -o appimage-runtime \
+            https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-x86_64
+          sha256sum -c - <<'SUMS'
+          ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0  appimagetool
+          2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d  appimage-runtime
+          SUMS
           chmod +x appimagetool
-          packaging/linux-appimage.sh "${{ steps.version.outputs.version }}" "$PWD/appimagetool"
+          packaging/linux-appimage.sh "${{ steps.version.outputs.version }}" \
+            "$PWD/appimagetool" "$PWD/appimage-runtime"
 
       - uses: actions/upload-artifact@v4
         with:
@@ -101,12 +109,3 @@ jobs:
             dist/*.AppImage
             dist/*.tar.gz
           if-no-files-found: error
-      - name: Attach to the release
-        if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
-        with:
-          files: |
-            dist/*.dmg
-            dist/*-setup.exe
-            dist/*.AppImage
-            dist/*.tar.gz

@@ -1903,9 +1903,11 @@ many cite them and added by identifier in one click).
 - Desktop app: ResearchShelf as an installable program for macOS (.dmg),
   Windows (installer) and Linux (AppImage, tarball), built by the Desktop
   workflow and attached to each release. It runs the server from the menu
-  bar or tray with Open, Share on this network, Start at login and Quit,
-  keeps its data in the user's application folder, and installs add-ons
-  with a package installer it carries. Unsigned for now.
+  bar or tray (a small window on Linux desktops without one) with Open,
+  Share on this network, Start at login and Quit, keeps its data in the
+  user's application folder, moves to the next free port when 8340 is
+  taken, and installs add-ons with a package installer it carries.
+  Unsigned for now.
 
 - Search page (`/search?q=`): Enter in any search box opens full-page
   results grouped into papers, notes and highlights, projects and
