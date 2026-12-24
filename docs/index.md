@@ -32,6 +32,7 @@ guides/writing
 guides/zotero
 guides/agents
 guides/admin
+guides/upgrading
 ```
 
 ```{toctree}
