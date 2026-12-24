@@ -93,3 +93,5 @@ never means guessing which page to visit.
 Everything lives in two places: your library folders (your PDFs — always
 yours, portable, untouched) and the data directory (SQLite database +
 derived files). Back up both; that is the whole state.
+
+For version upgrades, see [Upgrading ResearchShelf](guides/upgrading.md).
