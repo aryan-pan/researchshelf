@@ -62,6 +62,8 @@ also served in process at `/mcp`.
 | `latex.py` | Manuscript compile: engine detection (tectonic in a sandbox/latexmk/pdflatex), generated `references.bib`, confined scratch-dir compile (TeX Live paranoid env, tectonic in a bwrap sandbox, or under macOS `sandbox-exec` with home folders, other disks, temp files and the data directory closed) |
 | `addons.py` | Optional parts the server installs for itself (`ADDONS`): Python packages into `data_dir/tools/python-X.Y` (appended to `sys.path` by `activate`), model files beside them with pinned SHA-256, a GROBID Docker container, and voice models in a virtual environment of their own run through `runners/<name>_runner.py` (`run_model`). `install`, `installed`, `installable`, `gpu`; one install per addon at a time with its step and progress (`claim`, `report`, `finish`, `install_state`); `_pip`, `_fetch`, `_docker`, `_make_venv`, `_pip_venv`, `_run` leave the process |
 | `texinstall.py` | The LaTeX engine the server fetches for itself: the official tectonic build for this computer, pinned by version and SHA-256, under `data_dir/tools` (`install`, `installed`; a tectonic on PATH wins); `_download` is the network call |
+| `launcher.py` | The `researchshelf` command: `pick`s the version to run (its own, or a newer one adopted in `data_dir/app`, never from a checkout), becomes it with `execv`, `serve`s, and restarts on request. `data_dir/app/state.json` holds the adopted version, the one before it and its start attempts; `give_up` undoes one that doesn't start, `confirm` keeps one that did. `check` (`--check`) tries this version on a copy of a database |
+| `upgrade.py` | Upgrading from Settings (`Upgrades`): newest release from PyPI into an environment of its own, or a git checkout moved to its branch's newest commit; backup, `--check` on a copy, wait for jobs, restart; the daily check, the admin notification and unattended upgrades (`tick`). Progress goes through `addons.claim`/`report`/`finish`; `_index` and `_run` leave the process |
 | `manuscript_audit.py` | Pre-submission audit: LaTeX cite-key parsing, unresolved keys, cited retractions/supersessions, uncited project papers |
 | `llm.py` | AI client: providers (ollama / openai_compatible / openai / anthropic, plus a member's chatgpt plan), `for_user` (lays a member's own connection over the server settings as `member_ai_*`), `chat_config`, `readiness`, `is_remote` (disclosure), key masking, `embed` (always the server's endpoint); `_post_json` and `_anthropic_message` (official SDK) are the network calls |
 | `chatgpt.py` | A member's ChatGPT plan: Sign in with ChatGPT (PKCE, agent registration, loopback callback caught by `listen` on the server's own computer or pasted otherwise), token refresh and revocation, model list, Responses API streaming; `_post_form`, `_get_json`, `_stream` are the network calls |
@@ -186,7 +188,13 @@ also served in process at `/mcp`.
    must read identically. Partial PUTs use `exclude_unset` — never blank
    unsent keys. Read settings at call time (inside a job's `work()` with
    the job's session), never at import time.
-8. **Repo hygiene**: no implementation-journey comments, no model names
+8. **Versions hand over to each other.** The version being replaced runs
+   the new one's `python -m researchshelf.launcher --check <root>` and reads
+   the last line it prints (`{"version": …}` or `{"error": …}`), and every
+   version reads the same `data_dir/app/state.json`. Keep both compatible,
+   and the module's name. The launcher must import nothing outside the
+   standard library until it has picked a version.
+9. **Repo hygiene**: no implementation-journey comments, no model names
    in artifacts, no agent-session links in commit messages or PR bodies,
    additive tests per feature file (`tests/test_<area>.py`), ruff clean
    (`E,F,I,W,B,SIM`; line length 100).

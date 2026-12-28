@@ -186,13 +186,15 @@ onUnmounted(() => {
 }
 
 
-.topbar-right { display: flex; align-items: center; gap: 8px; }
+.topbar-right { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
 .find-btn, .nb-link { gap: 5px; }
 @media (max-width: 520px) {
-  .topbar-right { gap: 2px; }
+  .topbar { gap: 8px; }
+  .topbar-right { gap: 1px; }
   .user-name { display: none; }
   .find-label { display: none; }
-  .topbar-right .btn { padding-left: 7px; padding-right: 7px; }
+  .topbar-right .btn { padding-left: 5px; padding-right: 5px; }
+  .brand { min-width: 0; padding-right: 2px; font-size: 17px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 }
 
 .content {

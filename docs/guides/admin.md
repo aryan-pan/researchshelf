@@ -59,13 +59,50 @@ page generates ready-to-paste commands with a fresh key filled in.
 - **Transparency**: server info (data directory, database size,
   contents) and a live background-job history.
 
+## Updates
+
+Settings → Overview → **Updates** shows the version you run and whether
+there is a newer one, with a link to what's new. **Upgrade and restart**
+does the rest, however the server was installed:
+
+1. It backs up the database.
+2. It installs the new version beside the current one, in `app/` in the
+   data directory.
+3. It tries the new version on a copy of your database.
+4. It waits for running jobs to finish, then restarts. Open pages reconnect
+   by themselves.
+
+If a step fails, nothing changes and the page says why. If the new version
+doesn't start, the server goes back to the previous one by itself.
+
+The server looks for new versions once a day and tells admins about them;
+turn this off under Settings → External services & privacy. To have it
+install them too, turn on **Install new versions by itself** under
+Settings → General: it upgrades when nobody has used the server for 15
+minutes.
+
+- **Docker**: upgrades are kept in the `/data` volume, so they survive
+  recreating the container. Rebuild the image now and then as well, to
+  update Python and the system packages in it. The newer of the image and
+  the installed version is the one that runs.
+- **uv, pipx, pip**: these keep listing the version they installed.
+  Upgrading with them still works, and the newer version runs. The
+  `researchshelf-connector` and `researchshelf-mcp` programs are only
+  upgraded that way.
+- **Git checkout**: the checkout moves to the newest commit of its branch,
+  with the web app rebuilt (this needs Node). It is left alone if it has
+  changes or commits of its own.
+
+To manage versions only from outside, set `RESEARCHSHELF_SELF_UPGRADE=0`.
+
 ## Data layout
 
 - **Library folders** — your PDFs and attachments; never modified beyond
   adding files you upload. Portable.
 - **Data directory** (`RESEARCHSHELF_DATA_DIR`) — the SQLite database
   plus derived files: narrations (`audio/`), compiled manuscripts and
-  project files (`manuscripts/`), managed library folders (`libraries/`).
+  project files (`manuscripts/`), managed library folders (`libraries/`),
+  versions installed from Settings (`app/`).
   Database migrations are additive-only: upgrading the package never
   requires touching your data.
 

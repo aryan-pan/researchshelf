@@ -113,7 +113,7 @@ export const PREF_PAGES = [
 ]
 
 export const SERVER_FIXED_BEFORE = [
-  { id: 'overview', title: 'Overview', description: 'Setup checklist, server details, and anything that needs attention.', keywords: 'setup checklist status version data directory database size platform attention' },
+  { id: 'overview', title: 'Overview', description: 'Setup checklist, server details, and anything that needs attention.', keywords: 'setup checklist status version update upgrade new release restart data directory database size platform attention' },
 ]
 export const SERVER_FIXED_AFTER = [
   { id: 'users', title: 'Users', description: 'Accounts on this server: add people, make admins, reset passwords.', keywords: 'users accounts members add admin reset password people' },

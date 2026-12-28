@@ -25,6 +25,7 @@ const libraryNames = computed(() => Object.fromEntries(libraries.value.map((l) =
 const KINDS = {
   scan: 'Scan', 'watch-scan': 'Watch scan', 'zotero-sync': 'Zotero sync', 'zotero-import': 'Zotero import',
   'citations-refresh': 'Citations', 'ocr-library': 'OCR', ocr: 'OCR', tts: 'Narration', compile: 'LaTeX compile',
+  install: 'Install', upgrade: 'Upgrade',
 }
 
 function when(value) {

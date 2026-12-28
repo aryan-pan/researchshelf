@@ -27,6 +27,7 @@ from researchshelf import (
     semscholar,
     texinstall,
     tts,
+    upgrade,
     webpush,
 )
 from researchshelf.config import Settings
@@ -94,6 +95,10 @@ NETWORK_ENTRY_POINTS = [
     (addons, "_make_venv", _blocked),
     (addons, "_pip_venv", _blocked),
     (addons, "_run", _blocked),
+    (upgrade, "_index", dict),
+    (upgrade, "_run", _blocked),
+    # Its thread would outlive the test and look for versions during others.
+    (upgrade, "start_scheduler", _none),
 ]
 _REAL = {(module, name): getattr(module, name) for module, name, _ in NETWORK_ENTRY_POINTS}
 

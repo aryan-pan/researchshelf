@@ -21,6 +21,7 @@ from . import (
     server_settings,
     sync,
     texinstall,
+    upgrade,
     watch,
 )
 from .config import Settings, get_settings
@@ -68,7 +69,9 @@ Build it with <code>cd web && npm run build</code>, or explore the API at
 """
 
 
-def create_app(settings: Settings | None = None) -> FastAPI:
+def create_app(settings: Settings | None = None, background: bool = True) -> FastAPI:
+    """The server. Without ``background`` none of its scheduled work runs,
+    which is how a new version is tried on a copy of the data."""
     settings = settings or get_settings()
     settings.data_dir.mkdir(parents=True, exist_ok=True)
     texinstall.home = addons.home = settings.data_dir / "tools"
@@ -98,14 +101,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.state.sessionmaker,
         history_size=server_settings.reader(app.state.sessionmaker, "job_history_size"),
     )
-    sync.start_scheduler(app.state.sessionmaker)
-    watch.start_scheduler(app.state.sessionmaker, settings)
-    inbox.start_scheduler(app.state.sessionmaker)
-    notify.start_scheduler(app.state.sessionmaker)
-    backup.start_scheduler(app.state.sessionmaker, settings.data_dir)
-    semantic.start_scheduler(app.state.sessionmaker, settings.data_dir)
-    alerts.start_scheduler(app.state.sessionmaker)
-    retractionwatch.start_scheduler(app.state.sessionmaker, settings.data_dir)
+    app.state.upgrades = upgrade.Upgrades(app.state.sessionmaker, app.state.jobs, settings)
+    if background:
+        sync.start_scheduler(app.state.sessionmaker)
+        watch.start_scheduler(app.state.sessionmaker, settings)
+        inbox.start_scheduler(app.state.sessionmaker)
+        notify.start_scheduler(app.state.sessionmaker)
+        backup.start_scheduler(app.state.sessionmaker, settings.data_dir)
+        semantic.start_scheduler(app.state.sessionmaker, settings.data_dir)
+        alerts.start_scheduler(app.state.sessionmaker)
+        retractionwatch.start_scheduler(app.state.sessionmaker, settings.data_dir)
+        upgrade.start_scheduler(app.state.upgrades)
 
     app.include_router(auth.router)
     app.include_router(libraries.router)
@@ -183,7 +189,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
 
 def run() -> None:
-    import uvicorn
+    """What the ``researchshelf`` command was before it had a launcher; kept
+    for commands installed back then."""
+    from .launcher import run as launch
 
-    settings = get_settings()
-    uvicorn.run(create_app(settings), host=settings.host, port=settings.port)
+    launch()
