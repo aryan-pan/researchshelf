@@ -259,7 +259,7 @@ def backup_file(folder: Path, name: str) -> Path | None:
     return path if path.is_file() else None
 
 
-def _snapshot_database(db_file: Path, dest: Path) -> None:
+def snapshot_database(db_file: Path, dest: Path) -> None:
     source = sqlite3.connect(f"file:{db_file}?mode=ro", uri=True)
     try:
         target = sqlite3.connect(dest)
@@ -283,7 +283,7 @@ def create_backup(db: Session, data_dir: Path, include_files: bool | None = None
     files = 0
     with tempfile.TemporaryDirectory() as scratch:
         snapshot = Path(scratch) / "researchshelf.db"
-        _snapshot_database(data_dir / "researchshelf.db", snapshot)
+        snapshot_database(data_dir / "researchshelf.db", snapshot)
         with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED, allowZip64=True) as zf:
             zf.write(snapshot, "researchshelf.db")
             zf.writestr("RESTORE.md", RESTORE_NOTES)

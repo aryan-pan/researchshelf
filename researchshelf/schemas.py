@@ -482,7 +482,8 @@ class Prefs(BaseModel):
     # Notifications: kinds this member never wants, in-app or delivered
     muted_notifications: list[
         Literal[
-            "inbox", "reply", "membership", "integrity", "notebook", "manuscript", "alerts"
+            "inbox", "reply", "membership", "integrity", "notebook", "manuscript", "alerts",
+            "server",
         ]
     ] = []
 
@@ -564,6 +565,33 @@ class MineHit(BaseModel):
     snippet: str = ""
     path: str
     retracted: bool = False
+
+
+class FailedVersion(BaseModel):
+    version: str
+    reason: str = ""
+
+
+class UpgradeStatus(BaseModel):
+    """The running version, the newest one, and an upgrade in progress."""
+
+    version: str
+    boot: str  # changes when the server has started again
+    method: Literal["release", "checkout"]
+    latest: str | None = None  # set only when newer than the running one
+    changes: list[str] = []  # a checkout's new commits, newest first
+    change_count: int = 0
+    notes_url: str
+    unsupported: str = ""  # why it can't be done from here
+    auto_check: bool = True  # whether it looks for new versions unasked
+    checked_at: datetime | None = None
+    check_error: str = ""
+    upgrading: bool = False
+    step: str = ""
+    error: str = ""  # how the last attempt ended
+    failed: FailedVersion | None = None  # installed, didn't start, undone
+    can_restart: bool = False
+    running_jobs: int = 0
 
 
 class ServerInfo(BaseModel):

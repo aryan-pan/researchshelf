@@ -24,6 +24,11 @@ class Settings:
     port: int = field(
         default_factory=lambda: int(os.environ.get("RESEARCHSHELF_PORT", "8340"))
     )
+    # Off where something else decides which version runs (a cluster, a
+    # package manager).
+    self_upgrade: bool = field(
+        default_factory=lambda: os.environ.get("RESEARCHSHELF_SELF_UPGRADE", "1") != "0"
+    )
 
     @property
     def database_url(self) -> str:

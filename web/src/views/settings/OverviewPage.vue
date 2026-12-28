@@ -5,6 +5,7 @@ import { formatSize } from '../../format.js'
 import { server } from './serverStore.js'
 import { ACCOUNT_PAGES, serverPages } from './sections.js'
 import SetupItem from './SetupItem.vue'
+import UpdatesCard from './UpdatesCard.vue'
 
 const automation = ref(null)
 const jobs = ref([])
@@ -72,6 +73,8 @@ const attention = computed(() => {
         </li>
       </ul>
     </section>
+
+    <UpdatesCard />
 
     <section v-if="server.setup" class="card block" aria-labelledby="setup-title">
       <div class="setup-head">

@@ -18,6 +18,7 @@ from .. import (
     settings_registry,
     shares,
     tts,
+    upgrade,
 )
 from ..config import Settings
 from ..deps import (
@@ -62,6 +63,7 @@ from ..schemas import (
     ServerSettingsOut,
     SetupItem,
     SetupStatus,
+    UpgradeStatus,
     UserOut,
     UserPatch,
 )
@@ -135,6 +137,57 @@ def server_info(
         platform=f"Python {platform.python_version()} on {platform.system()}",
         crossref_env_enabled=settings.crossref_enabled,
     )
+
+
+def _upgrades(request: Request) -> upgrade.Upgrades:
+    return request.app.state.upgrades
+
+
+@router.get("/admin/upgrade", response_model=UpgradeStatus)
+def upgrade_status(request: Request, _admin: User = Depends(require_admin)):
+    """The running version, what the last look for a newer one found, and
+    how an upgrade is going. Asks nobody."""
+    return _upgrades(request).status()
+
+
+@router.post("/admin/upgrade/check", response_model=UpgradeStatus)
+def check_for_upgrade(request: Request, _admin: User = Depends(require_admin)):
+    """Look for a newer version now."""
+    upgrades = _upgrades(request)
+    upgrades.check()
+    return upgrades.status()
+
+
+@router.post("/admin/upgrade", response_model=JobOut, status_code=202)
+def start_upgrade(request: Request, admin: User = Depends(require_admin)):
+    """Upgrade to the newest version and restart. Background job: backs up
+    the database, installs the version beside the running one, tries it on a
+    copy of the data, waits for other jobs, and restarts the server. Asking
+    again while it runs returns the same job."""
+    try:
+        return _upgrades(request).start(admin.id)
+    except upgrade.UpgradeError as exc:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
+
+
+@router.post("/admin/restart", status_code=202)
+def restart_server(
+    request: Request, force: bool = False, _admin: User = Depends(require_admin)
+) -> dict:
+    """Restart the server. Running jobs would be cut off, so with any it
+    takes ``force``."""
+    upgrades = _upgrades(request)
+    running = upgrades.status()["running_jobs"]
+    if running and not force:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            f"{running} job{'s are' if running > 1 else ' is'} running and would be cut off.",
+        )
+    try:
+        upgrades.request_restart()
+    except upgrade.UpgradeError as exc:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
+    return {"boot": upgrade.BOOT}
 
 
 @router.get("/setup-status", response_model=SetupStatus)

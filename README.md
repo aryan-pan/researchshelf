@@ -164,6 +164,13 @@ cd web && npm install && npm run build && cd ..
 
 See [CONTRIBUTING.md][contributing] for the development workflow.
 
+### Upgrading
+
+Settings → Overview → **Updates** shows new versions and installs them:
+press **Upgrade and restart**. It works for every kind of install above,
+backs up the database first, and goes back to the previous version if the
+new one doesn't start.
+
 ### Configuration
 
 Almost everything is set in the app under **Settings**. A few things are
@@ -174,6 +181,7 @@ set before the server starts:
 | `RESEARCHSHELF_HOST` | `0.0.0.0` | Address to listen on |
 | `RESEARCHSHELF_PORT` | `8340` | Port |
 | `RESEARCHSHELF_DATA_DIR` | `./data` | Database, managed libraries and generated files |
+| `RESEARCHSHELF_SELF_UPGRADE` | `1` | `0` turns off upgrading from Settings |
 
 Some features need extra software on the server. Settings → Overview shows
 what is missing and how to add it.

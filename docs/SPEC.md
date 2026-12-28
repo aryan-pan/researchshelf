@@ -1731,6 +1731,12 @@ many cite them and added by identifier in one click).
   flagged); per-service privacy switches; admin overviews of outbound
   services, share links and automation.
 
+- Upgrades from Settings: the server installs a new release beside the
+  running one (or moves its git checkout), backs up, tries it on a copy of
+  the database, restarts into it and goes back by itself if it doesn't
+  start; a daily check that tells admins, and optional unattended upgrades
+  (`POST /api/admin/upgrade`, `POST /api/admin/restart`).
+
 - Settings redesign: route-addressable pages under Account, Preferences
   and Server; every server setting rendered generically from the
   registry schema (switches, segmented choices, bounded numbers with

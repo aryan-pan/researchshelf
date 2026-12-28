@@ -211,6 +211,14 @@ SETTINGS: tuple[Setting, ...] = (
         advanced=True,
     ),
     Setting(
+        "auto_upgrade_enabled", "bool", "0", "general", "Install new versions by itself",
+        "When a new version of ResearchShelf is out, install it and restart while "
+        "nobody is using the server. The database is backed up first, and a "
+        "version that doesn't start is undone. Off: you upgrade from Overview "
+        "when it suits you.",
+        depends_on="update_check_enabled",
+    ),
+    Setting(
         "public_url", "url", "", "general", "Server address",
         "The address members open ResearchShelf at, such as "
         "https://shelf.your-lab.edu. Used for links inside notification emails "
@@ -231,6 +239,13 @@ SETTINGS: tuple[Setting, ...] = (
         min=10, max=5000, unit="jobs", advanced=True,
     ),
     # ---------------- privacy: external services ----------------
+    Setting(
+        "update_check_enabled", "bool", "1", "privacy", "Look for new versions",
+        "Asks pypi.org once a day whether a newer ResearchShelf is out, and tells "
+        "the admins. Nothing about this server or its papers is sent. A git "
+        "checkout asks the repository it came from instead.",
+        external=True,
+    ),
     Setting(
         "crossref_enabled", "bool", "", "privacy", "Crossref metadata",
         "Completes titles, authors, venues and abstracts when papers are scanned, "
@@ -1150,6 +1165,14 @@ SETTINGS: tuple[Setting, ...] = (
 )
 
 SERVICES: tuple[ExternalService, ...] = (
+    ExternalService(
+        "updates", "New versions", ("pypi.org", "files.pythonhosted.org"),
+        "Finding out that a newer ResearchShelf is out, and installing it when you "
+        "upgrade.",
+        "Nothing beyond the request itself.",
+        ("update_check_enabled", "auto_upgrade_enabled"),
+        switches=("update_check_enabled",),
+    ),
     ExternalService(
         "notify_email", "Email (SMTP)", (),
         "Delivering members' notification emails and digests.",

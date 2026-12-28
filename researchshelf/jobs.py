@@ -93,6 +93,10 @@ class JobManager:
         with self._lock:
             return self._jobs.get(job_id)
 
+    def running(self) -> list[dict]:
+        with self._lock:
+            return [j for j in self._jobs.values() if j["status"] == "running"]
+
     def for_library(self, library_id: int) -> list[dict]:
         with self._lock:
             return [j for j in self._jobs.values() if j["library_id"] == library_id]
